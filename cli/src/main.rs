@@ -141,9 +141,9 @@ async fn main() {
             }
         }
     };
-    let config = app.config;
+    let mut config = app.config;
     let service = app.service;
-    let thresholds = config.correction.thresholds;
+    let mut thresholds = config.correction.thresholds;
 
     use std::io::IsTerminal;
     use std::sync::Arc;
@@ -237,11 +237,19 @@ async fn main() {
                         Err(e) => eprintln!("恢复失败: {e}"),
                     }
                 }
-                "/configure" => {
-                    if configure::run().is_some() {
-                        println!("配置已更新，重启 opensay 生效");
+                "/configure" => match configure::run() {
+                    Some(cfg) => {
+                        let t = cfg.correction.thresholds;
+                        if let Err(e) = service.set_thresholds(t).await {
+                            eprintln!("更新阈值失败: {e}");
+                        } else {
+                            config = cfg;
+                            thresholds = t;
+                            println!("配置已更新，立即生效");
+                        }
                     }
-                }
+                    None => println!("配置已取消"),
+                },
                 "/config" => configure::show(&config),
                 "/help" => print!("{HELP}"),
                 other => println!("未知命令: {other}"),

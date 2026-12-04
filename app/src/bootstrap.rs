@@ -1,6 +1,6 @@
 //! 两个前端壳共用的启动装配：配置加载、仓储打开、服务构造。
 
-use opensay_core::Config;
+use opensay_core::{expand_tilde, Config};
 use opensay_model::OpenAiClient;
 use opensay_store::SqliteRepo;
 
@@ -28,15 +28,6 @@ impl App {
             service: CoachService::new(model, coach),
         }
     }
-}
-
-fn expand_tilde(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return format!("{home}/{rest}");
-        }
-    }
-    path.to_string()
 }
 
 /// 打开数据库；失败时回退到内存库，保证应用仍能启动。

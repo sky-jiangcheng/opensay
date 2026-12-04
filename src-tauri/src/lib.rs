@@ -22,6 +22,7 @@ fn init_tracing() {
 
 pub fn run() {
     init_tracing();
+    opensay_core::load_master_into_env();
 
     let app = App::from_config(opensay_core::Config::default());
     let state = AppState {
@@ -37,6 +38,7 @@ pub fn run() {
             commands::validate_config,
             commands::save_config_file,
             commands::load_config_file,
+            commands::configure_provider,
             commands::get_snapshot,
             commands::submit_answer,
             commands::apply_score,

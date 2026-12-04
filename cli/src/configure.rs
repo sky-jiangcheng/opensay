@@ -4,23 +4,12 @@
 //! `Secret::from_plaintext()` 加密密钥。明文密钥只存在于本次进程内存。
 
 use opensay_core::{
-    providers, ChatOverride, Config, ConfigError, ModelConfig, ModelSource, Secret,
+    build_provider_config, ensure_master_key as core_ensure_master_key, providers, save_master_key,
+    ChatOverride, Config, ConfigError, MASTER_ENV,
 };
 use std::io::{self, BufRead, Write};
-use std::path::PathBuf;
 
-const MASTER_ENV: &str = "OPENSAY_MASTER_KEY";
-
-pub fn config_path() -> PathBuf {
-    let base = std::env::var("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
-    base.join("opensay").join("config.json")
-}
-
-fn master_key_path() -> PathBuf {
-    config_path().with_file_name("master.key")
-}
+pub use opensay_core::{config_path, load_master_into_env};
 
 /// 读一行输入；EOF（管道/CI 无输入）返回 None，调用方必须据此取消或取默认值。
 fn read_line(prompt: &str) -> Option<String> {
@@ -33,50 +22,22 @@ fn read_line(prompt: &str) -> Option<String> {
     }
 }
 
-/// 读主密钥：环境变量 → 本地文件 → 引导用户创建。
+/// 交互版主密钥：已有则复用，否则询问后交给 core 加密落盘。
 fn ensure_master_key() -> String {
-    if let Ok(key) = std::env::var(MASTER_ENV) {
-        if !key.is_empty() {
-            return key;
-        }
+    if let Some(key) = opensay_core::load_master_key() {
+        return key;
     }
-    let path = master_key_path();
-    if let Ok(key) = std::fs::read_to_string(&path) {
-        let key = key.trim().to_string();
-        if !key.is_empty() {
-            return key;
-        }
-    }
-
     println!("未找到主密钥。它用于加密落盘的 API Key（不是三方服务密钥本身）。");
     println!("留空将随机生成一个（推荐），也可输入自定义值。");
-    let mut key = read_line("主密钥> ").unwrap_or_default();
-    if key.is_empty() {
-        key = format!("opensay-{}-{:x}", std::process::id(), rand_u64());
-    }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if std::fs::write(&path, &key).is_err() {
-        eprintln!("警告：无法写入 {}，本次仍可继续，但重启后需重新输入", path.display());
+    let input = read_line("主密钥> ").unwrap_or_default();
+    let key = if input.is_empty() {
+        core_ensure_master_key()
     } else {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
-        println!("主密钥已保存到 {}（权限 600）", path.display());
-    }
+        save_master_key(&input);
+        input
+    };
+    println!("主密钥已保存到 {}（权限 600）", opensay_core::master_key_path().display());
     key
-}
-
-fn rand_u64() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0)
-        ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
 fn choose_provider() -> Option<&'static providers::ProviderSpec> {
@@ -124,7 +85,7 @@ fn configure_chat(model_id: &str, temperature: f32) -> Option<ChatOverride> {
         .unwrap_or(temperature);
     Some(ChatOverride {
         model_id: if chat_id == model_id { None } else { Some(chat_id) },
-        temperature: if temp == temperature { None } else { Some(temp) },
+        temperature: Some(temp),
         ..Default::default()
     })
 }
@@ -153,7 +114,7 @@ pub fn run() -> Option<Config> {
             println!("该供应商需要 API Key，已取消");
             return None;
         }
-        Some(Secret::from_plaintext(&plain, &master))
+        Some(plain)
     } else {
         None
     };
@@ -176,34 +137,21 @@ pub fn run() -> Option<Config> {
     let temperature: f32 = ask("打分温度", "0.3").parse().unwrap_or(0.3);
     let chat = configure_chat(&model_id, 0.7);
 
-    let mut config = Config::default();
-    let mut model = ModelConfig {
-        source: if spec.id == providers::ProviderId::Ollama {
-            ModelSource::Local
-        } else {
-            ModelSource::ThirdParty
-        },
-        provider: Some(spec.id),
+    let config = match build_provider_config(
+        spec.id,
+        &model_id,
+        api_key.as_deref(),
         base_url,
-        model_id,
-        api_key,
         temperature,
         chat,
-        max_tokens: config.model.max_tokens,
-        timeout_secs: config.model.timeout_secs,
-    };
-    // 对话默认用更高温度，不继承打分的低温度。
-    if let Some(ref mut c) = model.chat {
-        if c.temperature.is_none() {
-            c.temperature = Some(0.7);
+        &master,
+    ) {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("配置校验失败：{}", describe_config_error(&e));
+            return None;
         }
-    }
-    config.model = model;
-
-    if let Err(e) = config.validate() {
-        eprintln!("配置校验失败：{}", describe_config_error(&e));
-        return None;
-    }
+    };
 
     let path = config_path();
     if let Some(parent) = path.parent() {
@@ -234,20 +182,6 @@ pub fn run() -> Option<Config> {
 
 fn describe_config_error(e: &ConfigError) -> String {
     e.to_string()
-}
-
-/// 把本地主密钥注入环境变量，供 `CoachService` 解密使用。
-/// 环境变量已存在时不覆盖。
-pub fn load_master_into_env() {
-    if std::env::var(MASTER_ENV).map(|v| !v.is_empty()).unwrap_or(false) {
-        return;
-    }
-    if let Ok(key) = std::fs::read_to_string(master_key_path()) {
-        let key = key.trim().to_string();
-        if !key.is_empty() {
-            std::env::set_var(MASTER_ENV, key);
-        }
-    }
 }
 
 /// 启动时若配置不存在，引导用户配置。返回 None 表示用户取消。

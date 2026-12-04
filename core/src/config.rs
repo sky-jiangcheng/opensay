@@ -9,13 +9,130 @@
 use crate::providers::{self, ProviderId};
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// 当前配置格式版本。
 pub const CONFIG_VERSION: &str = "1.0.0";
 
+/// 加密 API Key 用的主密钥环境变量。
+pub const MASTER_ENV: &str = "OPENSAY_MASTER_KEY";
+
 /// 维度权重求和允许的误差。
 pub const WEIGHT_TOLERANCE: f32 = 0.01;
+
+/// 展开路径开头的 `~`；非 `~/` 路径原样返回。
+pub fn expand_tilde(path: &str) -> String {
+    match path.strip_prefix("~/") {
+        Some(rest) if !rest.is_empty() => std::env::var("HOME")
+            .map(|home| format!("{home}/{rest}"))
+            .unwrap_or_else(|_| path.to_string()),
+        _ => path.to_string(),
+    }
+}
+
+/// 默认配置路径：XDG_CONFIG_HOME/opensay/config.json，回退 HOME/.config。
+pub fn config_path() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
+    base.join("opensay").join("config.json")
+}
+
+pub fn master_key_path() -> PathBuf {
+    config_path().with_file_name("master.key")
+}
+
+/// 主密钥：环境变量优先，其次本地文件。
+pub fn load_master_key() -> Option<String> {
+    std::env::var(MASTER_ENV)
+        .ok()
+        .filter(|k| !k.is_empty())
+        .or_else(|| {
+            std::fs::read_to_string(master_key_path())
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+}
+
+/// 把本地主密钥注入环境变量；已有则不覆盖。
+pub fn load_master_into_env() {
+    if std::env::var(MASTER_ENV).map(|v| !v.is_empty()).unwrap_or(false) {
+        return;
+    }
+    if let Some(key) = load_master_key() {
+        std::env::set_var(MASTER_ENV, key);
+    }
+}
+
+fn rand_u64() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+        ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// 取已有主密钥；没有则生成并写入 master.key（权限 600）。
+pub fn ensure_master_key() -> String {
+    if let Some(key) = load_master_key() {
+        return key;
+    }
+    let key = format!("opensay-{}-{:x}", std::process::id(), rand_u64());
+    save_master_key(&key);
+    key
+}
+
+/// 写入主密钥；失败只告警，不阻断本次配置。
+pub fn save_master_key(key: &str) {
+    let path = master_key_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::write(&path, key).is_err() {
+        eprintln!("警告：无法写入 {}，本次仍可继续，但重启后需重新输入", path.display());
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
+/// 从向导/桌面端收集的参数构造完整配置并校验；明文 Key 只在此处加密一次。
+pub fn build_provider_config(
+    provider: ProviderId,
+    model_id: &str,
+    api_key: Option<&str>,
+    base_url: Option<String>,
+    temperature: f32,
+    chat: Option<ChatOverride>,
+    master_key: &str,
+) -> Result<Config, ConfigError> {
+    let spec = providers::lookup(provider)
+        .ok_or_else(|| ConfigError::invalid("provider", "未知供应商"))?;
+    let defaults = Config::default().model;
+    let mut config = Config::default();
+    config.model = ModelConfig {
+        source: if provider == ProviderId::Ollama {
+            ModelSource::Local
+        } else {
+            ModelSource::ThirdParty
+        },
+        provider: Some(provider),
+        base_url: Some(base_url.unwrap_or_else(|| spec.base_url.unwrap_or_default().to_string())),
+        model_id: model_id.to_string(),
+        api_key: api_key.map(|plain| Secret::from_plaintext(plain, master_key)),
+        temperature,
+        chat,
+        max_tokens: defaults.max_tokens,
+        timeout_secs: defaults.timeout_secs,
+    };
+    config.validate()?;
+    Ok(config)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {

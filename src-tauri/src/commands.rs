@@ -4,7 +4,8 @@
 
 use opensay_app::CoachService;
 use opensay_core::{
-    CoachError, Config, ErrorPayload, MachineSnapshot, ScoreReport, Session, TtsEngine, TtsRequest,
+    build_provider_config, ensure_master_key, expand_tilde, ChatOverride, CoachError, Config,
+    ErrorPayload, MachineSnapshot, ProviderId, ScoreReport, Session, TtsEngine, TtsRequest,
     TtsSynthesizer, TurnRecord,
 };
 use opensay_model::{ChatMessage, HttpTtsEngine};
@@ -49,6 +50,11 @@ pub fn validate_config(config: Config) -> Result<(), ErrorPayload> {
 pub fn save_config_file(state: State<'_, AppState>, path: String) -> Result<(), ErrorPayload> {
     let config = state.config.lock().map_err(lock_err)?;
     let text = config.to_pretty_json().map_err(CoachError::from)?;
+    let path = expand_tilde(&path);
+    if let Some(parent) = std::path::Path::new(&path).parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| CoachError::Internal(format!("创建配置目录失败: {e}")))?;
+    }
     std::fs::write(path, text)
         .map_err(|e| CoachError::Internal(format!("写入配置失败: {e}")))?;
     Ok(())
@@ -56,7 +62,52 @@ pub fn save_config_file(state: State<'_, AppState>, path: String) -> Result<(), 
 
 #[tauri::command]
 pub async fn load_config_file(state: State<'_, AppState>, path: String) -> Result<Config, ErrorPayload> {
-    let config = Config::load(path).map_err(CoachError::from)?;
+    let config = Config::load(expand_tilde(&path)).map_err(CoachError::from)?;
+    let thresholds = config.correction.thresholds;
+    {
+        let mut slot = state.config.lock().map_err(lock_err)?;
+        *slot = config.clone();
+    }
+    state.service.set_thresholds(thresholds).await?;
+    Ok(config)
+}
+
+/// 桌面端配置向导入口：参数与 CLI 向导等价，复用同一套构造与校验。
+#[tauri::command]
+pub async fn configure_provider(
+    state: State<'_, AppState>,
+    provider: ProviderId,
+    model_id: String,
+    api_key: Option<String>,
+    base_url: Option<String>,
+    temperature: Option<f32>,
+    chat_model_id: Option<String>,
+    chat_temperature: Option<f32>,
+) -> Result<Config, ErrorPayload> {
+    let master = ensure_master_key();
+    let chat = match (chat_model_id, chat_temperature) {
+        (Some(id), temp) => Some(ChatOverride {
+            model_id: Some(id),
+            temperature: temp,
+            ..Default::default()
+        }),
+        (None, Some(temp)) => Some(ChatOverride {
+            temperature: Some(temp),
+            ..Default::default()
+        }),
+        (None, None) => None,
+    };
+    let config = build_provider_config(
+        provider,
+        &model_id,
+        api_key.as_deref(),
+        base_url,
+        temperature.unwrap_or(0.3),
+        chat,
+        &master,
+    )
+    .map_err(CoachError::from)?;
+
     let thresholds = config.correction.thresholds;
     {
         let mut slot = state.config.lock().map_err(lock_err)?;
