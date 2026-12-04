@@ -87,7 +87,7 @@ opensay --no-tui                      # 轻量行模式（管道/CI 自动使用
 
 脚本会自动安装 tauri-cli（首次）与前端依赖。macOS 需 Xcode 命令行工具；Linux 需 webkit2gtk 等系统库（脚本内有提示）。若 macOS 上 tauri 的 dmg 脚本与新版 hdiutil 不兼容，脚本会自动回退到 hdiutil 生成 dmg。
 
-桌面端可通过 `configure_provider` 命令配置 provider（参数与 CLI 向导等价，复用同一套校验与密钥加密）；`save_config_file` / `load_config_file` 支持 `~` 路径并自动创建父目录。
+界面为经典 ChatGPT 风格：左侧深色会话列表、中间消息流、底部输入框，支持逐 token 流式反馈、四维打分卡片与朗读按钮。「模型设置」弹窗通过 `configure_provider` 命令配置 provider（参数与 CLI 向导等价，复用同一套校验与密钥加密）；`save_config_file` / `load_config_file` 支持 `~` 路径并自动创建父目录。
 
 ## 快速验证
 

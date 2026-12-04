@@ -7,6 +7,8 @@ import { PracticeMachine, StateError } from './state/machine';
 import { parseReport, verdictOf, weightedTotal } from './state/scoring';
 import { createBrowserTts } from './tts/browser';
 import type { Config } from './types/config';
+import './app';
+import './styles.css';
 
 export interface OpenSayBridge {
   validateConfig: typeof validateConfig;
