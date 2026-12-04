@@ -5,6 +5,7 @@
 pub mod asr;
 pub mod client;
 pub mod error;
+pub mod pool;
 pub mod request;
 pub mod retry;
 pub mod tts;
@@ -13,6 +14,7 @@ pub mod sse;
 pub use asr::{HttpAsrEngine, TranscriptionRequest};
 pub use client::{extract_content, OpenAiClient};
 pub use error::ModelError;
+pub use pool::pooled_blocking_client;
 pub use request::{chat_completions_url, ChatMessage, ChatRequest, ResponseFormat};
 pub use retry::{score_with_retry, RetryPolicy};
 pub use tts::{HttpTtsEngine, SpeechRequest};

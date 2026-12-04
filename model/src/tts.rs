@@ -5,10 +5,12 @@
 //! Edge TTS 依赖 WebSocket，需先引入 tungstenite 客户端，见 README 的待办。
 
 use crate::error::ModelError;
+use crate::pool::pooled_blocking_client;
 use crate::request::audio_speech_url;
 use opensay_core::config::TtsEngine as TtsEngineKind;
 use opensay_core::{ModelEndpoint, TtsSynthesizer, TtsRequest, TtsError};
 use serde::Serialize;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// OpenAI 兼容的 `/audio/speech` 请求体。
@@ -25,8 +27,10 @@ pub struct SpeechRequest {
 }
 
 /// 走 HTTP 的 TTS 引擎。
+///
+/// 共享进程级阻塞客户端（连接池只建一次）；超时按请求设置，互不干扰。
 pub struct HttpTtsEngine {
-    http: reqwest::blocking::Client,
+    http: Arc<reqwest::blocking::Client>,
     endpoint: ModelEndpoint,
     /// 引擎默认音色；请求未指定时使用。
     voice: Option<String>,
@@ -40,13 +44,8 @@ impl HttpTtsEngine {
         voice: Option<&str>,
         api_key: Option<String>,
     ) -> Result<Self, TtsError> {
-        let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(endpoint.timeout_secs))
-            .build()
-            .map_err(|e| TtsError::Network(e.to_string()))?;
-
         Ok(HttpTtsEngine {
-            http,
+            http: pooled_blocking_client(),
             endpoint: endpoint.clone(),
             voice: voice.map(str::to_string),
             api_key,
@@ -79,7 +78,11 @@ impl TtsSynthesizer for HttpTtsEngine {
         };
 
         let url = audio_speech_url(&self.endpoint.base_url);
-        let mut builder = self.http.post(url).json(&body);
+        let mut builder = self
+            .http
+            .post(url)
+            .timeout(Duration::from_secs(self.endpoint.timeout_secs.max(1)))
+            .json(&body);
 
         if let Some(key) = self
             .api_key

@@ -108,10 +108,10 @@ opensay --no-tui                      # 轻量行模式（管道/CI 自动使用
 ## 快速验证
 
 ```bash
-cd core  && cargo test --offline   # 67 个测试：62 单元 + 5 集成
-cd model && cargo test --offline   # 33 个测试：22 单元 + 11 集成（含重试、流式降级、TTS/ASR、真实 HTTP 往返）
+cd core  && cargo test --offline   # 71 个测试：66 单元 + 5 集成（含主密钥熵源/0600/状态机回滚）
+cd model && cargo test --offline   # 34 个测试：23 单元 + 11 集成（含重试、流式降级、TTS/ASR、连接池、真实 HTTP 往返）
 cd store && cargo test --offline   #  6 个测试：落库 / 恢复 / 错题本
-cd app   && cargo test --offline   #  8 个测试：Actor 串行、恢复、阈值更新、密钥加解密往返
+cd app   && cargo test --offline   #  9 个测试：Actor 串行、恢复、阈值更新、密钥加解密往返、落库回滚
 cd eval  && cargo test --offline   #  9 个测试：统计量、方差识别、期望判定
 cd cli   && cargo test --offline   # CLI 无单测，cargo build 验证
 ```
@@ -226,6 +226,8 @@ cd cli   && cargo test --offline   # CLI 无单测，cargo build 验证
 - `Secret` 的 `Debug` 输出 `Secret(<redacted>)`，不会泄露。
 - 落盘与 `to_client_snapshot()` 都只写密文；快照额外剥掉 `api_key` 字段。
 - 加密是带主密钥的流混淆，用于防明文泄露；**生产环境应把主密钥放进 macOS Keychain / Windows Credential Manager**，不要硬编码。
+- 主密钥由操作系统随机源生成（`getrandom`，不可预测），不再用「时间戳 + PID」这类可推算的熵；OS 随机源不可用时才回退。
+- `master.key` 与含 API Key 密文的 `config.json` 都以 0600 落盘（仅属主可读写），权限口径一致。
 
 ## 持久化
 
@@ -242,7 +244,8 @@ SQLite 仓储（`opensay-store`）实现 `opensay_core::SessionRepo` 端口，�
 
 1. **一次打分 = 一条不可变记录**。错题本 = 查 `total < 阈值`，A/B = 按 `model_id` 分组；
 2. **状态可恢复**。应用重启后 `restore_session` 从 `turns` + 最新 `scores` 重建状态机；
-3. **配置版本可追溯**。`config_version` 记在 session 上，旧记录不会因改配置而失真。
+3. **配置版本可追溯**。`config_version` 记在 session 上，旧记录不会因改配置而失真；
+4. **状态机与数据库一致**。`apply_score` 先推进状态机再落库；若落库失败（如 SQLite 异常），状态机与上下文一并回滚——对调用方而言这次打分等于没有发生过，该轮仍可重新打分推进。
 
 数据库路径取 `persistence.db_path`（`~` 自动展开）；打不开时回退内存库，保证应用仍能启动。
 
@@ -260,6 +263,8 @@ SQLite 仓储（`opensay-store`）实现 `opensay_core::SessionRepo` 端口，�
 - **立即失败**：401、参数错误、响应缺字段——重试只会浪费额度。
 
 实现分布：`opensay-core::CoachError`（统一错误 + `is_retryable`）、`opensay-model::score_with_retry`（退避）。
+
+**流式对话的超时语义**：连接/空闲（读）超时设在客户端级；非流式请求另套 `timeout_secs` 总时长，流式请求不再受总时长约束——长回复不会被整体时长截断，只有模型长时间不吐字（空闲 60s）才判超时。
 
 日志走 `tracing`，`RUST_LOG` 可控，默认 `opensay=info,warn`。
 
@@ -405,13 +410,14 @@ await invoke('tts_speak', { text: 'Your corrected sentence.' });
 
 - 朗读前会自动 `cancel()` 上一句，避免叠加；
 - `tts_speak` 复用**对话端点**的地址与密钥——同一家供应商的 TTS 与对话通常共用一套凭证；
+- 三方 TTS 与 ASR 引擎共用一个进程级阻塞客户端（连接池只建一次），重复朗读/识别可复用连接，超时按请求设置；
 - 文本为空或语速/音高越界，在进入引擎前就被 `TtsRequest::validate()` 拦下。
 
 ## 下一步（对应架构迁移计划）
 
-- ✅ **第 1 步：`ModelClient`** —— `model/` crate 已落地：`score` 非流式、`chat_stream` 流式，16 个测试通过。
-- ✅ **第 2 步：`SessionRepo` + SQLite** —— `store/` crate 已落地：落库、恢复、错题本，6 个测试通过。
-- ✅ **第 3 步：`Mutex` → Actor** —— `app/` crate 已落地：`CoachActor` 独占状态，mpsc 串行，5 个测试通过。
+- ✅ **第 1 步：`ModelClient`** —— `model/` crate 已落地：`score` 非流式、`chat_stream` 流式。
+- ✅ **第 2 步：`SessionRepo` + SQLite** —— `store/` crate 已落地：落库、恢复、错题本。
+- ✅ **第 3 步：`Mutex` → Actor** —— `app/` crate 已落地：`CoachActor` 独占状态，mpsc 串行，落库失败自动回滚。
 - ✅ **第 4 步：统一 `CoachError` + 重试 + tracing** —— 线格式错误、退避重试、结构化日志，均已接入。
 - ✅ **第 5 步：`opensay-eval` CLI** —— 金标集回归、方差报告、CI 退出码。
 - ✅ **配套：Phase 0 实测工具** —— 多模型对比脚本 + 决策标准文档。

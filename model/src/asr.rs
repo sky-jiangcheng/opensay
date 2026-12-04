@@ -7,10 +7,12 @@
 //! 浏览器引擎不在这里：它只能在 WebView 内识别，见 `frontend/src/asr/browser.ts`。
 
 use crate::error::ModelError;
+use crate::pool::pooled_blocking_client;
 use crate::request::audio_transcriptions_url;
 use base64::Engine as _;
 use opensay_core::{AsrError, AsrResult, AsrTranscriber};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// 识别请求体。
@@ -35,11 +37,14 @@ pub struct TranscriptionResponse {
 }
 
 /// 走 HTTP 的识别引擎。
+///
+/// 共享进程级阻塞客户端（连接池只建一次）；超时按请求设置，互不干扰。
 pub struct HttpAsrEngine {
-    http: reqwest::blocking::Client,
+    http: Arc<reqwest::blocking::Client>,
     base_url: String,
     model_id: String,
     api_key: Option<String>,
+    timeout_secs: u64,
 }
 
 impl HttpAsrEngine {
@@ -49,16 +54,12 @@ impl HttpAsrEngine {
         api_key: Option<String>,
         timeout_secs: u64,
     ) -> Result<Self, AsrError> {
-        let http = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(timeout_secs.max(1)))
-            .build()
-            .map_err(|e| AsrError::Network(e.to_string()))?;
-
         Ok(HttpAsrEngine {
-            http,
+            http: pooled_blocking_client(),
             base_url: base_url.to_string(),
             model_id: model_id.to_string(),
             api_key,
+            timeout_secs,
         })
     }
 }
@@ -86,7 +87,11 @@ impl AsrTranscriber for HttpAsrEngine {
         };
 
         let url = audio_transcriptions_url(&self.base_url);
-        let mut builder = self.http.post(url).json(&body);
+        let mut builder = self
+            .http
+            .post(url)
+            .timeout(Duration::from_secs(self.timeout_secs.max(1)))
+            .json(&body);
 
         if let Some(key) = self
             .api_key

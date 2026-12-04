@@ -106,6 +106,8 @@ pub struct PracticeMachine {
     last_report: Option<ScoreReport>,
     history: Vec<Transition>,
     seq: u64,
+    /// 最近一次 `apply_score` 之前的 `last_report`，用于落库失败时回滚。
+    prev_last_report: Option<Option<ScoreReport>>,
 }
 
 impl PracticeMachine {
@@ -117,6 +119,7 @@ impl PracticeMachine {
             last_report: None,
             history: Vec::new(),
             seq: 0,
+            prev_last_report: None,
         }
     }
 
@@ -137,6 +140,7 @@ impl PracticeMachine {
             last_report,
             history: Vec::new(),
             seq: 0,
+            prev_last_report: None,
         }
     }
 
@@ -222,6 +226,7 @@ impl PracticeMachine {
 
         let verdict = report.verdict(&self.thresholds);
         let total = report.total;
+        self.prev_last_report = Some(self.last_report.clone());
         self.last_report = Some(report);
 
         if verdict.is_pass() {
@@ -256,6 +261,24 @@ impl PracticeMachine {
                 ),
             )
         }
+    }
+
+    /// 撤销最近一次 `apply_score`：把状态、`last_report`、历史与序号恢复到打分前。
+    ///
+    /// 调用方（如 Actor）在状态机已推进但落库失败时使用，保证「状态机与数据库
+    /// 一致」——失败的这次打分对调用方而言等于没有发生过。
+    /// 若最近一次转移不是 `apply_score`，则不做任何事。
+    pub fn undo_last_apply_score(&mut self) {
+        let Some(t) = self.history.last().cloned() else {
+            return;
+        };
+        if t.action != PracticeAction::ApplyScore {
+            return;
+        }
+        self.history.pop();
+        self.seq = t.seq.saturating_sub(1);
+        self.state = t.from;
+        self.last_report = self.prev_last_report.take().flatten();
     }
 
     /// 进入下一轮。只允许从 `TurnComplete` 出发。
@@ -424,6 +447,37 @@ mod tests {
             m.submit_answer(),
             Err(StateError::InvalidTransition { .. })
         ));
+    }
+
+    #[test]
+    fn undo_last_apply_score_reverts_state() {
+        let mut m = machine();
+        m.submit_answer().unwrap();
+        m.apply_score(report(60)).unwrap();
+        assert_eq!(m.state(), PracticeState::NeedsCorrection);
+        assert_eq!(m.last_report().map(|r| r.total), Some(60));
+
+        m.undo_last_apply_score();
+        assert_eq!(m.state(), PracticeState::AwaitingScore);
+        assert!(m.last_report().is_none());
+        assert_eq!(m.history().len(), 1, "被撤销的转移不应留在历史里");
+
+        // 撤销后这一轮仍可正常重新打分
+        m.apply_score(report(95)).unwrap();
+        assert_eq!(m.state(), PracticeState::TurnComplete);
+    }
+
+    #[test]
+    fn undo_is_noop_when_last_is_not_apply_score() {
+        let mut m = machine();
+        m.submit_answer().unwrap();
+        m.undo_last_apply_score(); // 最近一次是 SubmitAnswer，应无副作用
+        assert_eq!(m.state(), PracticeState::AwaitingScore);
+        assert_eq!(m.history().len(), 1);
+        assert_eq!(m.attempts(), 1);
+
+        m.undo_last_apply_score();
+        assert_eq!(m.history().len(), 1, "空机器上的撤销同样无副作用");
     }
 
     #[test]

@@ -16,8 +16,14 @@ pub struct OpenAiClient {
 }
 
 impl OpenAiClient {
+    /// 连接与空闲（读）超时设在客户端级：
+    /// - 非流式（打分）请求另套各自总时长 `.timeout()`，语义不变；
+    /// - 流式（对话）请求不再受总时长约束，只受「相邻数据块空闲 60s」限制，
+    ///   长回复不会被整体时长截断，模型长时间不吐字才会超时。
     pub fn new() -> Result<Self, ModelError> {
         let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .read_timeout(Duration::from_secs(60))
             .build()
             .map_err(|e| ModelError::Network(e.to_string()))?;
         Ok(Self { http })
@@ -127,8 +133,14 @@ impl OpenAiClient {
         let mut builder = self
             .http
             .post(url)
-            .timeout(Duration::from_secs(endpoint.timeout_secs))
             .json(req);
+
+        // 非流式：总时长上限 `.timeout()`，超时后交退避重试。
+        // 流式：不套总时长（长回复不应被整体时长截断），空闲超时由客户端级
+        // read_timeout 约束——模型长时间不吐字才判超时。
+        if !endpoint.streaming {
+            builder = builder.timeout(Duration::from_secs(endpoint.timeout_secs));
+        }
 
         if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
             builder = builder.header(reqwest::header::AUTHORIZATION, format!("Bearer {key}"));

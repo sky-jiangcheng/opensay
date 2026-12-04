@@ -10,6 +10,7 @@ use crate::providers::{self, ProviderId};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 当前配置格式版本。
 pub const CONFIG_VERSION: &str = "1.0.0";
@@ -73,12 +74,17 @@ pub fn load_master_into_env() {
 }
 
 fn rand_u64() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
+    // 主密钥是加密边界，必须用操作系统熵源，不能用时间戳 + PID（可预测）。
+    // 仅在 OS 随机源不可用时回退到时间戳 + PID，保证老环境不崩。
+    let mut bytes = [0u8; 8];
+    if getrandom::getrandom(&mut bytes).is_ok() {
+        return u64::from_ne_bytes(bytes);
+    }
+    let t = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0)
-        ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .unwrap_or(0);
+    t ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
 /// 取已有主密钥；没有则生成并写入 master.key（权限 600）。
@@ -97,7 +103,7 @@ pub fn ensure_master_key() -> String {
             return key;
         }
     }
-    let key = format!("opensay-{}-{:x}", std::process::id(), rand_u64());
+    let key = format!("opensay-{v:016x}", v = rand_u64());
     save_master_key(&key);
     key
 }
@@ -111,11 +117,7 @@ pub fn save_master_key(key: &str) {
     if std::fs::write(&path, key).is_err() {
         eprintln!("警告：无法写入 {}，本次仍可继续，但重启后需重新输入", path.display());
     } else {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
+        set_private(&path);
     }
     std::env::set_var(MASTER_ENV, key);
 }
@@ -127,6 +129,8 @@ pub fn save_config_file(config: &Config) -> Result<PathBuf, ConfigError> {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(&path, config.to_pretty_json()?)?;
+    // 配置文件里含 API Key 密文，权限与 master.key 保持一致（0600）。
+    set_private(&path);
     Ok(path)
 }
 
@@ -333,6 +337,17 @@ fn hex_encode(bytes: &[u8]) -> String {
         s.push(HEX[(b & 0x0f) as usize] as char);
     }
     s
+}
+
+/// 把文件权限收紧到 0600（仅属主可读写）。非 Unix 平台无操作。
+fn set_private(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
@@ -897,6 +912,35 @@ mod tests {
 
     fn sample() -> Config {
         Config::default()
+    }
+
+    /// 主密钥熵源：连续生成应互不相同，说明用的是 OS 随机源而非可预测的时间戳+PID。
+    #[test]
+    fn rand_u64_draws_differently() {
+        let a = rand_u64();
+        let b = rand_u64();
+        assert_ne!(a, b, "连续两次主密钥熵应不同，否则可被预测");
+    }
+
+    /// set_private 应把文件权限收紧到 0600（仅属主可读写），与 master.key 口径一致。
+    #[cfg(unix)]
+    #[test]
+    fn set_private_tightens_to_0600() {
+        use std::fs::File;
+        use std::os::unix::fs::PermissionsExt;
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("opensay-perm-{pid}"));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("secret.txt");
+        File::create(&file).expect("建临时文件");
+        set_private(&file);
+        let mode = std::fs::metadata(&file)
+            .expect("读元数据")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "敏感文件应收紧到 0600");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

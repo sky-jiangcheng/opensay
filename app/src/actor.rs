@@ -23,7 +23,7 @@ pub struct PersistMeta {
     pub config_version: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct CurrentContext {
     pub session_id: Option<String>,
     pub turn_id: Option<String>,
@@ -185,17 +185,27 @@ impl CoachActor {
         report: ScoreReport,
         meta: PersistMeta,
     ) -> Result<MachineSnapshot, CoachError> {
+        // 先记下转移前的上下文；落库失败时需要把它和状态机一起回滚，
+        // 避免「状态机已前进、库里没记录」的不一致。
+        let context_before = self.current.clone();
         self.machine.apply_score(report.clone())?;
-        let snapshot = self.machine.snapshot();
-        self.persist(&report, &meta, &snapshot)?;
-        Ok(snapshot)
+
+        match self.persist(&report, &meta) {
+            Ok(()) => Ok(self.machine.snapshot()),
+            Err(e) => {
+                // 回滚：撤销这次 apply_score 的状态转移，并恢复转移前的上下文。
+                self.machine.undo_last_apply_score();
+                self.current = context_before;
+                tracing::warn!(error = %e, "打分落库失败，已回滚状态机与上下文");
+                Err(e)
+            }
+        }
     }
 
     fn persist(
         &mut self,
         report: &ScoreReport,
         meta: &PersistMeta,
-        snapshot: &MachineSnapshot,
     ) -> Result<(), CoachError> {
         let now = now_millis();
 
@@ -223,8 +233,11 @@ impl CoachActor {
             }
         };
 
+        // 消息与打分共用同一序号（本轮第几次提交），由状态机快照决定。
+        let attempt = self.machine.attempts();
+
         self.repo.append_message(&MessageRecord {
-            id: format!("msg_{turn_id}_{}", snapshot.attempts),
+            id: format!("msg_{turn_id}_{attempt}"),
             turn_id: turn_id.clone(),
             role: "user".to_string(),
             content: meta.answer.clone(),
@@ -232,9 +245,9 @@ impl CoachActor {
         })?;
 
         self.repo.append_score(&ScoreRecord {
-            id: format!("scr_{turn_id}_{}", snapshot.attempts),
+            id: format!("scr_{turn_id}_{attempt}"),
             turn_id: turn_id.clone(),
-            attempt: snapshot.attempts,
+            attempt,
             total: report.total,
             verdict: report.verdict(&self.thresholds),
             dimensions: report.dimensions.clone(),
@@ -242,12 +255,11 @@ impl CoachActor {
             created_at: now,
         })?;
 
-        self.repo
-            .save_turn_state(&turn_id, snapshot.state, snapshot.attempts)?;
+        self.repo.save_turn_state(&turn_id, self.machine.state(), attempt)?;
 
         tracing::debug!(
             turn_id = %turn_id,
-            attempt = snapshot.attempts,
+            attempt,
             total = report.total,
             "评分已落库"
         );
