@@ -1,0 +1,12 @@
+[package]
+name = "opensay-app"
+version = "0.1.0"
+edition = "2021"
+description = "用例编排与 Actor"
+
+[dependencies]
+opensay-core = { path = "../core" }
+opensay-model = { path = "../model" }
+opensay-store = { path = "../store" }
+tokio = { version = "1", features = ["sync", "rt", "rt-multi-thread", "macros"] }
+tracing = "0.1"

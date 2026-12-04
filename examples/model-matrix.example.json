@@ -1,0 +1,34 @@
+{
+  "gold": "examples/goldset.example.json",
+  "base_config": "examples/config.example.json",
+  "repeat": 3,
+  "stability_threshold": 5.0,
+  "min_pass_rate": 0.8,
+  "models": [
+    {
+      "name": "local-qwen2.5-7b",
+      "provider": "ollama",
+      "source": "local",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model_id": "qwen2.5:7b",
+      "temperature": 0.3
+    },
+    {
+      "name": "local-qwen2.5-14b",
+      "provider": "ollama",
+      "source": "local",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model_id": "qwen2.5:14b",
+      "temperature": 0.3
+    },
+    {
+      "name": "deepseek-chat",
+      "provider": "deepseek",
+      "source": "remote",
+      "base_url": "https://api.deepseek.com/v1",
+      "model_id": "deepseek-chat",
+      "temperature": 0.3,
+      "api_key_cipher": null
+    }
+  ]
+}

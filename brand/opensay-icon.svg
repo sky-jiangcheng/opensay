@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="开口 OpenSay 图标">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF8A6B"/>
+      <stop offset="1" stop-color="#F2502F"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF6B4A"/>
+      <stop offset="1" stop-color="#F2502F"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 圆角方形底 -->
+  <rect width="1024" height="1024" rx="230" fill="url(#bg)"/>
+
+  <!-- 对话气泡 + 尾巴 -->
+  <g fill="#FFFFFF">
+    <rect x="232" y="280" width="560" height="380" rx="108"/>
+    <path d="M 366 596 L 512 596 L 344 800 Z"/>
+  </g>
+
+  <!-- 气泡内的声波柱 -->
+  <g fill="url(#bar)">
+    <rect x="370" y="410" width="44" height="120" rx="22"/>
+    <rect x="450" y="370" width="44" height="200" rx="22"/>
+    <rect x="530" y="340" width="44" height="260" rx="22"/>
+    <rect x="610" y="390" width="44" height="160" rx="22"/>
+  </g>
+</svg>

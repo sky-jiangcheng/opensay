@@ -1,0 +1,18 @@
+[package]
+name = "opensay-cli"
+version = "0.1.0"
+edition = "2021"
+description = "OpenSay 命令行陪练：与桌面端共享 CoachService"
+license = "MIT"
+
+[[bin]]
+name = "opensay"
+path = "src/main.rs"
+
+[dependencies]
+crossterm = "0.28"
+opensay-app = { path = "../app" }
+opensay-core = { path = "../core" }
+opensay-model = { path = "../model" }
+ratatui = "0.29"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

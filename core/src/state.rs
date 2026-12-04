@@ -1,0 +1,481 @@
+//! 练习状态机：把「提交 → 打分 → 修改 → 达标 → AI 回复」固化成可测的显式状态。
+//!
+//! ```text
+//!            SubmitAnswer                ApplyScore(pass)
+//!   Idle ─────────────────▶ AwaitingScore ─────────────────▶ TurnComplete
+//!    ▲                          │                                 │
+//!    │                          │ ApplyScore(fail)                │ NextTurn
+//!    │                          ▼                                 │
+//!    │                    NeedsCorrection ──────SubmitAnswer──────┘
+//!    │                          │
+//!    └──────── Reset ───────────┘
+//! ```
+//!
+//! 超过 `max_attempts` 后，即使仍未达标也会放行到 `TurnComplete`，
+//! 避免用户被卡死——这是「最佳努力放行」而非「通过」。
+
+use crate::config::Thresholds;
+use crate::scoring::{ScoreReport, Verdict};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PracticeState {
+    /// 无进行中的一轮练习。
+    Idle,
+    /// 已提交回答，等待打分结果。
+    AwaitingScore,
+    /// 未达标，等待用户修改后重发。
+    NeedsCorrection,
+    /// 本轮完成，AI 可以回复。
+    TurnComplete,
+}
+
+impl PracticeState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PracticeState::Idle => "idle",
+            PracticeState::AwaitingScore => "awaiting_score",
+            PracticeState::NeedsCorrection => "needs_correction",
+            PracticeState::TurnComplete => "turn_complete",
+        }
+    }
+
+    /// 从落库的字符串恢复。
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "idle" => Some(PracticeState::Idle),
+            "awaiting_score" => Some(PracticeState::AwaitingScore),
+            "needs_correction" => Some(PracticeState::NeedsCorrection),
+            "turn_complete" => Some(PracticeState::TurnComplete),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PracticeAction {
+    SubmitAnswer,
+    ApplyScore,
+    NextTurn,
+    Reset,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StateError {
+    #[error("非法状态转移：当前 {from:?} 不接受动作 {action:?}")]
+    InvalidTransition {
+        from: PracticeState,
+        action: PracticeAction,
+    },
+}
+
+/// 一次状态转移的记录，用于 UI 动画与调试回放。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Transition {
+    pub seq: u64,
+    pub from: PracticeState,
+    pub action: PracticeAction,
+    pub to: PracticeState,
+    /// 当前一轮内已提交次数。
+    pub attempts: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    pub note: String,
+}
+
+/// 状态机快照，可直接序列化给前端。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MachineSnapshot {
+    pub state: PracticeState,
+    pub attempts: u32,
+    pub max_attempts: u32,
+    pub attempts_remaining: u32,
+    pub last_report: Option<ScoreReport>,
+    pub history: Vec<Transition>,
+}
+
+pub struct PracticeMachine {
+    state: PracticeState,
+    thresholds: Thresholds,
+    /// 当前一轮内已提交次数（首次提交即 1）。
+    attempts: u32,
+    last_report: Option<ScoreReport>,
+    history: Vec<Transition>,
+    seq: u64,
+}
+
+impl PracticeMachine {
+    pub fn new(thresholds: Thresholds) -> Self {
+        PracticeMachine {
+            state: PracticeState::Idle,
+            thresholds,
+            attempts: 0,
+            last_report: None,
+            history: Vec::new(),
+            seq: 0,
+        }
+    }
+
+    /// 从持久化状态恢复。用于应用重启后继续未完成的一轮练习。
+    ///
+    /// `history` 不恢复——转移记录属于回放数据，由仓储层按需查询，
+    /// 不参与状态判断，避免把展示数据混进领域状态。
+    pub fn restore(
+        thresholds: Thresholds,
+        state: PracticeState,
+        attempts: u32,
+        last_report: Option<ScoreReport>,
+    ) -> Self {
+        PracticeMachine {
+            state,
+            thresholds,
+            attempts,
+            last_report,
+            history: Vec::new(),
+            seq: 0,
+        }
+    }
+
+    pub fn state(&self) -> PracticeState {
+        self.state
+    }
+
+    pub fn attempts(&self) -> u32 {
+        self.attempts
+    }
+
+    pub fn attempts_remaining(&self) -> u32 {
+        self.thresholds.max_attempts.saturating_sub(self.attempts)
+    }
+
+    pub fn last_report(&self) -> Option<&ScoreReport> {
+        self.last_report.as_ref()
+    }
+
+    pub fn history(&self) -> &[Transition] {
+        &self.history
+    }
+
+    pub fn snapshot(&self) -> MachineSnapshot {
+        MachineSnapshot {
+            state: self.state,
+            attempts: self.attempts,
+            max_attempts: self.thresholds.max_attempts,
+            attempts_remaining: self.attempts_remaining(),
+            last_report: self.last_report.clone(),
+            history: self.history.clone(),
+        }
+    }
+
+    /// 更新阈值（配置变更后生效）。只影响之后的判定，不追溯历史记录。
+    pub fn set_thresholds(&mut self, thresholds: Thresholds) {
+        self.thresholds = thresholds;
+    }
+
+    /// 用户提交（或修改后重发）。允许从 Idle / NeedsCorrection 进入。
+    pub fn submit_answer(&mut self) -> Result<&Transition, StateError> {
+        match self.state {
+            PracticeState::Idle => {
+                self.attempts = 1;
+                self.last_report = None;
+                self.transition(
+                    PracticeAction::SubmitAnswer,
+                    PracticeState::AwaitingScore,
+                    None,
+                    None,
+                    "首次提交，等待打分".to_string(),
+                )
+            }
+            PracticeState::NeedsCorrection => {
+                self.attempts += 1;
+                self.transition(
+                    PracticeAction::SubmitAnswer,
+                    PracticeState::AwaitingScore,
+                    None,
+                    None,
+                    format!("第 {} 次提交，等待重新打分", self.attempts),
+                )
+            }
+            from => Err(StateError::InvalidTransition {
+                from,
+                action: PracticeAction::SubmitAnswer,
+            }),
+        }
+    }
+
+    /// 打分结果回来。允许从 AwaitingScore 进入。
+    ///
+    /// - 达标：进入 `TurnComplete`。
+    /// - 未达标但还有次数：进入 `NeedsCorrection`。
+    /// - 未达标且次数用尽：放行到 `TurnComplete` 并标注 `released`。
+    pub fn apply_score(&mut self, report: ScoreReport) -> Result<&Transition, StateError> {
+        if self.state != PracticeState::AwaitingScore {
+            return Err(StateError::InvalidTransition {
+                from: self.state,
+                action: PracticeAction::ApplyScore,
+            });
+        }
+
+        let verdict = report.verdict(&self.thresholds);
+        let total = report.total;
+        self.last_report = Some(report);
+
+        if verdict.is_pass() {
+            let note = match verdict {
+                Verdict::AutoPassed => "达到自动放行线，直接完成".to_string(),
+                _ => "达到确认线，本轮完成".to_string(),
+            };
+            self.transition(
+                PracticeAction::ApplyScore,
+                PracticeState::TurnComplete,
+                Some(total),
+                Some(verdict),
+                note,
+            )
+        } else if self.attempts >= self.thresholds.max_attempts {
+            self.transition(
+                PracticeAction::ApplyScore,
+                PracticeState::TurnComplete,
+                Some(total),
+                Some(verdict),
+                "达到最大修改次数，按最佳努力放行".to_string(),
+            )
+        } else {
+            self.transition(
+                PracticeAction::ApplyScore,
+                PracticeState::NeedsCorrection,
+                Some(total),
+                Some(verdict),
+                format!(
+                    "未达标，剩余 {} 次修改机会",
+                    self.thresholds.max_attempts - self.attempts
+                ),
+            )
+        }
+    }
+
+    /// 进入下一轮。只允许从 `TurnComplete` 出发。
+    pub fn next_turn(&mut self) -> Result<&Transition, StateError> {
+        if self.state != PracticeState::TurnComplete {
+            return Err(StateError::InvalidTransition {
+                from: self.state,
+                action: PracticeAction::NextTurn,
+            });
+        }
+        self.attempts = 0;
+        self.last_report = None;
+        self.transition(
+            PracticeAction::NextTurn,
+            PracticeState::Idle,
+            None,
+            None,
+            "进入下一轮".to_string(),
+        )
+    }
+
+    /// 任意状态回到初始。用于「重新开始」或异常恢复。
+    pub fn reset(&mut self) -> &Transition {
+        let from = self.state;
+        self.state = PracticeState::Idle;
+        self.attempts = 0;
+        self.last_report = None;
+        let seq = self.next_seq();
+        let rec = Transition {
+            seq,
+            from,
+            action: PracticeAction::Reset,
+            to: PracticeState::Idle,
+            attempts: 0,
+            total: None,
+            verdict: None,
+            note: "重置".to_string(),
+        };
+        self.history.push(rec);
+        self.history.last().expect("just pushed")
+    }
+
+    fn transition(
+        &mut self,
+        action: PracticeAction,
+        to: PracticeState,
+        total: Option<u8>,
+        verdict: Option<Verdict>,
+        note: String,
+    ) -> Result<&Transition, StateError> {
+        let from = self.state;
+        self.state = to;
+        let seq = self.next_seq();
+        self.history.push(Transition {
+            seq,
+            from,
+            action,
+            to,
+            attempts: self.attempts,
+            total,
+            verdict,
+            note,
+        });
+        Ok(self.history.last().expect("just pushed"))
+    }
+
+    fn next_seq(&mut self) -> u64 {
+        self.seq += 1;
+        self.seq
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scoring::DimensionScore;
+
+    fn report(total: u8) -> ScoreReport {
+        ScoreReport {
+            dimensions: vec![DimensionScore {
+                name: "语法".to_string(),
+                score: total,
+                weight: 1.0,
+                comment: None,
+            }],
+            total,
+            comments: vec![],
+        }
+    }
+
+    fn machine() -> PracticeMachine {
+        PracticeMachine::new(Thresholds::default()) // 85 / 90 / 3
+    }
+
+    #[test]
+    fn happy_path_auto_pass() {
+        let mut m = machine();
+        assert_eq!(m.state(), PracticeState::Idle);
+
+        m.submit_answer().unwrap();
+        assert_eq!(m.state(), PracticeState::AwaitingScore);
+        assert_eq!(m.attempts(), 1);
+
+        let t = m.apply_score(report(95)).unwrap().clone();
+        assert_eq!(t.to, PracticeState::TurnComplete);
+        assert_eq!(t.verdict, Some(Verdict::AutoPassed));
+        assert_eq!(m.state(), PracticeState::TurnComplete);
+
+        m.next_turn().unwrap();
+        assert_eq!(m.state(), PracticeState::Idle);
+        assert_eq!(m.attempts(), 0);
+    }
+
+    #[test]
+    fn confirmed_then_next_turn() {
+        let mut m = machine();
+        m.submit_answer().unwrap();
+        let t = m.apply_score(report(86)).unwrap().clone();
+        assert_eq!(t.verdict, Some(Verdict::Confirmed));
+        assert_eq!(m.state(), PracticeState::TurnComplete);
+    }
+
+    #[test]
+    fn correction_flow_then_pass() {
+        let mut m = machine();
+        m.submit_answer().unwrap();
+        m.apply_score(report(60)).unwrap();
+        assert_eq!(m.state(), PracticeState::NeedsCorrection);
+
+        m.submit_answer().unwrap();
+        assert_eq!(m.attempts(), 2);
+        m.apply_score(report(92)).unwrap();
+        assert_eq!(m.state(), PracticeState::TurnComplete);
+    }
+
+    #[test]
+    fn max_attempts_forces_release() {
+        let mut m = PracticeMachine::new(Thresholds {
+            confirm_score: 85,
+            auto_pass_score: 90,
+            max_attempts: 2,
+        });
+        m.submit_answer().unwrap();
+        m.apply_score(report(50)).unwrap();
+        assert_eq!(m.state(), PracticeState::NeedsCorrection);
+
+        m.submit_answer().unwrap(); // attempts = 2
+        let t = m.apply_score(report(50)).unwrap().clone();
+        assert_eq!(m.state(), PracticeState::TurnComplete);
+        assert!(t.note.contains("最佳努力"));
+    }
+
+    #[test]
+    fn rejects_invalid_transitions() {
+        let mut m = machine();
+        assert!(matches!(
+            m.apply_score(report(90)),
+            Err(StateError::InvalidTransition { .. })
+        ));
+        assert!(matches!(
+            m.next_turn(),
+            Err(StateError::InvalidTransition { .. })
+        ));
+        m.submit_answer().unwrap();
+        assert!(matches!(
+            m.submit_answer(),
+            Err(StateError::InvalidTransition { .. })
+        ));
+    }
+
+    #[test]
+    fn reset_from_any_state() {
+        let mut m = machine();
+        m.submit_answer().unwrap();
+        m.apply_score(report(40)).unwrap();
+        assert_eq!(m.state(), PracticeState::NeedsCorrection);
+        m.reset();
+        assert_eq!(m.state(), PracticeState::Idle);
+        assert_eq!(m.attempts(), 0);
+    }
+
+    #[test]
+    fn snapshot_is_serializable() {
+        let mut m = machine();
+        m.submit_answer().unwrap();
+        m.apply_score(report(70)).unwrap();
+        let snap = m.snapshot();
+        let json = serde_json::to_string(&snap).unwrap();
+        assert!(json.contains("needs_correction"));
+    }
+
+    #[test]
+    fn restore_preserves_state_and_continues() {
+        let saved = report(60);
+        let mut m = PracticeMachine::restore(
+            Thresholds::default(),
+            PracticeState::NeedsCorrection,
+            1,
+            Some(saved.clone()),
+        );
+        assert_eq!(m.state(), PracticeState::NeedsCorrection);
+        assert_eq!(m.attempts(), 1);
+        assert_eq!(m.last_report(), Some(&saved));
+
+        // 恢复后应能继续这一轮
+        m.submit_answer().unwrap();
+        assert_eq!(m.state(), PracticeState::AwaitingScore);
+        assert_eq!(m.attempts(), 2);
+    }
+
+    #[test]
+    fn state_string_roundtrip() {
+        for s in [
+            PracticeState::Idle,
+            PracticeState::AwaitingScore,
+            PracticeState::NeedsCorrection,
+            PracticeState::TurnComplete,
+        ] {
+            assert_eq!(PracticeState::parse(s.as_str()), Some(s));
+        }
+        assert_eq!(PracticeState::parse("bogus"), None);
+    }
+}

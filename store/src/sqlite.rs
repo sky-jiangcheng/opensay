@@ -1,0 +1,377 @@
+//! SQLite 实现。
+//!
+//! 设计约束（见 `docs/ARCHITECTURE.md`）：
+//! - 一次打分 = 一条不可变记录，只追加不覆盖；
+//! - 状态机的 `state` / `attempts` 落在 `turns` 上，重启后据此恢复；
+//! - 时间戳统一用 Unix 毫秒，避免时区问题。
+
+use opensay_core::{
+    MessageRecord, PracticeState, RepoError, ScoreRecord, Session, SessionRepo, TurnRecord, Verdict,
+};
+use rusqlite::{params, Connection, OptionalExtension};
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS sessions (
+  id             TEXT PRIMARY KEY,
+  topic          TEXT NOT NULL,
+  config_version TEXT NOT NULL,
+  started_at     INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS turns (
+  id         TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  ordinal    INTEGER NOT NULL,
+  prompt     TEXT NOT NULL DEFAULT '',
+  state      TEXT NOT NULL,
+  attempts   INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id         TEXT PRIMARY KEY,
+  turn_id    TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+  role       TEXT NOT NULL,
+  content    TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scores (
+  id              TEXT PRIMARY KEY,
+  turn_id         TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+  attempt         INTEGER NOT NULL,
+  total           INTEGER NOT NULL,
+  verdict         TEXT NOT NULL,
+  dimensions_json TEXT NOT NULL,
+  model_id        TEXT NOT NULL,
+  created_at      INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id);
+CREATE INDEX IF NOT EXISTS idx_scores_turn   ON scores(turn_id);
+CREATE INDEX IF NOT EXISTS idx_scores_total  ON scores(total);
+"#;
+
+pub struct SqliteRepo {
+    conn: Connection,
+}
+
+impl SqliteRepo {
+    /// 打开数据库。传 `:memory:` 得到内存库，适合测试。
+    pub fn open(path: &str) -> Result<Self, RepoError> {
+        let conn = if path == ":memory:" {
+            Connection::open_in_memory()
+        } else {
+            Connection::open(path)
+        }
+        .map_err(backend)?;
+
+        conn.execute_batch("PRAGMA foreign_keys = ON;").map_err(backend)?;
+        let repo = SqliteRepo { conn };
+        repo.migrate()?;
+        Ok(repo)
+    }
+
+    fn migrate(&self) -> Result<(), RepoError> {
+        self.conn.execute_batch(SCHEMA).map_err(backend)
+    }
+}
+
+fn backend(e: rusqlite::Error) -> RepoError {
+    RepoError::Backend(e.to_string())
+}
+
+fn new_id(prefix: &str) -> String {
+    format!("{prefix}_{}", uuid::Uuid::new_v4().simple())
+}
+
+// ---------------------------------------------------------------------------
+// 行映射
+// ---------------------------------------------------------------------------
+
+struct RawTurn {
+    id: String,
+    session_id: String,
+    ordinal: u32,
+    prompt: String,
+    state: String,
+    attempts: u32,
+    created_at: i64,
+}
+
+impl RawTurn {
+    fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(RawTurn {
+            id: r.get(0)?,
+            session_id: r.get(1)?,
+            ordinal: r.get(2)?,
+            prompt: r.get(3)?,
+            state: r.get(4)?,
+            attempts: r.get(5)?,
+            created_at: r.get(6)?,
+        })
+    }
+
+    fn into_record(self) -> Result<TurnRecord, RepoError> {
+        let state = PracticeState::parse(&self.state)
+            .ok_or_else(|| RepoError::Backend(format!("未知状态: {}", self.state)))?;
+        Ok(TurnRecord {
+            id: self.id,
+            session_id: self.session_id,
+            ordinal: self.ordinal,
+            prompt: self.prompt,
+            state,
+            attempts: self.attempts,
+            created_at: self.created_at,
+        })
+    }
+}
+
+struct RawScore {
+    id: String,
+    turn_id: String,
+    attempt: u32,
+    total: u8,
+    verdict: String,
+    dimensions_json: String,
+    model_id: String,
+    created_at: i64,
+}
+
+impl RawScore {
+    fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(RawScore {
+            id: r.get(0)?,
+            turn_id: r.get(1)?,
+            attempt: r.get(2)?,
+            total: r.get(3)?,
+            verdict: r.get(4)?,
+            dimensions_json: r.get(5)?,
+            model_id: r.get(6)?,
+            created_at: r.get(7)?,
+        })
+    }
+
+    fn into_record(self) -> Result<ScoreRecord, RepoError> {
+        let verdict = Verdict::parse(&self.verdict)
+            .ok_or_else(|| RepoError::Backend(format!("未知判定: {}", self.verdict)))?;
+        let dimensions = serde_json::from_str(&self.dimensions_json)
+            .map_err(|e| RepoError::Backend(format!("维度 JSON 损坏: {e}")))?;
+        Ok(ScoreRecord {
+            id: self.id,
+            turn_id: self.turn_id,
+            attempt: self.attempt,
+            total: self.total,
+            verdict,
+            dimensions,
+            model_id: self.model_id,
+            created_at: self.created_at,
+        })
+    }
+}
+
+const TURN_COLS: &str = "id, session_id, ordinal, prompt, state, attempts, created_at";
+const SCORE_COLS: &str = "id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at";
+
+impl SessionRepo for SqliteRepo {
+    fn create_session(
+        &mut self,
+        topic: &str,
+        config_version: &str,
+        at: i64,
+    ) -> Result<Session, RepoError> {
+        let session = Session {
+            id: new_id("ses"),
+            topic: topic.to_string(),
+            config_version: config_version.to_string(),
+            started_at: at,
+        };
+        self.conn
+            .execute(
+                "INSERT INTO sessions (id, topic, config_version, started_at) VALUES (?1, ?2, ?3, ?4)",
+                params![&session.id, &session.topic, &session.config_version, session.started_at],
+            )
+            .map_err(backend)?;
+        Ok(session)
+    }
+
+    fn create_turn(
+        &mut self,
+        session_id: &str,
+        ordinal: u32,
+        prompt: &str,
+        at: i64,
+    ) -> Result<TurnRecord, RepoError> {
+        let turn = TurnRecord {
+            id: new_id("trn"),
+            session_id: session_id.to_string(),
+            ordinal,
+            prompt: prompt.to_string(),
+            state: PracticeState::Idle,
+            attempts: 0,
+            created_at: at,
+        };
+        self.conn
+            .execute(
+                "INSERT INTO turns (id, session_id, ordinal, prompt, state, attempts, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    &turn.id,
+                    &turn.session_id,
+                    turn.ordinal,
+                    &turn.prompt,
+                    turn.state.as_str(),
+                    turn.attempts,
+                    turn.created_at
+                ],
+            )
+            .map_err(backend)?;
+        Ok(turn)
+    }
+
+    fn save_turn_state(
+        &mut self,
+        turn_id: &str,
+        state: PracticeState,
+        attempts: u32,
+    ) -> Result<(), RepoError> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE turns SET state = ?2, attempts = ?3 WHERE id = ?1",
+                params![turn_id, state.as_str(), attempts],
+            )
+            .map_err(backend)?;
+        if changed == 0 {
+            return Err(RepoError::NotFound(turn_id.to_string()));
+        }
+        Ok(())
+    }
+
+    fn append_score(&mut self, score: &ScoreRecord) -> Result<(), RepoError> {
+        let dims = serde_json::to_string(&score.dimensions)
+            .map_err(|e| RepoError::Backend(format!("维度序列化失败: {e}")))?;
+        self.conn
+            .execute(
+                "INSERT INTO scores (id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    &score.id,
+                    &score.turn_id,
+                    score.attempt,
+                    score.total,
+                    score.verdict.as_str(),
+                    dims,
+                    &score.model_id,
+                    score.created_at
+                ],
+            )
+            .map_err(backend)?;
+        Ok(())
+    }
+
+    fn append_message(&mut self, message: &MessageRecord) -> Result<(), RepoError> {
+        self.conn
+            .execute(
+                "INSERT INTO messages (id, turn_id, role, content, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    &message.id,
+                    &message.turn_id,
+                    &message.role,
+                    &message.content,
+                    message.created_at
+                ],
+            )
+            .map_err(backend)?;
+        Ok(())
+    }
+
+    fn latest_turn(&self, session_id: &str) -> Result<Option<TurnRecord>, RepoError> {
+        let raw = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {TURN_COLS} FROM turns WHERE session_id = ?1 ORDER BY ordinal DESC LIMIT 1"
+                ),
+                params![session_id],
+                RawTurn::from_row,
+            )
+            .optional()
+            .map_err(backend)?;
+        raw.map(RawTurn::into_record).transpose()
+    }
+
+    fn last_score(&self, turn_id: &str) -> Result<Option<ScoreRecord>, RepoError> {
+        let raw = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {SCORE_COLS} FROM scores WHERE turn_id = ?1
+                     ORDER BY created_at DESC, attempt DESC LIMIT 1"
+                ),
+                params![turn_id],
+                RawScore::from_row,
+            )
+            .optional()
+            .map_err(backend)?;
+        raw.map(RawScore::into_record).transpose()
+    }
+
+    fn score_count(&self, turn_id: &str) -> Result<u32, RepoError> {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM scores WHERE turn_id = ?1",
+                params![turn_id],
+                |r| r.get(0),
+            )
+            .map_err(backend)
+    }
+
+    fn low_score_turns(&self, below: u8, limit: usize) -> Result<Vec<TurnRecord>, RepoError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT t.id, t.session_id, t.ordinal, t.prompt, t.state, t.attempts, t.created_at
+                 FROM turns t
+                 JOIN scores s ON s.turn_id = t.id
+                 WHERE s.total < ?1
+                 GROUP BY t.id
+                 ORDER BY MAX(s.created_at) DESC
+                 LIMIT ?2"
+            ))
+            .map_err(backend)?;
+
+        let rows = stmt
+            .query_map(params![below, limit as i64], RawTurn::from_row)
+            .map_err(backend)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?;
+
+        rows.into_iter().map(RawTurn::into_record).collect()
+    }
+
+    fn list_sessions(&self, limit: usize) -> Result<Vec<Session>, RepoError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, topic, config_version, started_at FROM sessions
+                 ORDER BY started_at DESC LIMIT ?1",
+            )
+            .map_err(backend)?;
+
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
+                Ok(Session {
+                    id: r.get(0)?,
+                    topic: r.get(1)?,
+                    config_version: r.get(2)?,
+                    started_at: r.get(3)?,
+                })
+            })
+            .map_err(backend)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?;
+
+        Ok(rows)
+    }
+}

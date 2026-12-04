@@ -1,0 +1,29 @@
+{
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "hometown-weak",
+      "topic": "Describe your hometown",
+      "answer": "My hometown is a small city near the sea. It have a lot of seafood and the people is friendly.",
+      "expect_total": 65,
+      "tolerance": 12,
+      "expect_verdict": "needs_correction"
+    },
+    {
+      "id": "hometown-ok",
+      "topic": "Describe your hometown",
+      "answer": "My hometown is a small coastal city. It is known for its seafood, and the locals are genuinely friendly.",
+      "expect_total": 82,
+      "tolerance": 10,
+      "expect_verdict": "needs_correction"
+    },
+    {
+      "id": "hometown-strong",
+      "topic": "Describe your hometown",
+      "answer": "Growing up in a small coastal city shaped the way I see community: people there know their neighbours, and the seafood markets are the social heart of the town.",
+      "expect_total": 90,
+      "tolerance": 8,
+      "expect_verdict": "auto_passed"
+    }
+  ]
+}

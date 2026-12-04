@@ -1,0 +1,67 @@
+{
+  "version": "1.0.0",
+  "app": {
+    "name": "开口 OpenSay",
+    "persona": "encouraging",
+    "language": "en"
+  },
+  "model": {
+    "source": "local",
+    "provider": "ollama",
+    "model_id": "qwen2.5:7b",
+    "temperature": 0.3,
+    "max_tokens": 1024,
+    "timeout_secs": 60,
+    "chat": {
+      "model_id": "qwen2.5:14b",
+      "temperature": 0.7
+    }
+  },
+  "tts": {
+    "engine": "browser",
+    "enabled": true,
+    "voice": null,
+    "rate": 1.0,
+    "pitch": 1.0
+  },
+  "asr": {
+    "engine": "browser",
+    "enabled": true,
+    "language": null,
+    "base_url": null,
+    "model_id": null,
+    "api_key": null
+  },
+  "correction": {
+    "persona": "encouraging",
+    "rubric": {
+      "dimensions": [
+        {
+          "name": "语法",
+          "weight": 0.3
+        },
+        {
+          "name": "用词地道性",
+          "weight": 0.3
+        },
+        {
+          "name": "句式多样性",
+          "weight": 0.2
+        },
+        {
+          "name": "连贯性",
+          "weight": 0.2
+        }
+      ]
+    },
+    "thresholds": {
+      "confirm_score": 85,
+      "auto_pass_score": 90,
+      "max_attempts": 3
+    }
+  },
+  "persistence": {
+    "db_path": "~/Library/Application Support/opensay/coach.db",
+    "history_limit": 500
+  }
+}

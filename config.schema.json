@@ -1,0 +1,300 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opensay.app/config.schema.json",
+  "title": "AI 表达陪练配置",
+  "description": "PC 端配置中心导出的唯一配置格式。iOS 端启动时只读拉取；model.api_key 视为敏感字段，不参与导出与局域网同步。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "app", "model", "tts", "asr", "correction", "persistence"],
+  "properties": {
+    "version": {
+      "type": "string",
+      "description": "配置格式版本，遵循 SemVer。读取方遇到更高主版本应拒绝加载。",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "examples": ["1.0.0"]
+    },
+    "app": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "persona", "language"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "应用展示名。"
+        },
+        "persona": {
+          "$ref": "#/$defs/persona"
+        },
+        "language": {
+          "type": "string",
+          "enum": ["en", "en-US", "en-GB"],
+          "description": "练习目标语种，当前锁定英语。"
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "model_id"],
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": ["local", "remote", "third-party"],
+          "description": "模型来源：local=本地 Ollama，remote=自建/官方远端，third-party=第三方 OpenAI 兼容服务。"
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["ollama", "deepseek", "openai", "azure", "moonshot", "zhipu", "dashscope", "custom"],
+          "description": "供应商标识。选定后可自动填充默认 base_url、鉴权要求与流式能力，可再逐项覆盖。不填则按 source 推断。"
+        },
+        "base_url": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 1,
+          "description": "OpenAI 兼容接口 Base URL。不填时取供应商预设（custom/azure 必须显式填写）。"
+        },
+        "model_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "模型标识，例如 qwen2.5:7b、deepseek-chat。"
+        },
+        "api_key": {
+          "type": "string",
+          "writeOnly": true,
+          "description": "敏感字段。落盘与导出前必须替换为加密串；本字段不应出现在给 iOS 的只读配置中。"
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2,
+          "default": 0.3,
+          "description": "打分类任务建议固定低温度以保证稳定性。"
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32000,
+          "default": 1024
+        },
+        "timeout_secs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 60
+        },
+        "chat": {
+          "$ref": "#/$defs/chatOverride"
+        }
+      }
+    },
+    "tts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engine", "enabled"],
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": ["browser", "edge", "openai", "azure"],
+          "description": "TTS 引擎。P0=browser，P1=edge，P2=openai/azure。"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "voice": {
+          "type": ["string", "null"],
+          "description": "音色标识，null 表示使用引擎默认音色。"
+        },
+        "rate": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2.0,
+          "default": 1.0
+        },
+        "pitch": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2.0,
+          "default": 1.0
+        }
+      }
+    },
+    "asr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engine"],
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": ["browser", "http", "edge", "custom"],
+          "description": "语音识别引擎。browser 在 WebView 内完成、零成本；http 走 OpenAI 兼容的 /audio/transcriptions。"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1,
+          "description": "识别语种，例如 en。不填则跟随 app.language。"
+        },
+        "base_url": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 1,
+          "description": "http / custom 引擎的识别端点；browser 无需填写。"
+        },
+        "model_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "识别模型，例如 whisper-1。"
+        },
+        "api_key": {
+          "type": "string",
+          "writeOnly": true,
+          "description": "敏感字段。只存密文，导出给 iOS 时被剥离。"
+        }
+      }
+    },
+    "correction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rubric", "thresholds"],
+      "properties": {
+        "persona": {
+          "$ref": "#/$defs/persona"
+        },
+        "rubric": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["dimensions"],
+          "properties": {
+            "dimensions": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "weight"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "评分维度，例如 语法 / 用词地道性 / 句式多样性 / 连贯性。"
+                  },
+                  "weight": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "维度权重，所有维度之和应约等于 1.0（容差 0.01）。"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "thresholds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["confirm_score", "auto_pass_score", "max_attempts"],
+          "properties": {
+            "confirm_score": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "default": 85,
+              "description": "达到该分数即确认通过，允许进入 AI 回复。"
+            },
+            "auto_pass_score": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "default": 90,
+              "description": "达到该分数自动放行，跳过等待修改。必须 >= confirm_score。"
+            },
+            "max_attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10,
+              "default": 3,
+              "description": "同一轮允许的最大修改次数，超出后按最佳努力放行，避免用户卡死。"
+            }
+          }
+        }
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["db_path"],
+      "properties": {
+        "db_path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "SQLite 数据库路径，可含 ~ 前缀。"
+        },
+        "history_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000,
+          "default": 500
+        }
+      }
+    }
+  },
+  "$defs": {
+    "persona": {
+      "type": "string",
+      "enum": ["encouraging", "strict"],
+      "description": "AI Persona：encouraging=鼓励型外教，strict=严谨纠错老师。"
+    },
+    "chatOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "对话模型覆盖：只写需要改的字段，其余继承顶层 model。可单独换供应商，用于「打分用小模型、对话用强模型」的混合配置。",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["ollama", "deepseek", "openai", "azure", "moonshot", "zhipu", "dashscope", "custom"]
+        },
+        "streaming": {
+          "type": "boolean",
+          "description": "是否支持流式。不填则跟随供应商预设。"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["local", "remote", "third-party"]
+        },
+        "base_url": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 1
+        },
+        "model_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "api_key": {
+          "type": "string",
+          "writeOnly": true
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32000
+        },
+        "timeout_secs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
+      }
+    }
+  }
+}

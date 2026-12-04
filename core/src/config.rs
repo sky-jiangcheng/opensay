@@ -1,0 +1,981 @@
+//! 配置中心：config.json 的类型定义、校验与敏感字段处理。
+//!
+//! 设计要点
+//! - 配置文件是 PC 与 iOS 之间唯一的契约，必须可校验、可版本化。
+//! - `model.api_key` 落盘时只存密文；明文只在内存中出现，绝不写回配置或导出。
+//! - 这里的「加密」是带密钥的流加密混淆，用于避免明文泄露；真正的强度依赖
+//!   系统钥匙串（macOS Keychain / Windows Credential Manager）保存主密钥。
+
+use crate::providers::{self, ProviderId};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::path::Path;
+
+/// 当前配置格式版本。
+pub const CONFIG_VERSION: &str = "1.0.0";
+
+/// 维度权重求和允许的误差。
+pub const WEIGHT_TOLERANCE: f32 = 0.01;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("配置 JSON 解析失败: {0}")]
+    Parse(#[from] serde_json::Error),
+    #[error("读取配置失败: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("配置版本 {actual} 与当前支持的 {supported} 不兼容")]
+    VersionMismatch { actual: String, supported: String },
+    #[error("字段 `{field}` 非法: {reason}")]
+    Invalid { field: String, reason: String },
+    #[error("密钥处理失败: {0}")]
+    Crypto(String),
+}
+
+impl ConfigError {
+    fn invalid(field: impl Into<String>, reason: impl Into<String>) -> Self {
+        ConfigError::Invalid {
+            field: field.into(),
+            reason: reason.into(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 枚举
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Persona {
+    /// 鼓励型外教。
+    Encouraging,
+    /// 严谨纠错老师。
+    Strict,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Language {
+    #[serde(rename = "en")]
+    En,
+    #[serde(rename = "en-US")]
+    EnUs,
+    #[serde(rename = "en-GB")]
+    EnGb,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSource {
+    /// 本地 Ollama。
+    Local,
+    /// 自建或官方远端。
+    Remote,
+    /// 第三方 OpenAI 兼容服务。注意：schema 与配置里用的是连字符 `third-party`，需显式 rename。
+    #[serde(rename = "third-party")]
+    ThirdParty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TtsEngine {
+    Browser,
+    Edge,
+    Openai,
+    Azure,
+}
+
+/// 语音识别引擎。
+///
+/// - `browser`：WebView 内的 SpeechRecognition，零成本；
+/// - `http`：Rust 侧调 OpenAI 兼容的 `/audio/transcriptions`；
+/// - `edge` / `custom`：需要额外客户端，当前预留。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AsrEngine {
+    Browser,
+    Http,
+    Edge,
+    Custom,
+}
+
+// ---------------------------------------------------------------------------
+// 敏感字段
+// ---------------------------------------------------------------------------
+
+/// 只保存密文的密钥。Serialize 永远输出密文，明文只能通过 `expose` 取回。
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl Secret {
+    /// 用主密钥把明文加密成 `Secret`。
+    pub fn from_plaintext(plain: &str, master_key: &str) -> Self {
+        Secret(encrypt_secret(plain, master_key))
+    }
+
+    /// 用主密钥解出明文。仅在真正发起请求时调用。
+    pub fn expose(&self, master_key: &str) -> Result<String, ConfigError> {
+        decrypt_secret(&self.0, master_key)
+    }
+
+    /// 密文本身，用于落盘与导出。
+    pub fn ciphertext(&self) -> &str {
+        &self.0
+    }
+
+    /// 直接以已有密文构造（例如从配置文件读回）。
+    pub fn from_ciphertext(cipher: impl Into<String>) -> Self {
+        Secret(cipher.into())
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(<redacted>)")
+    }
+}
+
+/// 带密钥的流加密混淆（同一密钥 + 同一明文结果确定，便于配置对比）。
+///
+/// 注意：这不是 AEAD，不提供完整性保护。生产环境应把主密钥放进系统钥匙串。
+pub fn encrypt_secret(plain: &str, master_key: &str) -> String {
+    let ks = keystream(master_key, plain.len());
+    let out: Vec<u8> = plain
+        .as_bytes()
+        .iter()
+        .zip(ks)
+        .map(|(b, k)| b ^ k)
+        .collect();
+    hex_encode(&out)
+}
+
+pub fn decrypt_secret(cipher_hex: &str, master_key: &str) -> Result<String, ConfigError> {
+    let bytes =
+        hex_decode(cipher_hex).ok_or_else(|| ConfigError::Crypto("密文不是合法十六进制".into()))?;
+    let ks = keystream(master_key, bytes.len());
+    let plain: Vec<u8> = bytes.iter().zip(ks).map(|(b, k)| b ^ k).collect();
+    String::from_utf8(plain).map_err(|_| ConfigError::Crypto("解密结果不是合法 UTF-8".into()))
+}
+
+fn keystream(key: &str, len: usize) -> Vec<u8> {
+    // FNV-1a 生成种子，再用 xorshift64* 产生伪随机流。
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut x = h | 1;
+    let mut out = Vec::with_capacity(len);
+    while out.len() < len {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        out.push((x & 0xff) as u8);
+    }
+    out
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    s
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(s.len() / 2);
+    let bytes = s.as_bytes();
+    for pair in bytes.chunks(2) {
+        let hi = (pair[0] as char).to_digit(16)?;
+        let lo = (pair[1] as char).to_digit(16)?;
+        out.push(((hi << 4) | lo) as u8);
+    }
+    Some(out)
+}
+
+// ---------------------------------------------------------------------------
+// 配置结构
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub version: String,
+    pub app: AppConfig,
+    pub model: ModelConfig,
+    pub tts: TtsConfig,
+    /// 语音识别。默认 `browser`，缺省时自动补全，老配置无需改动。
+    #[serde(default)]
+    pub asr: AsrConfig,
+    pub correction: CorrectionConfig,
+    pub persistence: PersistenceConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppConfig {
+    pub name: String,
+    pub persona: Persona,
+    pub language: Language,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelConfig {
+    pub source: ModelSource,
+    /// 供应商标识。留空时按 `source` 推断（local→ollama，remote/third-party→custom）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderId>,
+    /// 不填则用供应商预设的默认端点；`custom` / `azure` 必须显式给出。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    pub model_id: String,
+    /// 只有密文，禁止写入明文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<Secret>,
+    #[serde(default = "default_temperature")]
+    pub temperature: f32,
+    #[serde(default = "default_max_tokens")]
+    pub max_tokens: u32,
+    #[serde(default = "default_timeout_secs")]
+    pub timeout_secs: u64,
+    /// 可选的对话模型覆盖。打分用小模型求稳，对话可用更强的模型。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatOverride>,
+}
+
+/// 解析后的、可直接用于发起请求的模型连接参数。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelEndpoint {
+    pub source: ModelSource,
+    /// 供应商标识，用于诊断与报告。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderId>,
+    pub base_url: String,
+    pub model_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<Secret>,
+    pub temperature: f32,
+    pub max_tokens: u32,
+    pub timeout_secs: u64,
+    /// 该端点是否支持流式；来自供应商预设或显式覆盖。
+    pub streaming: bool,
+}
+
+/// 对话模型的局部覆盖：只写需要改的字段，其余继承顶层 `model`。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ModelSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<Secret>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
+    /// 覆盖流式能力；不填则跟随供应商预设。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streaming: Option<bool>,
+}
+
+impl ModelConfig {
+    /// 解析打分端点：先取 `chat` 覆盖里的字段，否则取顶层，再回落供应商预设。
+    pub fn resolve_endpoint(&self, overrides: Option<&ChatOverride>) -> ModelEndpoint {
+        let provider_id = overrides.and_then(|c| c.provider).or(self.provider);
+        let spec = providers::lookup(provider_id.unwrap_or(ProviderId::Custom))
+            .expect("供应商注册表必须包含 custom");
+
+        let base_url = overrides
+            .and_then(|c| c.base_url.clone())
+            .or_else(|| self.base_url.clone())
+            .unwrap_or_else(|| spec.base_url.unwrap_or("").to_string());
+        let model_id = overrides
+            .and_then(|c| c.model_id.clone())
+            .unwrap_or_else(|| self.model_id.clone());
+        let api_key = overrides
+            .and_then(|c| c.api_key.clone())
+            .or_else(|| self.api_key.clone());
+        let temperature = overrides
+            .and_then(|c| c.temperature)
+            .unwrap_or(self.temperature);
+        let max_tokens = overrides.and_then(|c| c.max_tokens).unwrap_or(self.max_tokens);
+        let timeout_secs = overrides.and_then(|c| c.timeout_secs).unwrap_or(self.timeout_secs);
+        let streaming = overrides
+            .and_then(|c| c.streaming)
+            .unwrap_or(spec.supports_streaming);
+
+        ModelEndpoint {
+            source: overrides.and_then(|c| c.source).unwrap_or(self.source),
+            provider: provider_id,
+            base_url,
+            model_id,
+            api_key,
+            temperature,
+            max_tokens,
+            timeout_secs,
+            streaming,
+        }
+    }
+
+    /// 打分所用的端点。
+    pub fn scoring_endpoint(&self) -> ModelEndpoint {
+        self.resolve_endpoint(None)
+    }
+
+    /// 对话所用的端点：`chat` 覆盖优先，缺失字段回落到顶层与供应商预设。
+    pub fn chat_endpoint(&self) -> ModelEndpoint {
+        self.resolve_endpoint(self.chat.as_ref())
+    }
+
+    /// 校验一个已解析的端点，把字段名带上前缀以便前端定位。
+    fn validate_endpoint(
+        &self,
+        endpoint: &ModelEndpoint,
+        field: &str,
+    ) -> Result<(), ConfigError> {
+        if endpoint.base_url.trim().is_empty() {
+            return Err(ConfigError::invalid(
+                format!("{field}.base_url"),
+                "不能为空（或指定 provider 以使用预设端点）",
+            ));
+        }
+        if !(endpoint.base_url.starts_with("http://")
+            || endpoint.base_url.starts_with("https://"))
+        {
+            return Err(ConfigError::invalid(
+                format!("{field}.base_url"),
+                "必须以 http:// 或 https:// 开头",
+            ));
+        }
+        if endpoint.model_id.trim().is_empty() {
+            return Err(ConfigError::invalid(
+                format!("{field}.model_id"),
+                "不能为空",
+            ));
+        }
+        if !(0.0..=2.0).contains(&endpoint.temperature) {
+            return Err(ConfigError::invalid(
+                format!("{field}.temperature"),
+                "必须在 [0, 2] 区间内",
+            ));
+        }
+        if endpoint.max_tokens == 0 {
+            return Err(ConfigError::invalid(format!("{field}.max_tokens"), "必须大于 0"));
+        }
+        if endpoint.timeout_secs == 0 {
+            return Err(ConfigError::invalid(
+                format!("{field}.timeout_secs"),
+                "必须大于 0",
+            ));
+        }
+
+        if let Some(id) = endpoint.provider {
+            let spec = providers::lookup(id)
+                .ok_or_else(|| ConfigError::invalid(format!("{field}.provider"), "未知供应商"))?;
+            if spec.api_key_required && endpoint.api_key.is_none() {
+                return Err(ConfigError::invalid(
+                    format!("{field}.api_key"),
+                    format!("供应商 {id:?} 需要 API Key"),
+                ));
+            }
+        }
+
+        Ok(())
+    }
+}
+
+fn default_temperature() -> f32 {
+    0.3
+}
+fn default_max_tokens() -> u32 {
+    1024
+}
+fn default_timeout_secs() -> u64 {
+    60
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TtsConfig {
+    pub engine: TtsEngine,
+    pub enabled: bool,
+    #[serde(default)]
+    pub voice: Option<String>,
+    #[serde(default = "default_rate")]
+    pub rate: f32,
+    #[serde(default = "default_pitch")]
+    pub pitch: f32,
+}
+
+fn default_rate() -> f32 {
+    1.0
+}
+fn default_pitch() -> f32 {
+    1.0
+}
+
+/// 语音识别配置。
+///
+/// 默认 `browser`：零成本、零配置，识别在 WebView 内完成。
+/// 要接三方或本地 Whisper，把 `engine` 改成 `http` 并填 `base_url` / `model_id`。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AsrConfig {
+    pub engine: AsrEngine,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 识别语种，例如 `en`。不填则跟随 `app.language`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// `http` 引擎的端点；不填则取供应商预设。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<Secret>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for AsrConfig {
+    fn default() -> Self {
+        AsrConfig {
+            engine: AsrEngine::Browser,
+            enabled: true,
+            language: None,
+            base_url: None,
+            model_id: None,
+            api_key: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CorrectionConfig {
+    #[serde(default)]
+    pub persona: Option<Persona>,
+    pub rubric: Rubric,
+    pub thresholds: Thresholds,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rubric {
+    pub dimensions: Vec<RubricDimension>,
+}
+
+impl Rubric {
+    /// 按名字查权重；找不到返回 0，交给加权总分自行兜底。
+    pub fn weight_for(&self, name: &str) -> f32 {
+        self.dimensions
+            .iter()
+            .find(|d| d.name == name)
+            .map(|d| d.weight)
+            .unwrap_or(0.0)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RubricDimension {
+    pub name: String,
+    pub weight: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Thresholds {
+    /// 达到即确认通过。
+    pub confirm_score: u8,
+    /// 达到即自动放行。
+    pub auto_pass_score: u8,
+    /// 同一轮最多允许的提交次数。
+    pub max_attempts: u32,
+}
+
+impl Default for Thresholds {
+    fn default() -> Self {
+        Thresholds {
+            confirm_score: 85,
+            auto_pass_score: 90,
+            max_attempts: 3,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PersistenceConfig {
+    pub db_path: String,
+    #[serde(default = "default_history_limit")]
+    pub history_limit: u32,
+}
+
+fn default_history_limit() -> u32 {
+    500
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            version: CONFIG_VERSION.to_string(),
+            app: AppConfig {
+                name: "开口 OpenSay".to_string(),
+                persona: Persona::Encouraging,
+                language: Language::En,
+            },
+            model: ModelConfig {
+                source: ModelSource::Local,
+                provider: Some(ProviderId::Ollama),
+                base_url: None,
+                model_id: "qwen2.5:7b".to_string(),
+                api_key: None,
+                temperature: default_temperature(),
+                max_tokens: default_max_tokens(),
+                timeout_secs: default_timeout_secs(),
+                chat: None,
+            },
+            tts: TtsConfig {
+                engine: TtsEngine::Browser,
+                enabled: true,
+                voice: None,
+                rate: default_rate(),
+                pitch: default_pitch(),
+            },
+            correction: CorrectionConfig {
+                persona: Some(Persona::Encouraging),
+                rubric: Rubric {
+                    dimensions: vec![
+                        RubricDimension {
+                            name: "语法".to_string(),
+                            weight: 0.3,
+                        },
+                        RubricDimension {
+                            name: "用词地道性".to_string(),
+                            weight: 0.3,
+                        },
+                        RubricDimension {
+                            name: "句式多样性".to_string(),
+                            weight: 0.2,
+                        },
+                        RubricDimension {
+                            name: "连贯性".to_string(),
+                            weight: 0.2,
+                        },
+                    ],
+                },
+                thresholds: Thresholds::default(),
+            },
+            asr: AsrConfig::default(),
+            persistence: PersistenceConfig {
+                db_path: "~/Library/Application Support/opensay/coach.db".to_string(),
+                history_limit: default_history_limit(),
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 加载 / 序列化 / 校验
+// ---------------------------------------------------------------------------
+
+impl Config {
+    pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
+        let cfg: Config = serde_json::from_str(raw)?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
+        let raw = std::fs::read_to_string(path)?;
+        Self::from_json(&raw)
+    }
+
+    pub fn to_pretty_json(&self) -> Result<String, ConfigError> {
+        Ok(serde_json::to_string_pretty(self)?)
+    }
+
+    /// 全量校验。任何一条不满足都返回明确的字段级错误。
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        // 1. 版本
+        let supported = major_version(CONFIG_VERSION).unwrap_or(0);
+        let actual = major_version(&self.version)
+            .ok_or_else(|| ConfigError::invalid("version", "必须是 x.y.z 形式的 SemVer"))?;
+        if actual > supported {
+            return Err(ConfigError::VersionMismatch {
+                actual: self.version.clone(),
+                supported: CONFIG_VERSION.to_string(),
+            });
+        }
+
+        // 2. 应用
+        if self.app.name.trim().is_empty() {
+            return Err(ConfigError::invalid("app.name", "不能为空"));
+        }
+
+        // 3. 模型：解析出打分与对话两个端点后统一校验
+        // （供应商预设会填充 base_url，未覆盖时无需显式填写）
+        self.model
+            .validate_endpoint(&self.model.scoring_endpoint(), "model")?;
+        if self.model.chat.is_some() {
+            self.model
+                .validate_endpoint(&self.model.chat_endpoint(), "model.chat")?;
+        }
+
+        // 4. 打分维度
+        if self.correction.rubric.dimensions.is_empty() {
+            return Err(ConfigError::invalid(
+                "correction.rubric.dimensions",
+                "至少需要一个评分维度",
+            ));
+        }
+        let mut weight_sum = 0.0f32;
+        for (i, dim) in self.correction.rubric.dimensions.iter().enumerate() {
+            if dim.name.trim().is_empty() {
+                return Err(ConfigError::invalid(
+                    format!("correction.rubric.dimensions[{i}].name"),
+                    "不能为空",
+                ));
+            }
+            if !(0.0..=1.0).contains(&dim.weight) {
+                return Err(ConfigError::invalid(
+                    format!("correction.rubric.dimensions[{i}].weight"),
+                    "必须在 [0, 1] 区间内",
+                ));
+            }
+            weight_sum += dim.weight;
+        }
+        if (weight_sum - 1.0).abs() > WEIGHT_TOLERANCE {
+            return Err(ConfigError::invalid(
+                "correction.rubric.dimensions",
+                format!("权重之和应为 1.0（容差 {WEIGHT_TOLERANCE}），当前为 {weight_sum:.4}"),
+            ));
+        }
+
+        // 5. 阈值
+        let th = &self.correction.thresholds;
+        if th.confirm_score > 100 || th.auto_pass_score > 100 {
+            return Err(ConfigError::invalid(
+                "correction.thresholds",
+                "分数阈值必须在 [0, 100] 区间内",
+            ));
+        }
+        if th.confirm_score > th.auto_pass_score {
+            return Err(ConfigError::invalid(
+                "correction.thresholds",
+                "confirm_score 必须小于或等于 auto_pass_score",
+            ));
+        }
+        if th.max_attempts == 0 {
+            return Err(ConfigError::invalid(
+                "correction.thresholds.max_attempts",
+                "必须至少为 1",
+            ));
+        }
+
+        // 5.5 语音识别（默认浏览器引擎，无需端点）
+        if let Some(lang) = &self.asr.language {
+            if lang.trim().is_empty() {
+                return Err(ConfigError::invalid("asr.language", "不能为空"));
+            }
+        }
+        if matches!(self.asr.engine, AsrEngine::Http | AsrEngine::Custom) {
+            let has_endpoint = self
+                .asr
+                .base_url
+                .as_ref()
+                .map(|u| !u.trim().is_empty())
+                .unwrap_or(false);
+            if !has_endpoint {
+                return Err(ConfigError::invalid(
+                    "asr.base_url",
+                    "http / custom 引擎必须提供识别端点",
+                ));
+            }
+        }
+
+        // 6. 持久化
+        if self.persistence.db_path.trim().is_empty() {
+            return Err(ConfigError::invalid("persistence.db_path", "不能为空"));
+        }
+
+        Ok(())
+    }
+
+    /// 生成给 iOS 的只读配置：剥掉全部密钥，其余原样。
+    pub fn to_client_snapshot(&self) -> Result<String, ConfigError> {
+        let mut copy = self.clone();
+        copy.model.api_key = None;
+        if let Some(chat) = copy.model.chat.as_mut() {
+            chat.api_key = None;
+        }
+        copy.asr.api_key = None;
+        Ok(serde_json::to_string_pretty(&copy)?)
+    }
+}
+
+fn major_version(v: &str) -> Option<u32> {
+    v.trim().split('.').next()?.trim().parse().ok()
+}
+
+// ---------------------------------------------------------------------------
+// 单元测试
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Config {
+        Config::default()
+    }
+
+    #[test]
+    fn default_config_is_valid() {
+        sample().validate().unwrap();
+    }
+
+    #[test]
+    fn roundtrip_keeps_fields() {
+        let cfg = sample();
+        let json = cfg.to_pretty_json().unwrap();
+        let back = Config::from_json(&json).unwrap();
+        assert_eq!(back.model.model_id, cfg.model.model_id);
+        assert_eq!(back.correction.thresholds, cfg.correction.thresholds);
+    }
+
+    #[test]
+    fn rejects_bad_temperature() {
+        let mut cfg = sample();
+        cfg.model.temperature = 3.0;
+        let err = cfg.validate().unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid { field, .. } if field == "model.temperature"));
+    }
+
+    #[test]
+    fn rejects_weights_not_summing_to_one() {
+        let mut cfg = sample();
+        cfg.correction.rubric.dimensions[0].weight = 0.9;
+        let err = cfg.validate().unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid { field, .. } if field == "correction.rubric.dimensions"));
+    }
+
+    #[test]
+    fn rejects_inverted_thresholds() {
+        let mut cfg = sample();
+        cfg.correction.thresholds.confirm_score = 95;
+        cfg.correction.thresholds.auto_pass_score = 90;
+        let err = cfg.validate().unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid { field, .. } if field == "correction.thresholds"));
+    }
+
+    #[test]
+    fn rejects_future_major_version() {
+        let mut cfg = sample();
+        cfg.version = "2.0.0".to_string();
+        assert!(matches!(
+            cfg.validate().unwrap_err(),
+            ConfigError::VersionMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn secret_roundtrip_and_redaction() {
+        let s = Secret::from_plaintext("sk-live-123", "master-key");
+        assert_ne!(s.ciphertext(), "sk-live-123");
+        assert_eq!(s.expose("master-key").unwrap(), "sk-live-123");
+        assert!(format!("{s:?}").contains("redacted"));
+        assert!(s.expose("wrong-key").is_err());
+    }
+
+    #[test]
+    fn client_snapshot_strips_api_key() {
+        let mut cfg = sample();
+        cfg.model.api_key = Some(Secret::from_plaintext("sk-x", "k"));
+        let snapshot = cfg.to_client_snapshot().unwrap();
+        assert!(!snapshot.contains("sk-x"));
+        assert!(!snapshot.contains("\"api_key\""));
+    }
+
+    #[test]
+    fn rejects_unknown_fields() {
+        let json = r#"{"version":"1.0.0","app":{"name":"x","persona":"encouraging","language":"en"},"model":{"source":"local","base_url":"http://a","model_id":"m"},"tts":{"engine":"browser","enabled":true},"correction":{"rubric":{"dimensions":[{"name":"语法","weight":1.0}]},"thresholds":{"confirm_score":85,"auto_pass_score":90,"max_attempts":3}},"persistence":{"db_path":"~/x.db"},"unexpected":1}"#;
+        assert!(Config::from_json(json).is_err());
+    }
+
+    #[test]
+    fn chat_endpoint_inherits_and_overrides() {
+        let mut cfg = sample();
+        cfg.model.chat = Some(ChatOverride {
+            model_id: Some("deepseek-chat".into()),
+            temperature: Some(0.7),
+            ..Default::default()
+        });
+        let chat = cfg.model.chat_endpoint();
+        assert_eq!(chat.model_id, "deepseek-chat");
+        assert_eq!(chat.temperature, 0.7);
+        // 未覆盖的字段继承顶层
+        assert_eq!(chat.base_url, "http://127.0.0.1:11434/v1");
+        assert_eq!(chat.timeout_secs, cfg.model.timeout_secs);
+        // 打分端点不受影响
+        assert_eq!(cfg.model.scoring_endpoint().model_id, cfg.model.model_id);
+    }
+
+    #[test]
+    fn rejects_bad_chat_override() {
+        let mut cfg = sample();
+        cfg.model.chat = Some(ChatOverride {
+            base_url: Some("ftp://x".into()),
+            ..Default::default()
+        });
+        let err = cfg.validate().unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid { field, .. } if field == "model.chat.base_url"));
+    }
+
+    #[test]
+    fn provider_preset_fills_base_url() {
+        let mut cfg = sample();
+        cfg.model.provider = Some(ProviderId::Deepseek);
+        cfg.model.api_key = Some(Secret::from_plaintext("sk-1", "master"));
+        cfg.validate().unwrap();
+
+        let ep = cfg.model.scoring_endpoint();
+        assert_eq!(ep.base_url, "https://api.deepseek.com/v1");
+        assert_eq!(ep.provider, Some(ProviderId::Deepseek));
+        assert!(ep.streaming);
+    }
+
+    #[test]
+    fn provider_requires_api_key() {
+        let mut cfg = sample();
+        cfg.model.provider = Some(ProviderId::Deepseek);
+        // 未提供 key 应被校验拦下
+        let err = cfg.validate().unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid { field, .. } if field == "model.api_key"));
+    }
+
+    #[test]
+    fn custom_provider_needs_explicit_base_url() {
+        let mut cfg = sample();
+        cfg.model.provider = Some(ProviderId::Custom);
+        cfg.model.base_url = None;
+        let err = cfg.validate().unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid { field, .. } if field == "model.base_url"));
+    }
+
+    #[test]
+    fn chat_can_override_provider_independently() {
+        let mut cfg = sample();
+        // 顶层打分用本地，对话覆盖成 DeepSeek
+        cfg.model.provider = Some(ProviderId::Ollama);
+        cfg.model.chat = Some(ChatOverride {
+            provider: Some(ProviderId::Deepseek),
+            model_id: Some("deepseek-chat".into()),
+            api_key: Some(Secret::from_plaintext("sk-2", "master")),
+            ..Default::default()
+        });
+        cfg.validate().unwrap();
+
+        let scoring = cfg.model.scoring_endpoint();
+        let chat = cfg.model.chat_endpoint();
+        assert_eq!(scoring.base_url, "http://127.0.0.1:11434/v1");
+        assert_eq!(chat.base_url, "https://api.deepseek.com/v1");
+        assert_eq!(chat.provider, Some(ProviderId::Deepseek));
+    }
+
+    #[test]
+    fn model_source_roundtrips_third_party() {
+        // 锁定连字符写法，避免 serde 默认名与 schema 漂移
+        let json = r#"{"source":"third-party","provider":"deepseek","model_id":"m"}"#;
+        let model: ModelConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(model.source, ModelSource::ThirdParty);
+        assert_eq!(
+            serde_json::to_string(&model.source).unwrap(),
+            "\"third-party\""
+        );
+    }
+
+    #[test]
+    fn secret_cipher_is_deterministic() {
+        // 记录一个固定向量，防止流加密算法被改动后历史配置无法解密
+        let s = Secret::from_plaintext("sk-demo-deepseek-123", "demo-master-key");
+        assert_eq!(s.ciphertext(), "5325d18b6567836c2730004db8b9447e4c925813");
+        assert_eq!(s.expose("demo-master-key").unwrap(), "sk-demo-deepseek-123");
+    }
+
+    #[test]
+    fn client_snapshot_strips_nested_api_key() {
+        let mut cfg = sample();
+        cfg.model.chat = Some(ChatOverride {
+            api_key: Some(Secret::from_plaintext("sk-chat", "k")),
+            ..Default::default()
+        });
+        let snapshot = cfg.to_client_snapshot().unwrap();
+        assert!(!snapshot.contains("sk-chat"));
+    }
+
+    #[test]
+    fn default_asr_is_browser_and_enabled() {
+        let cfg = sample();
+        assert_eq!(cfg.asr.engine, AsrEngine::Browser);
+        assert!(cfg.asr.enabled);
+        assert!(cfg.asr.base_url.is_none());
+        cfg.validate().unwrap();
+    }
+
+    #[test]
+    fn http_asr_requires_endpoint() {
+        let mut cfg = sample();
+        cfg.asr.engine = AsrEngine::Http;
+        cfg.asr.base_url = None;
+        let err = cfg.validate().unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid { field, .. } if field == "asr.base_url"));
+    }
+
+    #[test]
+    fn custom_asr_with_endpoint_is_valid() {
+        let mut cfg = sample();
+        cfg.asr.engine = AsrEngine::Custom;
+        cfg.asr.base_url = Some("http://127.0.0.1:9000/v1".into());
+        cfg.asr.model_id = Some("whisper-1".into());
+        cfg.validate().unwrap();
+        assert_eq!(cfg.asr.engine, AsrEngine::Custom);
+    }
+
+    #[test]
+    fn asr_api_key_is_stripped_from_client_snapshot() {
+        let mut cfg = sample();
+        cfg.asr.api_key = Some(Secret::from_plaintext("sk-asr", "master"));
+        let snapshot = cfg.to_client_snapshot().unwrap();
+        assert!(!snapshot.contains("sk-asr"));
+        assert!(!snapshot.contains("\"api_key\""));
+    }
+
+    #[test]
+    fn asr_engine_roundtrips_through_json() {
+        // 锁定 snake_case，避免与 schema 漂移
+        let json = r#"{"engine":"http","enabled":true,"language":"en"}"#;
+        let asr: AsrConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(asr.engine, AsrEngine::Http);
+        assert_eq!(serde_json::to_string(&asr.engine).unwrap(), "\"http\"");
+    }
+}

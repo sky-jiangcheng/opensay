@@ -1,0 +1,27 @@
+# Rust build artifacts
+target/
+
+# Node / Vite
+node_modules/
+frontend/dist/
+*.log
+npm-debug.log*
+
+# Local install / build staging
+.target-install/
+
+# Secrets and local config
+*.key
+.env
+.env.*
+config.json
+!examples/*.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+*.swp
+.idea/
+.vscode/

@@ -1,0 +1,56 @@
+mod commands;
+
+use opensay_app::App;
+use std::sync::Mutex;
+use tracing_subscriber::EnvFilter;
+
+/// Tauri 托管状态：可变配置 + 编排层句柄。
+pub struct AppState {
+    pub config: Mutex<opensay_core::Config>,
+    pub service: opensay_app::CoachService,
+}
+
+/// 初始化日志。`RUST_LOG` 优先，默认只输出 opensay 自己的 info 及以上。
+fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("opensay=info,warn"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(true)
+        .try_init();
+}
+
+pub fn run() {
+    init_tracing();
+
+    let app = App::from_config(opensay_core::Config::default());
+    let state = AppState {
+        config: Mutex::new(app.config),
+        service: app.service,
+    };
+
+    tauri::Builder::default()
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            commands::get_config,
+            commands::save_config,
+            commands::validate_config,
+            commands::save_config_file,
+            commands::load_config_file,
+            commands::get_snapshot,
+            commands::submit_answer,
+            commands::apply_score,
+            commands::apply_raw_score,
+            commands::score_answer,
+            commands::chat_stream,
+            commands::tts_speak,
+            commands::next_turn,
+            commands::reset_practice,
+            commands::start_session,
+            commands::restore_session,
+            commands::list_sessions,
+            commands::low_score_turns,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

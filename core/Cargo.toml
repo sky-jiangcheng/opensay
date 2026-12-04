@@ -1,0 +1,11 @@
+[package]
+name = "opensay-core"
+version = "0.1.0"
+edition = "2021"
+description = "AI 表达陪练核心逻辑：配置、打分、状态机"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"

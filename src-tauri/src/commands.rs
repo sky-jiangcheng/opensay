@@ -1,0 +1,232 @@
+//! Tauri 接入层：只做「取配置 → 调 opensay-app 编排 → 把结果交给前端」。
+//! 业务规则与模型调用都在 `CoachService`，这里不重复实现。
+//! 所有命令统一返回 [`ErrorPayload`]：`{ code, message, retryable }`。
+
+use opensay_app::CoachService;
+use opensay_core::{
+    CoachError, Config, ErrorPayload, MachineSnapshot, ScoreReport, Session, TtsEngine, TtsRequest,
+    TtsSynthesizer, TurnRecord,
+};
+use opensay_model::{ChatMessage, HttpTtsEngine};
+use tauri::State;
+
+use crate::AppState;
+
+fn lock_err(e: impl std::fmt::Display) -> CoachError {
+    CoachError::Internal(format!("配置锁异常: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// 配置
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn get_config(state: State<'_, AppState>) -> Result<Config, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?;
+    Ok(config.clone())
+}
+
+/// 保存配置前先校验；阈值变化会同步给 Actor。
+#[tauri::command]
+pub async fn save_config(state: State<'_, AppState>, config: Config) -> Result<(), ErrorPayload> {
+    config.validate()?;
+    let thresholds = config.correction.thresholds;
+    {
+        let mut slot = state.config.lock().map_err(lock_err)?;
+        *slot = config;
+    }
+    state.service.set_thresholds(thresholds).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn validate_config(config: Config) -> Result<(), ErrorPayload> {
+    config.validate()?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn save_config_file(state: State<'_, AppState>, path: String) -> Result<(), ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?;
+    let text = config.to_pretty_json().map_err(CoachError::from)?;
+    std::fs::write(path, text)
+        .map_err(|e| CoachError::Internal(format!("写入配置失败: {e}")))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn load_config_file(state: State<'_, AppState>, path: String) -> Result<Config, ErrorPayload> {
+    let config = Config::load(path).map_err(CoachError::from)?;
+    let thresholds = config.correction.thresholds;
+    {
+        let mut slot = state.config.lock().map_err(lock_err)?;
+        *slot = config.clone();
+    }
+    state.service.set_thresholds(thresholds).await?;
+    Ok(config)
+}
+
+// ---------------------------------------------------------------------------
+// 状态机
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn get_snapshot(state: State<'_, AppState>) -> Result<MachineSnapshot, ErrorPayload> {
+    Ok(state.service.snapshot().await?)
+}
+
+#[tauri::command]
+pub async fn submit_answer(state: State<'_, AppState>) -> Result<MachineSnapshot, ErrorPayload> {
+    Ok(state.service.submit().await?)
+}
+
+#[tauri::command]
+pub async fn next_turn(state: State<'_, AppState>) -> Result<MachineSnapshot, ErrorPayload> {
+    Ok(state.service.next_turn().await?)
+}
+
+#[tauri::command]
+pub async fn reset_practice(state: State<'_, AppState>) -> Result<MachineSnapshot, ErrorPayload> {
+    Ok(state.service.reset().await?)
+}
+
+/// 直接应用结构化打分。`topic` / `answer` 可选：给出则落库，用于金标回放。
+#[tauri::command]
+pub async fn apply_score(
+    state: State<'_, AppState>,
+    report: ScoreReport,
+    topic: Option<String>,
+    answer: Option<String>,
+) -> Result<MachineSnapshot, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state.service.apply_score(&config, report, topic, answer).await?)
+}
+
+/// 传入模型原始输出，内部按 rubric 解析后应用。
+#[tauri::command]
+pub async fn apply_raw_score(
+    state: State<'_, AppState>,
+    raw: String,
+    topic: Option<String>,
+    answer: Option<String>,
+) -> Result<MachineSnapshot, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state.service.apply_raw_score(&config, &raw, topic, answer).await?)
+}
+
+// ---------------------------------------------------------------------------
+// 模型链路（编排在 CoachService）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn score_answer(
+    state: State<'_, AppState>,
+    topic: String,
+    answer: String,
+) -> Result<MachineSnapshot, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state.service.score_answer(&config, topic, answer).await?)
+}
+
+/// 流式对话：逐 token 通过 `opensay://token` 事件推给前端，返回完整文本。
+#[tauri::command]
+pub async fn chat_stream(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    history: Vec<ChatMessage>,
+) -> Result<String, ErrorPayload> {
+    use tauri::Emitter;
+
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    let full = state
+        .service
+        .chat_stream(&config, history, |delta| {
+            let _ = app.emit("opensay://token", delta);
+        })
+        .await?;
+    Ok(full)
+}
+
+// ---------------------------------------------------------------------------
+// 会话
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn start_session(state: State<'_, AppState>, topic: String) -> Result<Session, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state.service.start_session(&config, topic).await?)
+}
+
+#[tauri::command]
+pub async fn restore_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<MachineSnapshot, ErrorPayload> {
+    Ok(state.service.restore(session_id).await?)
+}
+
+#[tauri::command]
+pub async fn list_sessions(state: State<'_, AppState>, limit: usize) -> Result<Vec<Session>, ErrorPayload> {
+    Ok(state.service.list_sessions(limit).await?)
+}
+
+/// 错题本：低于阈值的轮次。
+#[tauri::command]
+pub async fn low_score_turns(
+    state: State<'_, AppState>,
+    below: u8,
+    limit: usize,
+) -> Result<Vec<TurnRecord>, ErrorPayload> {
+    Ok(state.service.low_score_turns(below, limit).await?)
+}
+
+// ---------------------------------------------------------------------------
+// TTS（Phase 2）— 朗读，事件分流
+// ---------------------------------------------------------------------------
+
+/// 朗读文本。
+/// - `browser`：`opensay://tts` 事件 → Web Speech API；
+/// - `openai` / `azure`：Rust 调 `/audio/speech`，`opensay://tts-audio` 事件推 base64；
+/// - `edge`：需要 WebSocket，当前未实现。
+#[tauri::command]
+pub fn tts_speak(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<(), ErrorPayload> {
+    use base64::Engine as _;
+    use tauri::Emitter;
+
+    let config = state.config.lock().map_err(lock_err)?;
+    let tts_cfg = config.tts.clone();
+    let request = TtsRequest {
+        text,
+        voice: tts_cfg.voice.clone(),
+        rate: tts_cfg.rate,
+        pitch: tts_cfg.pitch,
+    };
+    request.validate()?;
+
+    match tts_cfg.engine {
+        TtsEngine::Browser => {
+            app.emit("opensay://tts", request)
+                .map_err(|e| CoachError::Internal(format!("推送 TTS 事件失败: {e}")))?;
+            Ok(())
+        }
+        TtsEngine::Edge => Err(CoachError::Internal(
+            "Edge TTS 尚未实现（需要 WebSocket 客户端）".to_string(),
+        )
+        .into()),
+        TtsEngine::Openai | TtsEngine::Azure => {
+            let endpoint = config.model.chat_endpoint();
+            let api_key = CoachService::api_key(&endpoint);
+            let engine = HttpTtsEngine::new(&endpoint, request.voice.as_deref(), api_key)
+                .map_err(CoachError::from)?;
+            let audio = engine.synthesize(&request).map_err(CoachError::from)?;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&audio);
+            app.emit("opensay://tts-audio", encoded)
+                .map_err(|e| CoachError::Internal(format!("推送 TTS 音频失败: {e}")))?;
+            Ok(())
+        }
+    }
+}
