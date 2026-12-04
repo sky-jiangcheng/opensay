@@ -89,13 +89,23 @@ opensay --no-tui                      # 轻量行模式（管道/CI 自动使用
 
 界面为经典 ChatGPT 风格：左侧深色会话列表、中间消息流、底部输入框，支持逐 token 流式反馈、四维打分卡片与朗读按钮。「模型设置」弹窗通过 `configure_provider` 命令配置 provider（参数与 CLI 向导等价，复用同一套校验与密钥加密）；`save_config_file` / `load_config_file` 支持 `~` 路径并自动创建父目录。
 
+**桌面端与 CLI 共用同一份配置**（`~/.config/opensay/config.json`）：桌面端保存后立即落盘，CLI 下次启动即生效；反之亦然。API Key 加密后存盘，主密钥放在 `master.key`，进程启动时自动读取，无需手动 export。设置弹窗里 API Key 留空表示沿用原有密钥，不会被清掉。
+
+## 常见问题
+
+| 现象 | 原因与处理 |
+|---|---|
+| `HTTP 401: Token not provided` | 请求没带上 Authorization 头：API Key 没填、没保存成功，或主密钥与密文不匹配。重新在设置里填一次 API Key 即可（会重新加密落盘）。 |
+| `HTTP 401` 且 Key 明明填了 | 确认 `~/.config/opensay/master.key` 存在且权限 600；删除该文件后重新配置会让主密钥重新生成。 |
+| 换了服务返回 404 | 检查 `base_url` 是否以 `/v1` 结尾、模型名与服务商控制台一致。 |
+
 ## 快速验证
 
 ```bash
-cd core  && cargo test --offline   # 65 个测试：60 单元 + 5 集成
+cd core  && cargo test --offline   # 67 个测试：62 单元 + 5 集成
 cd model && cargo test --offline   # 33 个测试：22 单元 + 11 集成（含重试、流式降级、TTS/ASR、真实 HTTP 往返）
 cd store && cargo test --offline   #  6 个测试：落库 / 恢复 / 错题本
-cd app   && cargo test --offline   #  5 个测试：Actor 串行、恢复、阈值更新
+cd app   && cargo test --offline   #  8 个测试：Actor 串行、恢复、阈值更新、密钥加解密往返
 cd eval  && cargo test --offline   #  9 个测试：统计量、方差识别、期望判定
 cd cli   && cargo test --offline   # CLI 无单测，cargo build 验证
 ```

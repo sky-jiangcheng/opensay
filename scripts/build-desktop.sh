@@ -88,6 +88,8 @@ make_dmg_fallback() {
   mkdir -p "$DMG_DIR"
   hdiutil create -volname "$APP_NAME" -srcfolder "$APP_DIR" -ov -format UDZO \
     "$DMG_DIR/${APP_NAME}_${VERSION}_${ARCH}.dmg" >/dev/null
+  # tauri 的 bundle_dmg.sh 失败前留下的中间镜像，一并清掉。
+  rm -f "$DMG_DIR"/rw.*.dmg
   ok "已用 hdiutil 生成 dmg"
 }
 

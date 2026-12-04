@@ -97,7 +97,13 @@ pub async fn configure_provider(
         }),
         (None, None) => None,
     };
+    // 以当前配置为基准，只替换模型部分：阈值、语音、存储路径都保留。
+    let base = {
+        let slot = state.config.lock().map_err(lock_err)?;
+        slot.clone()
+    };
     let config = build_provider_config(
+        &base,
         provider,
         &model_id,
         api_key.as_deref(),
@@ -107,6 +113,9 @@ pub async fn configure_provider(
         &master,
     )
     .map_err(CoachError::from)?;
+
+    // 落盘：CLI 与桌面端共用同一份配置，重启后仍然生效。
+    opensay_core::save_config_file(&config).map_err(CoachError::from)?;
 
     let thresholds = config.correction.thresholds;
     {

@@ -24,7 +24,16 @@ pub fn run() {
     init_tracing();
     opensay_core::load_master_into_env();
 
-    let app = App::from_config(opensay_core::Config::default());
+    // 启动时加载本地配置（CLI 与桌面端共用同一份）；没有则用默认配置。
+    let config = match opensay_core::Config::load(opensay_core::config_path()) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("加载本地配置失败，改用默认配置: {e}");
+            opensay_core::Config::default()
+        }
+    };
+
+    let app = App::from_config(config);
     let state = AppState {
         config: Mutex::new(app.config),
         service: app.service,

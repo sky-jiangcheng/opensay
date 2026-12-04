@@ -42,17 +42,24 @@ pub fn master_key_path() -> PathBuf {
     config_path().with_file_name("master.key")
 }
 
-/// 主密钥：环境变量优先，其次本地文件。
-pub fn load_master_key() -> Option<String> {
-    std::env::var(MASTER_ENV)
+/// 读取本地主密钥文件。它是主密钥的唯一真相源。
+fn read_master_key_file() -> Option<String> {
+    std::fs::read_to_string(master_key_path())
         .ok()
-        .filter(|k| !k.is_empty())
-        .or_else(|| {
-            std::fs::read_to_string(master_key_path())
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        })
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// 主密钥：本地文件优先，其次环境变量。
+///
+/// 文件优先是因为 API Key 密文就是用这个文件里的密钥加密的；
+/// 若改用环境变量去解，密钥不一致时会解出乱码（表现为 HTTP 401）。
+pub fn load_master_key() -> Option<String> {
+    read_master_key_file().or_else(|| {
+        std::env::var(MASTER_ENV)
+            .ok()
+            .filter(|k| !k.is_empty())
+    })
 }
 
 /// 把本地主密钥注入环境变量；已有则不覆盖。
@@ -60,7 +67,7 @@ pub fn load_master_into_env() {
     if std::env::var(MASTER_ENV).map(|v| !v.is_empty()).unwrap_or(false) {
         return;
     }
-    if let Some(key) = load_master_key() {
+    if let Some(key) = read_master_key_file() {
         std::env::set_var(MASTER_ENV, key);
     }
 }
@@ -75,16 +82,27 @@ fn rand_u64() -> u64 {
 }
 
 /// 取已有主密钥；没有则生成并写入 master.key（权限 600）。
+///
+/// 返回值一定与 `master.key` 文件内容一致，且会同步进环境变量，
+/// 保证同进程内「加密用的密钥」与「解密用的密钥」是同一个。
 pub fn ensure_master_key() -> String {
-    if let Some(key) = load_master_key() {
+    if let Some(key) = read_master_key_file() {
+        std::env::set_var(MASTER_ENV, &key);
         return key;
+    }
+    // 只有环境变量时把它落盘，否则下次启动就解不开已加密的密钥。
+    if let Ok(key) = std::env::var(MASTER_ENV) {
+        if !key.is_empty() {
+            save_master_key(&key);
+            return key;
+        }
     }
     let key = format!("opensay-{}-{:x}", std::process::id(), rand_u64());
     save_master_key(&key);
     key
 }
 
-/// 写入主密钥；失败只告警，不阻断本次配置。
+/// 写入主密钥；失败只告警，不阻断本次配置。成功后同步进环境变量。
 pub fn save_master_key(key: &str) {
     let path = master_key_path();
     if let Some(parent) = path.parent() {
@@ -99,10 +117,23 @@ pub fn save_master_key(key: &str) {
             let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         }
     }
+    std::env::set_var(MASTER_ENV, key);
 }
 
-/// 从向导/桌面端收集的参数构造完整配置并校验；明文 Key 只在此处加密一次。
+/// 把配置写到默认路径（CLI 与桌面端共用同一份）。
+pub fn save_config_file(config: &Config) -> Result<PathBuf, ConfigError> {
+    let path = config_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, config.to_pretty_json()?)?;
+    Ok(path)
+}
+
+/// 在 `base` 之上更换模型供应商，其余配置（语音、纠正策略、持久化）原样保留。
+/// 明文 Key 只在此处加密一次；`api_key` 留空表示不修改，沿用 `base` 里已有的密文。
 pub fn build_provider_config(
+    base: &Config,
     provider: ProviderId,
     model_id: &str,
     api_key: Option<&str>,
@@ -113,8 +144,7 @@ pub fn build_provider_config(
 ) -> Result<Config, ConfigError> {
     let spec = providers::lookup(provider)
         .ok_or_else(|| ConfigError::invalid("provider", "未知供应商"))?;
-    let defaults = Config::default().model;
-    let mut config = Config::default();
+    let mut config = base.clone();
     config.model = ModelConfig {
         source: if provider == ProviderId::Ollama {
             ModelSource::Local
@@ -124,11 +154,14 @@ pub fn build_provider_config(
         provider: Some(provider),
         base_url: Some(base_url.unwrap_or_else(|| spec.base_url.unwrap_or_default().to_string())),
         model_id: model_id.to_string(),
-        api_key: api_key.map(|plain| Secret::from_plaintext(plain, master_key)),
+        api_key: match api_key.map(str::trim).filter(|k| !k.is_empty()) {
+            Some(plain) => Some(Secret::from_plaintext(plain, master_key)),
+            None => base.model.api_key.clone(),
+        },
         temperature,
         chat,
-        max_tokens: defaults.max_tokens,
-        timeout_secs: defaults.timeout_secs,
+        max_tokens: base.model.max_tokens,
+        timeout_secs: base.model.timeout_secs,
     };
     config.validate()?;
     Ok(config)
@@ -913,6 +946,53 @@ mod tests {
             cfg.validate().unwrap_err(),
             ConfigError::VersionMismatch { .. }
         ));
+    }
+
+    #[test]
+    fn provider_config_keeps_non_model_settings() {
+        let mut base = sample();
+        base.correction.thresholds.confirm_score = 77;
+        base.persistence.db_path = "/tmp/custom.db".to_string();
+
+        let cfg = build_provider_config(
+            &base,
+            ProviderId::Deepseek,
+            "deepseek-chat",
+            Some("sk-new"),
+            None,
+            0.3,
+            None,
+            "master-key",
+        )
+        .unwrap();
+
+        assert_eq!(cfg.correction.thresholds.confirm_score, 77, "阈值不应被重置");
+        assert_eq!(cfg.persistence.db_path, "/tmp/custom.db");
+        assert_eq!(cfg.model.model_id, "deepseek-chat");
+    }
+
+    #[test]
+    fn provider_config_blank_key_keeps_existing_ciphertext() {
+        let mut base = sample();
+        base.model.api_key = Some(Secret::from_plaintext("sk-old", "master-key"));
+
+        let cfg = build_provider_config(
+            &base,
+            ProviderId::Deepseek,
+            "deepseek-chat",
+            Some("   "),
+            None,
+            0.3,
+            None,
+            "master-key",
+        )
+        .unwrap();
+
+        assert_eq!(
+            cfg.model.api_key,
+            base.model.api_key,
+            "留空表示不修改，应沿用原密文"
+        );
     }
 
     #[test]

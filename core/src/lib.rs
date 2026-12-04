@@ -21,7 +21,8 @@ pub mod tts;
 pub use asr::{AsrError, AsrResult, AsrTranscriber};
 pub use config::{
     build_provider_config, config_path, decrypt_secret, encrypt_secret, ensure_master_key,
-    expand_tilde, load_master_into_env, load_master_key, master_key_path, save_master_key,
+    expand_tilde, load_master_into_env, load_master_key, master_key_path, save_config_file,
+    save_master_key,
     AppConfig, AsrConfig, AsrEngine, ChatOverride, Config, ConfigError, CorrectionConfig, Language,
     ModelConfig, ModelEndpoint, ModelSource, Persona, PersistenceConfig, Rubric, RubricDimension,
     Secret, Thresholds, TtsConfig, TtsEngine, CONFIG_VERSION, MASTER_ENV,

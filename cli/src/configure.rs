@@ -5,7 +5,7 @@
 
 use opensay_core::{
     build_provider_config, ensure_master_key as core_ensure_master_key, providers, save_master_key,
-    ChatOverride, Config, ConfigError, MASTER_ENV,
+    ChatOverride, Config, ConfigError,
 };
 use std::io::{self, BufRead, Write};
 
@@ -44,7 +44,13 @@ fn choose_provider() -> Option<&'static providers::ProviderSpec> {
     let all = providers::default_registry();
     println!("\n选择模型供应商：");
     for (i, spec) in all.iter().enumerate() {
-        let auth = if spec.api_key_required { "需 Key" } else { "免 Key" };
+        let auth = if spec.api_key_required {
+            "需 Key"
+        } else if spec.id == providers::ProviderId::Custom {
+            "可选 Key"
+        } else {
+            "免 Key"
+        };
         println!("  {}. {:<22} {}  — {}", i + 1, spec.display_name, auth, spec.note);
         if let Some(url) = spec.base_url {
             println!("     {}", url);
@@ -90,8 +96,9 @@ fn configure_chat(model_id: &str, temperature: f32) -> Option<ChatOverride> {
     })
 }
 
-/// 运行向导，返回新配置。取消返回 None。
-pub fn run() -> Option<Config> {
+/// 运行向导，返回新配置。`base` 是被修改的基准配置（保留阈值、语音、存储路径等）。
+/// 取消返回 None。
+pub fn run(base: &Config) -> Option<Config> {
     println!("=== OpenSay provider 配置 ===\n");
 
     let spec = choose_provider()?;
@@ -106,17 +113,22 @@ pub fn run() -> Option<Config> {
         return None;
     }
 
+    // 需要鉴权的供应商必须给 Key；其余供应商也问一次，
+    // 因为自建/代理服务（如自定义 OpenAI 兼容端点）往往需要 Token。
     let api_key = if spec.api_key_required {
         let Some(plain) = read_line("API Key> ") else {
             return None;
         };
-        if plain.is_empty() {
+        if plain.trim().is_empty() {
             println!("该供应商需要 API Key，已取消");
             return None;
         }
-        Some(plain)
+        Some(plain.trim().to_string())
     } else {
-        None
+        match read_line("API Key（留空表示该服务不需要鉴权）> ") {
+            Some(plain) if !plain.trim().is_empty() => Some(plain.trim().to_string()),
+            _ => None,
+        }
     };
 
     let base_url = spec.base_url.map(str::to_string);
@@ -138,6 +150,7 @@ pub fn run() -> Option<Config> {
     let chat = configure_chat(&model_id, 0.7);
 
     let config = match build_provider_config(
+        base,
         spec.id,
         &model_id,
         api_key.as_deref(),
@@ -153,30 +166,17 @@ pub fn run() -> Option<Config> {
         }
     };
 
-    let path = config_path();
-    if let Some(parent) = path.parent() {
-        if let Err(e) = std::fs::create_dir_all(parent) {
-            eprintln!("创建配置目录失败：{e}");
-            return None;
-        }
-    }
-    let json = match config.to_pretty_json() {
-        Ok(j) => j,
+    let path = match opensay_core::save_config_file(&config) {
+        Ok(p) => p,
         Err(e) => {
-            eprintln!("序列化配置失败：{e}");
+            eprintln!("写入配置失败：{e}");
             return None;
         }
     };
-    if let Err(e) = std::fs::write(&path, json) {
-        eprintln!("写入配置失败：{e}");
-        return None;
-    }
 
     println!("\n✓ 配置已保存到 {}", path.display());
     println!("  供应商：{}  打分模型：{}", spec.display_name, config.model.model_id);
-    println!("  密钥已加密落盘；运行时请设置环境变量：");
-    println!("    export {MASTER_ENV}='<你的主密钥>'");
-    println!("  （CLI 已在本机保存一份，正常情况下无需手动设置）");
+    println!("  密钥已加密落盘，主密钥保存在 {}，运行时自动读取", opensay_core::master_key_path().display());
     Some(config)
 }
 
@@ -197,7 +197,7 @@ pub fn ensure_config() -> Option<Config> {
     if answer.eq_ignore_ascii_case("n") {
         return None;
     }
-    run()
+    run(&Config::default())
 }
 
 /// 打印当前配置概览（不显示密钥）。

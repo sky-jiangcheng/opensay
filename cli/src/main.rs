@@ -237,7 +237,7 @@ async fn main() {
                         Err(e) => eprintln!("恢复失败: {e}"),
                     }
                 }
-                "/configure" => match configure::run() {
+                "/configure" => match configure::run(&config) {
                     Some(cfg) => {
                         let t = cfg.correction.thresholds;
                         if let Err(e) = service.set_thresholds(t).await {

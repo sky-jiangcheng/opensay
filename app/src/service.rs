@@ -22,9 +22,12 @@ impl CoachService {
         CoachService { model, coach }
     }
 
-    /// 环境主密钥解密一个密文字段。开发期过渡，生产应换系统钥匙串。
+    /// 用本地主密钥解密一个密文字段。开发期过渡，生产应换系统钥匙串。
+    ///
+    /// 主密钥以 `master.key` 文件为真相源（环境变量仅作兜底），
+    /// 否则密钥与密文对不上时请求会不带 Authorization 头，服务端返回 401。
     fn decrypt(secret: &Secret) -> Option<String> {
-        let master = std::env::var("OPENSAY_MASTER_KEY").unwrap_or_default();
+        let master = opensay_core::load_master_key()?;
         secret.expose(&master).ok()
     }
 
