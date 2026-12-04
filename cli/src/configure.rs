@@ -22,12 +22,15 @@ fn master_key_path() -> PathBuf {
     config_path().with_file_name("master.key")
 }
 
-fn read_line(prompt: &str) -> String {
+/// 读一行输入；EOF（管道/CI 无输入）返回 None，调用方必须据此取消或取默认值。
+fn read_line(prompt: &str) -> Option<String> {
     print!("{prompt}");
     let _ = io::stdout().flush();
     let mut line = String::new();
-    let _ = io::stdin().lock().read_line(&mut line);
-    line.trim().to_string()
+    match io::stdin().lock().read_line(&mut line) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(line.trim().to_string()),
+    }
 }
 
 /// 读主密钥：环境变量 → 本地文件 → 引导用户创建。
@@ -47,7 +50,7 @@ fn ensure_master_key() -> String {
 
     println!("未找到主密钥。它用于加密落盘的 API Key（不是三方服务密钥本身）。");
     println!("留空将随机生成一个（推荐），也可输入自定义值。");
-    let mut key = read_line("主密钥> ");
+    let mut key = read_line("主密钥> ").unwrap_or_default();
     if key.is_empty() {
         key = format!("opensay-{}-{:x}", std::process::id(), rand_u64());
     }
@@ -87,7 +90,9 @@ fn choose_provider() -> Option<&'static providers::ProviderSpec> {
         }
     }
     loop {
-        let input = read_line("\n编号或名称（q 取消）> ");
+        let Some(input) = read_line("\n编号或名称（q 取消）> ") else {
+            return None;
+        };
         if input.eq_ignore_ascii_case("q") {
             return None;
         }
@@ -104,12 +109,12 @@ fn choose_provider() -> Option<&'static providers::ProviderSpec> {
 }
 
 fn ask(prompt: &str, default: &str) -> String {
-    let input = read_line(&format!("{prompt}（默认 {default}）> "));
+    let input = read_line(&format!("{prompt}（默认 {default}）> ")).unwrap_or_default();
     if input.is_empty() { default.to_string() } else { input }
 }
 
 fn configure_chat(model_id: &str, temperature: f32) -> Option<ChatOverride> {
-    let answer = read_line("对话模型是否与打分不同？(y/N) > ");
+    let answer = read_line("对话模型是否与打分不同？(y/N) > ").unwrap_or_default();
     if !answer.eq_ignore_ascii_case("y") {
         return None;
     }
@@ -132,14 +137,18 @@ pub fn run() -> Option<Config> {
     println!("\n已选：{}", spec.display_name);
 
     let master = ensure_master_key();
-    let model_id = read_line("打分模型名> ");
+    let Some(model_id) = read_line("打分模型名> ") else {
+        return None;
+    };
     if model_id.is_empty() {
         println!("模型名不能为空，已取消");
         return None;
     }
 
     let api_key = if spec.api_key_required {
-        let plain = read_line("API Key> ");
+        let Some(plain) = read_line("API Key> ") else {
+            return None;
+        };
         if plain.is_empty() {
             println!("该供应商需要 API Key，已取消");
             return None;
@@ -151,7 +160,9 @@ pub fn run() -> Option<Config> {
 
     let base_url = spec.base_url.map(str::to_string);
     let base_url = if base_url.is_none() {
-        let url = read_line("base_url（OpenAI 兼容端点）> ");
+        let Some(url) = read_line("base_url（OpenAI 兼容端点）> ") else {
+            return None;
+        };
         if url.is_empty() {
             println!("该供应商必须提供 base_url，已取消");
             return None;
@@ -246,7 +257,9 @@ pub fn ensure_config() -> Option<Config> {
         return None;
     }
     println!("首次运行：未找到 {}", path.display());
-    let answer = read_line("现在配置模型 provider？(Y/n) > ");
+    let Some(answer) = read_line("现在配置模型 provider？(Y/n) > ") else {
+        return None;
+    };
     if answer.eq_ignore_ascii_case("n") {
         return None;
     }
