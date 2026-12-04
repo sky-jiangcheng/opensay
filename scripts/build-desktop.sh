@@ -16,6 +16,7 @@ CHECK_ONLY=0
 NO_BUNDLE=0
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m!\033[0m %s\n' "$*" >&2; }
 ok()   { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 
@@ -62,14 +63,33 @@ fi
 
 info "安装前端依赖"
 (cd "$FRONTEND" && npm install)
-
-info "构建前端"
-(cd "$FRONTEND" && npm run build)
+# tauri build 的 beforeBuildCommand 会构建前端，这里不重复。
 
 if ! cargo tauri --version >/dev/null 2>&1; then
   info "安装 tauri-cli（首次构建，可能耗时数分钟）"
   cargo install tauri-cli --version '^2' --locked
 fi
+
+# macOS 上 tauri-bundler 生成的 bundle_dmg.sh 与新版 hdiutil 不兼容，失败时用系统命令兜底。
+make_dmg_fallback() {
+  APP_NAME="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["productName"])' "$TAURI/tauri.conf.json")"
+  VERSION="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$TAURI/tauri.conf.json")"
+  APP_DIR="$TAURI/target/release/bundle/macos/$APP_NAME.app"
+  DMG_DIR="$TAURI/target/release/bundle/dmg"
+  ARCH="$(uname -m)"
+  [ "$ARCH" = "arm64" ] && ARCH=aarch64
+
+  for vol in /Volumes/dmg.*; do
+    if [ -d "$vol" ]; then
+      hdiutil detach "$vol" >/dev/null 2>&1 || true
+    fi
+  done
+  rm -f "$DMG_DIR"/rw.*.dmg
+  mkdir -p "$DMG_DIR"
+  hdiutil create -volname "$APP_NAME" -srcfolder "$APP_DIR" -ov -format UDZO \
+    "$DMG_DIR/${APP_NAME}_${VERSION}_${ARCH}.dmg" >/dev/null
+  ok "已用 hdiutil 生成 dmg"
+}
 
 if [ "$NO_BUNDLE" -eq 1 ]; then
   info "编译桌面 App（不打包）"
@@ -77,7 +97,13 @@ if [ "$NO_BUNDLE" -eq 1 ]; then
   ok "产物：$TAURI/target/release/opensay"
 else
   info "打包桌面 App（dmg / msi / AppImage）"
-  (cd "$TAURI" && cargo tauri build)
+  if ! (cd "$TAURI" && cargo tauri build); then
+    if [ "$(uname -s)" != "Darwin" ] || [ ! -d "$TAURI/target/release/bundle/macos" ]; then
+      fail "打包失败"
+    fi
+    warn "tauri 的 dmg 脚本与当前 macOS 不兼容，改用 hdiutil"
+    make_dmg_fallback
+  fi
   BUNDLE="$TAURI/target/release/bundle"
   ok "安装包目录：$BUNDLE"
   find "$BUNDLE" -maxdepth 3 -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' \) -print 2>/dev/null | while read -r f; do

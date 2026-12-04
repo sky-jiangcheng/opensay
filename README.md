@@ -85,7 +85,7 @@ opensay --no-tui                      # 轻量行模式（管道/CI 自动使用
 ./scripts/build-desktop.sh --no-bundle # 只编译不打包
 ```
 
-脚本会自动安装 tauri-cli（首次）与前端依赖。macOS 需 Xcode 命令行工具；Linux 需 webkit2gtk 等系统库（脚本内有提示）。
+脚本会自动安装 tauri-cli（首次）与前端依赖。macOS 需 Xcode 命令行工具；Linux 需 webkit2gtk 等系统库（脚本内有提示）。若 macOS 上 tauri 的 dmg 脚本与新版 hdiutil 不兼容，脚本会自动回退到 hdiutil 生成 dmg。
 
 ## 快速验证
 
