@@ -6,7 +6,8 @@ export interface DimensionScore {
   name: string;
   score: number;
   weight: number;
-  comment?: string;
+  /** Rust 侧是 Option<String>，序列化为 null 或省略。 */
+  comment?: string | null;
 }
 
 export interface ScoreReport {

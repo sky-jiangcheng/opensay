@@ -107,6 +107,11 @@ else
     make_dmg_fallback
   fi
   BUNDLE="$TAURI/target/release/bundle"
+  # tauri 的 dmg 脚本失败后会留下中间镜像与挂载点，统一清掉。
+  rm -f "$BUNDLE"/dmg/rw.*.dmg
+  for vol in /Volumes/dmg.*; do
+    [ -d "$vol" ] && hdiutil detach "$vol" >/dev/null 2>&1 || true
+  done
   ok "安装包目录：$BUNDLE"
   find "$BUNDLE" -maxdepth 3 -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.AppImage' -o -name '*.deb' \) -print 2>/dev/null | while read -r f; do
     echo "  $(basename "$f")"

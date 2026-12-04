@@ -26,6 +26,7 @@ fn fresh_env(tag: &str) -> PathBuf {
 
 fn custom_config(master: &str, key: Option<&str>) -> Config {
     build_provider_config(
+        &Config::default(),
         ProviderId::Custom,
         "test-model",
         key,
