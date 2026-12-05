@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 语音输入是核心功能：browser 引擎用 WebView SpeechRecognition，
+	     http 引擎用 getUserMedia 录音。缺少 NSMicrophoneUsageDescription
+	     时 iOS 会在首次请求麦克风时直接杀进程。
+	     本文件由 Tauri 在 ios init/build 时自动与模板 Info.plist 合并
+	     （查找规则：与 tauri.conf.json 同目录的 Info.plist / Info.ios.plist，后者仅 iOS）。
+	     注意：bundle.iOS.infoPlist 字段类型是「文件路径字符串」，不能写成键值字典。 -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Microphone access is required for voice practice input.</string>
+</dict>
+</plist>

@@ -118,7 +118,7 @@ Integration tests use local fake servers / local TCP and do not depend on the in
 node scripts/check-parity.mjs
 ```
 
-Checks whether the Tauri command registry, frontend bridge methods, and CLI slash commands cover the same set of capabilities. When adding a command or capability, extend `capabilities` in `scripts/check-parity.mjs` as well, otherwise CI will fail.
+Checks whether the Tauri command registry, frontend bridge methods, and CLI slash commands cover the same set of capabilities, and whether the TypeScript type mirrors (config / state machine / scoring) match the Rust `core` structs and enums (15 structs + 8 enums). When adding a command, capability, or mirrored field, extend `scripts/check-parity.mjs` as well, otherwise CI will fail.
 
 ---
 
@@ -190,6 +190,34 @@ Installers are unsigned by default:
 - Linux AppImage requires `chmod +x`.
 
 If you need macOS signing / notarization, configure the Apple certificate and account information in the repository Secrets, and enable the corresponding environment variables in the workflow build step.
+
+### iOS (TestFlight / App Store)
+
+The `ios` job in [release.yml](../.github/workflows/release.yml) builds an IPA on every `v*` tag. It degrades gracefully: without signing secrets it still produces an archive (useful for catching white-screen / permission issues), and only signs, exports and uploads when the corresponding secrets are present.
+
+Config files: `src-tauri/tauri.ios.conf.json` (bundle id `app.opensay.desktop.ios`) and `src-tauri/Info.ios.plist` (`NSMicrophoneUsageDescription` — required for voice input; iOS kills the app without it).
+
+Repository Secrets required, in the order they become necessary:
+
+| Secret | Where to get it | Used for |
+|---|---|---|
+| `IOS_APPLE_CERTIFICATE` | Apple Developer → Certificates → Apple Distribution (`.p12`, base64) | codesign the archive |
+| `APPLE_CERTIFICATE_PASSWORD` | password set when exporting the `.p12` | import into keychain |
+| `APPLE_KEYCHAIN_PASSWORD` | any random string you choose | ephemeral CI keychain |
+| `APPLE_TEAM_ID` | Apple Developer membership → Team ID | `DEVELOPMENT_TEAM`, export plist |
+| `IOS_PROVISIONING_PROFILE` | App Store Connect → App ID + App Store profile (`.mobileprovision`, base64) | `PROVISIONING_PROFILE` |
+| `APP_STORE_CONNECT_API_KEY` | App Store Connect → Users & Access → API Key (`.p8`, base64) | upload IPA |
+| `APP_STORE_CONNECT_KEY_ID` | same API Key page | altool `--apiKey` |
+| `APP_STORE_CONNECT_ISSUER` | same API Key page | altool `--apiIssuer` |
+
+Generate base64: `base64 -i certificate.p12 | tr -d '\n'` (macOS).
+
+Two gotchas from the field, both handled in the workflow:
+
+- The large app icon (`AppIcon-512@2x.png`) must have no alpha channel or App Store rejects the binary (error 90717). It is stored flattened in `src-tauri/icons/ios/`; the workflow fails fast if it ever regains alpha.
+- `Info.plist` must be verified inside the generated `.xcarchive`, not only the repo source — otherwise a missing permission slips through to TestFlight. The workflow checks the archived `.app/Info.plist` before export.
+
+Local verification before spending a tag: `npx tauri ios build --target aarch64 --config src-tauri/tauri.ios.conf.json --ci --archive-only` (requires Xcode).
 
 ---
 

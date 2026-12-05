@@ -159,3 +159,240 @@ jobs:
         run: |
           echo "### ${{ matrix.name }}" >> "$GITHUB_STEP_SUMMARY"
           echo "Release: ${{ steps.publish.outputs.releaseHtmlUrl }}" >> "$GITHUB_STEP_SUMMARY"
+
+  # iOS 签名发布。参考 hush-json 踩坑沉淀，仅保留最小可用链路。
+  # 触发条件：打 v* tag 或手动触发；证书 secrets 缺失时构建到 archive 为止，不上传。
+  ios:
+    name: Build & Export iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 90
+    concurrency:
+      group: ios-release-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      HAS_IOS_CERT: ${{ secrets.IOS_APPLE_CERTIFICATE != '' }}
+      HAS_IOS_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE != '' }}
+      HAS_ASC_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust targets
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+
+      - name: Build frontend
+        run: npm --prefix frontend run build
+
+      - name: Install Tauri CLI
+        run: npm install --global @tauri-apps/cli@^2
+
+      # 证书 + keychain：hush-json 验证过的路径，build.keychain 与 login.keychain
+      # 双导入，避免 Xcode 只搜 login 导致 codesign 找不到 identity。
+      - name: Import Apple certificate
+        if: env.HAS_IOS_CERT == 'true'
+        env:
+          IOS_APPLE_CERTIFICATE: ${{ secrets.IOS_APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_KEYCHAIN_PASSWORD: ${{ secrets.APPLE_KEYCHAIN_PASSWORD }}
+        run: |
+          echo "$IOS_APPLE_CERTIFICATE" | base64 --decode > certificate.p12
+          security create-keychain -p "$APPLE_KEYCHAIN_PASSWORD" build.keychain
+          security set-keychain-settings -lut 21600 build.keychain
+          security unlock-keychain -p "$APPLE_KEYCHAIN_PASSWORD" build.keychain
+          security import certificate.p12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$APPLE_KEYCHAIN_PASSWORD" build.keychain
+          security unlock-keychain -p "$APPLE_KEYCHAIN_PASSWORD" login.keychain 2>/dev/null || true
+          security import certificate.p12 -k login.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security 2>/dev/null || true
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$APPLE_KEYCHAIN_PASSWORD" login.keychain 2>/dev/null || true
+          security list-keychains -d user -s build.keychain login.keychain
+          SIGNING_ID=$(security find-identity -v -p codesigning | grep -o '"[^"]*"' | head -1 | tr -d '"')
+          echo "APPLE_SIGNING_IDENTITY=$SIGNING_ID" >> "$GITHUB_ENV"
+          echo "Detected signing identity: $SIGNING_ID"
+
+      - name: Install provisioning profile
+        if: env.HAS_IOS_PROFILE == 'true'
+        env:
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+        run: |
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$IOS_PROVISIONING_PROFILE" | base64 --decode > ios-profile.mobileprovision
+          UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" /dev/stdin 2>/dev/null <<< $(security cms -D -i ios-profile.mobileprovision))
+          NAME=$(/usr/libexec/PlistBuddy -c "Print Name" /dev/stdin 2>/dev/null <<< $(security cms -D -i ios-profile.mobileprovision))
+          cp ios-profile.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/${UUID}.mobileprovision
+          echo "PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
+          echo "PROFILE_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "Profile: $NAME ($UUID)"
+
+      # 必须在 ios init 之后生成图标：init 会用模板默认图标填充 appiconset。
+      - name: Initialize iOS project
+        run: npx tauri ios init --ci --config src-tauri/tauri.ios.conf.json
+
+      # init 会用模板默认图标填充 appiconset，必须在 init 之后覆盖。
+      # 仓库图标已就绪（1024 大图标无 alpha），此处只复制，不重新生成。
+      - name: Install iOS icons into Xcode asset catalog
+        run: |
+          mkdir -p src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
+          cp src-tauri/icons/ios/AppIcon-*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
+          S=src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
+          if [ -f "$S" ] && [ "$(sips -g hasAlpha "$S" | awk '/hasAlpha/{print $2}')" = "yes" ]; then
+            echo "::error::AppIcon-512@2x.png 含 alpha 通道，App Store 会拒收；请重新生成无 alpha 版本"
+            exit 1
+          fi
+
+      # 校验归档产物（而非仓库源文件）里的麦克风权限声明，避免假绿灯到 TestFlight。
+      - name: Verify microphone permission in source plist
+        run: |
+          for P in src-tauri/Info.ios.plist src-tauri/gen/apple/*_iOS/Info.plist; do
+            [ -f "$P" ] || continue
+            if /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$P" >/dev/null 2>&1; then
+              echo "OK: $P 含 NSMicrophoneUsageDescription"
+            else
+              echo "WARN: $P 缺失 NSMicrophoneUsageDescription，语音输入会被 iOS 拒绝"
+            fi
+          done
+
+      # pbxproj 签名配置：探测真实路径，Python 批量改 buildSettings（hush-json 同款）。
+      - name: Configure Xcode signing
+        if: env.HAS_IOS_CERT == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          PBXPROJ=$(find src-tauri/gen/apple -maxdepth 2 -name project.pbxproj | head -1)
+          if [ -z "$PBXPROJ" ]; then
+            echo "::error::未找到 project.pbxproj，ios init 可能失败"
+            exit 1
+          fi
+          export PBXPROJ
+          python3 << 'PYEOF'
+          import os, re
+          path = os.environ["PBXPROJ"]
+          team = os.environ.get("APPLE_TEAM_ID", "")
+          profile_name = os.environ.get("PROFILE_NAME", "")
+          profile_uuid = os.environ.get("PROFILE_UUID", "")
+          with open(path) as f:
+              content = f.read()
+
+          def block_end(text, start):
+              depth, pos = 1, start
+              while depth > 0 and pos < len(text):
+                  if text[pos] == '{': depth += 1
+                  elif text[pos] == '}': depth -= 1
+                  pos += 1
+              return pos + 1 if pos < len(text) and text[pos] == ';' else pos
+
+          settings = {
+              "DEVELOPMENT_TEAM": f'"{team}"',
+              "CODE_SIGN_STYLE": "Manual",
+              "CODE_SIGN_IDENTITY": '"iPhone Distribution"',
+              "IPHONEOS_DEPLOYMENT_TARGET": '"15.0"',
+          }
+          if profile_name:
+              settings["PROVISIONING_PROFILE_SPECIFIER"] = f'"{profile_name}"'
+          if profile_uuid:
+              settings["PROVISIONING_PROFILE"] = f'"{profile_uuid}"'
+
+          prefix = 'buildSettings = {'
+          out, i = [], 0
+          while True:
+              idx = content.find(prefix, i)
+              if idx == -1:
+                  out.append(content[i:]); break
+              out.append(content[i:idx])
+              end = block_end(content, idx + len(prefix))
+              block = content[idx:end]
+              for key, value in settings.items():
+                  p = re.compile(rf'(\t*){key}\s*=\s*[^;]+;')
+                  if p.search(block):
+                      block = p.sub(rf'\1{key} = {value};', block)
+                  else:
+                      block = block.replace(prefix, f'{prefix}\n\t\t\t\t{key} = {value};', 1)
+              out.append(block); i = end
+          with open(path, 'w') as f:
+              f.write(''.join(out))
+          print("Xcode signing configured")
+          PYEOF
+
+      - name: Build iOS archive
+        run: |
+          npx tauri ios build --target aarch64 --config src-tauri/tauri.ios.conf.json --ci --archive-only
+          ARCHIVE=$(find src-tauri/gen/apple/build -name "*.xcarchive" -type d | head -1)
+          if [ -z "$ARCHIVE" ]; then
+            echo "::error::未找到 xcarchive，构建失败"
+            exit 1
+          fi
+          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
+          APP_PLIST=$(find "$ARCHIVE/Products/Applications" -maxdepth 2 -name Info.plist | head -1)
+          if [ -n "$APP_PLIST" ] && ! /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$APP_PLIST" >/dev/null 2>&1; then
+            echo "::error::归档产物缺少 NSMicrophoneUsageDescription，语音输入会崩，中止导出"
+            exit 1
+          fi
+
+      - name: Export IPA
+        if: env.HAS_IOS_CERT == 'true' && env.HAS_IOS_PROFILE == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          mkdir -p src-tauri/gen/apple/export
+          cat > src-tauri/gen/apple/export/exportOptions.plist << PLISTEOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>method</key>
+              <string>app-store</string>
+              <key>teamID</key>
+              <string>${APPLE_TEAM_ID}</string>
+              <key>provisioningProfiles</key>
+              <dict>
+                  <key>app.opensay.desktop.ios</key>
+                  <string>${PROFILE_NAME}</string>
+              </dict>
+              <key>signingStyle</key>
+              <string>manual</string>
+              <key>signingCertificate</key>
+              <string>iPhone Distribution</string>
+          </dict>
+          </plist>
+          PLISTEOF
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE" \
+            -exportPath src-tauri/gen/apple/build \
+            -exportOptionsPlist src-tauri/gen/apple/export/exportOptions.plist \
+            -allowProvisioningUpdates
+          find src-tauri/gen/apple/build -name "*.ipa" -type f
+
+      - name: Upload IPA to App Store Connect
+        if: env.HAS_ASC_KEY == 'true'
+        env:
+          APP_STORE_CONNECT_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          mkdir -p ~/private_keys
+          echo "$APP_STORE_CONNECT_API_KEY" | base64 --decode > ~/private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8
+          IPA=$(find src-tauri/gen/apple/build -name "*.ipa" -type f | head -1)
+          if [ -z "$IPA" ]; then
+            echo "::error::未找到 IPA，跳过上传"
+            exit 1
+          fi
+          xcrun altool --upload-app -f "$IPA" --type ios \
+            --apiKey "$APP_STORE_CONNECT_KEY_ID" \
+            --apiIssuer "$APP_STORE_CONNECT_ISSUER" --verbose
+
+      - name: Release summary
+        if: always()
+        shell: bash
+        run: |
+          echo "### iOS" >> "$GITHUB_STEP_SUMMARY"
+          echo "Certificate: ${{ env.HAS_IOS_CERT }} / Profile: ${{ env.HAS_IOS_PROFILE }} / ASC: ${{ env.HAS_ASC_KEY }}" >> "$GITHUB_STEP_SUMMARY"

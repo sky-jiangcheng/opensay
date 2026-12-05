@@ -3,9 +3,12 @@
 //! 设计要点
 //! - 配置文件是 PC 与 iOS 之间唯一的契约，必须可校验、可版本化。
 //! - `model.api_key` 落盘时只存密文；明文只在内存中出现，绝不写回配置或导出。
+//! - 主密钥优先存系统钥匙串（macOS Keychain / Windows Credential Manager /
+//!   Linux Secret Service）；不可用时回退 `master.key`（0600），保证离线可用。
 //! - 这里的「加密」是带密钥的流加密混淆，用于避免明文泄露；真正的强度依赖
-//!   系统钥匙串（macOS Keychain / Windows Credential Manager）保存主密钥。
+//!   系统钥匙串保存主密钥。
 
+use crate::keychain;
 use crate::providers::{self, ProviderId};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -51,24 +54,24 @@ fn read_master_key_file() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// 主密钥：本地文件优先，其次环境变量。
+/// 主密钥：环境变量优先（显式覆盖），其次系统钥匙串，最后本地文件。
 ///
-/// 文件优先是因为 API Key 密文就是用这个文件里的密钥加密的；
-/// 若改用环境变量去解，密钥不一致时会解出乱码（表现为 HTTP 401）。
+/// 环境变量优先用于显式覆盖场景；正常启动时钥匙串与文件由 `ensure_master_key`
+/// 保持一致，不会出现密钥不一致导致的 401。
 pub fn load_master_key() -> Option<String> {
-    read_master_key_file().or_else(|| {
-        std::env::var(MASTER_ENV)
-            .ok()
-            .filter(|k| !k.is_empty())
-    })
+    std::env::var(MASTER_ENV)
+        .ok()
+        .filter(|k| !k.is_empty())
+        .or_else(keychain::load)
+        .or_else(read_master_key_file)
 }
 
-/// 把本地主密钥注入环境变量；已有则不覆盖。
+/// 把主密钥注入环境变量；已有则不覆盖。
 pub fn load_master_into_env() {
     if std::env::var(MASTER_ENV).map(|v| !v.is_empty()).unwrap_or(false) {
         return;
     }
-    if let Some(key) = read_master_key_file() {
+    if let Some(key) = load_master_key() {
         std::env::set_var(MASTER_ENV, key);
     }
 }
@@ -94,39 +97,43 @@ pub fn pairing_code() -> String {
     format!("{:06}", rand_u64() % 1_000_000)
 }
 
-/// 取已有主密钥；没有则生成并写入 master.key（权限 600）。
+/// 取已有主密钥；没有则生成并持久化。
 ///
-/// 返回值一定与 `master.key` 文件内容一致，且会同步进环境变量，
-/// 保证同进程内「加密用的密钥」与「解密用的密钥」是同一个。
+/// 优先级：环境变量 → 系统钥匙串 → master.key → 新生成。
+/// 从文件读到旧密钥时自动迁移到钥匙串；钥匙串不可用时静默保留文件回退。
+/// 返回值一定同步进环境变量，保证同进程内加解密用的是同一个密钥。
 pub fn ensure_master_key() -> String {
-    if let Some(key) = read_master_key_file() {
+    if let Some(key) = load_master_key() {
         std::env::set_var(MASTER_ENV, &key);
-        return key;
-    }
-    // 只有环境变量时把它落盘，否则下次启动就解不开已加密的密钥。
-    if let Ok(key) = std::env::var(MASTER_ENV) {
-        if !key.is_empty() {
-            save_master_key(&key);
-            return key;
+        // 旧版本只有 master.key：迁移到钥匙串，文件保留作回退。
+        if read_master_key_file().is_some() {
+            let _ = keychain::save(&key);
         }
+        return key;
     }
     let key = format!("opensay-{v:016x}", v = rand_u64());
     save_master_key(&key);
     key
 }
 
-/// 写入主密钥；失败只告警，不阻断本次配置。成功后同步进环境变量。
+/// 写入主密钥到系统钥匙串，并同步进环境变量。
+///
+/// 钥匙串不可用时回退写 `master.key`（权限 600），保证离线/无桌面会话环境可用。
+/// 文件写入失败只告警，不阻断本次配置。
 pub fn save_master_key(key: &str) {
+    std::env::set_var(MASTER_ENV, key);
+    if keychain::save(key) {
+        return;
+    }
     let path = master_key_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     if std::fs::write(&path, key).is_err() {
-        eprintln!("警告：无法写入 {}，本次仍可继续，但重启后需重新输入", path.display());
+        eprintln!("警告：无法写入系统钥匙串或 {}，本次仍可继续，但重启后需重新输入", path.display());
     } else {
         set_private(&path);
     }
-    std::env::set_var(MASTER_ENV, key);
 }
 
 /// 把配置写到默认路径（CLI 与桌面端共用同一份）。

@@ -12,6 +12,7 @@ pub mod asr;
 pub mod config;
 pub mod error;
 pub mod export;
+pub mod keychain;
 pub mod prompt;
 pub mod providers;
 pub mod scoring;

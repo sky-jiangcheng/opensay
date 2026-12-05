@@ -32,6 +32,8 @@ export interface ChatOverride {
   temperature?: number;
   max_tokens?: number;
   timeout_secs?: number;
+  /** 覆盖流式能力；不填则跟随供应商预设。 */
+  streaming?: boolean;
 }
 
 export interface ModelConfig {

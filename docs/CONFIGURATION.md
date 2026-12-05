@@ -151,7 +151,7 @@ Validation entry points: `Config::validate()` (Rust) and `validateConfig()` (TS)
 - Encryption is stream obfuscation with a master key, used to prevent plaintext leakage; **it does not provide integrity protection**;
 - The master key is generated from the operating system's random source (`getrandom`), not from predictable entropy such as "timestamp + PID";
 - `master.key` and the ciphertext-containing `config.json` are both written with 0600 permissions;
-- In production, the master key should be stored in the macOS Keychain / Windows Credential Manager.
+- The master key is stored in the OS keychain by default (macOS Keychain / Windows Credential Manager / Linux Secret Service), with a `0600` `master.key` file as fallback when the keychain is unavailable; set `OPENSAY_NO_KEYCHAIN=1` for file-only mode. Existing `master.key` values are migrated to the keychain on next use.
 
 ---
 

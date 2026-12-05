@@ -21,6 +21,8 @@ fn fresh_env(tag: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::env::set_var("XDG_CONFIG_HOME", &dir);
     std::env::remove_var("OPENSAY_MASTER_KEY");
+    // 测试走文件回退，不污染系统钥匙串。
+    std::env::set_var("OPENSAY_NO_KEYCHAIN", "1");
     dir
 }
 

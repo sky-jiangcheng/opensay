@@ -18,6 +18,12 @@ const cliSrc = read('cli/src/commands.rs');
 const tauriSrc = read('src-tauri/src/commands.rs');
 const libSrc = read('src-tauri/src/lib.rs');
 const bridgeSrc = read('frontend/src/bridge.ts');
+const coreConfigSrc = read('core/src/config.rs');
+const coreStateSrc = read('core/src/state.rs');
+const coreScoringSrc = read('core/src/scoring.rs');
+const tsConfigSrc = read('frontend/src/types/config.ts');
+const tsStateSrc = read('frontend/src/state/machine.ts');
+const tsScoringSrc = read('frontend/src/state/scoring.ts');
 
 const cliCommands = new Set(
   [...cliSrc.matchAll(/"(\/[a-z-]+)"/g)].map((match) => match[1]),
@@ -205,6 +211,80 @@ for (const capability of capabilities) {
   });
 }
 
+// 5. 类型镜像对齐：ADR-1 规定前端只镜像 Rust 类型，字段漂移会让 UI 渲染出错。
+const rustBlock = (src, name) =>
+  new RegExp(`pub struct ${name}\\s*\\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1] ?? '';
+const tsBlock = (src, name) =>
+  new RegExp(`export interface ${name} \\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1] ?? '';
+const rustFields = (block) => [...block.matchAll(/^\s*pub (\w+):/gm)].map((m) => m[1]);
+const tsFields = (block) => [...block.matchAll(/^\s{2}(\w+)\??:/gm)].map((m) => m[1]);
+
+const mirroredStructs = [
+  ['Config', coreConfigSrc, tsConfigSrc],
+  ['AppConfig', coreConfigSrc, tsConfigSrc],
+  ['ModelConfig', coreConfigSrc, tsConfigSrc],
+  ['ChatOverride', coreConfigSrc, tsConfigSrc],
+  ['TtsConfig', coreConfigSrc, tsConfigSrc],
+  ['AsrConfig', coreConfigSrc, tsConfigSrc],
+  ['Rubric', coreConfigSrc, tsConfigSrc],
+  ['RubricDimension', coreConfigSrc, tsConfigSrc],
+  ['Thresholds', coreConfigSrc, tsConfigSrc],
+  ['CorrectionConfig', coreConfigSrc, tsConfigSrc],
+  ['PersistenceConfig', coreConfigSrc, tsConfigSrc],
+  ['MachineSnapshot', coreStateSrc, tsStateSrc],
+  ['Transition', coreStateSrc, tsStateSrc],
+  ['ScoreReport', coreScoringSrc, tsScoringSrc],
+  ['DimensionScore', coreScoringSrc, tsScoringSrc],
+];
+
+const snake = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+const rustEnum = (src, name) => {
+  const block = new RegExp(`pub enum ${name}\\s*\\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1] ?? '';
+  const useSnake = /rename_all\s*=\s*"snake_case"/.test(
+    src.slice(Math.max(0, src.indexOf(`pub enum ${name}`) - 200), src.indexOf(`pub enum ${name}`)),
+  );
+  const values = [];
+  let pendingRename = null;
+  for (const line of block.split('\n')) {
+    const rename = /#\[serde\(rename\s*=\s*"([^"]+)"\)\]/.exec(line);
+    if (rename) pendingRename = rename[1];
+    const variant = /^\s{4}([A-Z]\w*)/.exec(line);
+    if (variant) {
+      values.push(pendingRename ?? (useSnake ? snake(variant[1]) : variant[1]));
+      pendingRename = null;
+    }
+  }
+  return values;
+};
+const tsEnum = (src, name) =>
+  (new RegExp(`export type ${name} = ([^;]+);`).exec(src)?.[1] ?? '')
+    .split('|')
+    .map((s) => s.trim().replace(/^'|'$/g, ''))
+    .filter(Boolean);
+
+const mirroredEnums = [
+  ['Persona', coreConfigSrc, tsConfigSrc],
+  ['Language', coreConfigSrc, tsConfigSrc],
+  ['ModelSource', coreConfigSrc, tsConfigSrc],
+  ['TtsEngine', coreConfigSrc, tsConfigSrc],
+  ['AsrEngine', coreConfigSrc, tsConfigSrc],
+  ['PracticeState', coreStateSrc, tsStateSrc],
+  ['PracticeAction', coreStateSrc, tsStateSrc],
+  ['Verdict', coreScoringSrc, tsScoringSrc],
+];
+
+const diff = (a, b) => a.filter((x) => !b.includes(x)).map((x) => `-${x}`)
+  .concat(b.filter((x) => !a.includes(x)).map((x) => `+${x}`));
+
+for (const [name, rustSrc, tsSrc] of mirroredStructs) {
+  const d = diff(rustFields(rustBlock(rustSrc, name)), tsFields(tsBlock(tsSrc, name)));
+  if (d.length) fail(`[类型镜像] struct ${name} 字段不一致：${d.join(' ')}`);
+}
+for (const [name, rustSrc, tsSrc] of mirroredEnums) {
+  const d = diff(rustEnum(rustSrc, name), tsEnum(tsSrc, name));
+  if (d.length) fail(`[类型镜像] enum ${name} 取值不一致：${d.join(' ')}`);
+}
+
 const width = Math.max(...rows.map((row) => [...row.label].length), 20);
 console.log('');
 console.log('CLI / App 功能对齐检查');
@@ -225,4 +305,7 @@ if (failures.length) {
   process.exit(1);
 }
 
-console.log(`\n通过：${rows.length} 项能力在三端均已覆盖。`);
+console.log(
+  `\n通过：${rows.length} 项能力在三端均已覆盖；` +
+  `${mirroredStructs.length} 个 struct / ${mirroredEnums.length} 个 enum 类型镜像对齐。`,
+);

@@ -185,7 +185,7 @@ cd app && cargo test --offline         # 22: Actor serialization / rollback
 cd eval && cargo test --offline        #  9: statistics / variance / verdicts
 cd cli && cargo test --offline         # 12: command parsing / rendering
 cd src-tauri && cargo test             #  9: LAN unit + end-to-end
-node scripts/check-parity.mjs          # CLI / App capability parity (15 items)
+node scripts/check-parity.mjs          # CLI / App parity (15 capabilities + 23 type mirrors)
 ```
 
 Frontend type-check and build:
@@ -208,14 +208,15 @@ To release, bump the version in `src-tauri/tauri.conf.json` and push a `v*` tag;
 | Phase 2 | TTS (browser / openai / azure) | ✅ |
 | Phase 2.5 | Voice input (browser / http ASR) | ✅ |
 | Phase 3 | Read-only LAN config sync + pairing code | ✅ |
-| Next | Edge TTS, iOS client, system keychain, frontend test runner | ⏳ |
+| Phase 4 | System keychain for master key | ✅ |
+| Next | Edge TTS, iOS client, frontend test runner | ⏳ |
 
 ---
 
 ## Known limits
 
 - Installers are unsigned; configure macOS signing / notarization and Windows code signing before broad distribution.
-- Secrets are currently stream-obfuscated with a master key: this prevents plaintext exposure but does not provide integrity protection. Put the master key in the system keychain for production.
+- Secrets are stream-obfuscated with a master key (no integrity protection). The master key now lives in the OS keychain by default, falling back to a `0600` file when unavailable; set `OPENSAY_NO_KEYCHAIN=1` to force file-only mode. On macOS/Windows the key is briefly visible in the process list during writes — use a locked screen in shared environments.
 - Browser speech recognition depends on the WebView's SpeechRecognition support; use `http` ASR when unavailable.
 - Model calls need a working OpenAI-compatible endpoint; integration tests use local fake servers and do not require internet access.
 

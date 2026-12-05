@@ -208,14 +208,15 @@ npm --prefix frontend run build
 | Phase 2 | TTS 朗读（browser / openai / azure） | ✅ |
 | Phase 2.5 | 语音输入（browser / http ASR） | ✅ |
 | Phase 3 | 局域网只读配置同步 + 配对码 | ✅ |
-| 后续 | Edge TTS、iOS 客户端、系统钥匙串、前端测试运行器 | ⏳ |
+| Phase 4 | 主密钥入系统钥匙串 | ✅ |
+| 后续 | Edge TTS、iOS 客户端、前端测试运行器 | ⏳ |
 
 ---
 
 ## 已知边界
 
 - 安装包默认未签名；正式分发前需配置 macOS 签名 / 公证与 Windows 代码签名。
-- 密钥当前是带主密钥的流混淆，防止明文泄露但不提供完整性保护；生产环境应把主密钥放进系统钥匙串。
+- 密钥是带主密钥的流混淆，防明文泄露但不提供完整性保护；主密钥默认存系统钥匙串，不可用时回退 0600 的 `master.key`。`OPENSAY_NO_KEYCHAIN=1` 可强制只用文件。macOS/Windows 写入时密钥会短暂出现在进程列表。
 - 浏览器语音识别取决于 WebView 是否实现 SpeechRecognition；不支持时改用 `http` ASR。
 - 模型调用需要可用的 OpenAI 兼容端点；集成测试使用本地假服务，不依赖外网。
 

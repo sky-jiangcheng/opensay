@@ -90,7 +90,7 @@ opensay-app: CoachService + CoachActor (mpsc serialization)
 | **P0** | No Session/Turn persistence | ✅ Landed | `store/`: SQLite four tables |
 | **P1** | Mutex + long IO | ✅ Replaced | `app/`: Actor + mpsc serialization |
 | **P1** | Frontend dual implementation | ⚠️ Ongoing constraint | Frontend does not participate in verdicts, only renders snapshot |
-| **P1** | Keys only obfuscated | ⏳ Awaiting system keychain | Currently `master.key` 0600 + OS entropy source |
+| **P1** | Keys only obfuscated | ✅ Landed | OS keychain (macOS / Windows / Linux) with `master.key` 0600 fallback + OS entropy source |
 | **P2** | No unified error domain and retry | ✅ Landed | `CoachError` + `score_with_retry` |
 | **P2** | No observability | ✅ Landed | `tracing` + `RUST_LOG` |
 | **P2** | No CLI evaluation entry | ✅ Landed | `eval/`: gold set, variance, exit codes |
