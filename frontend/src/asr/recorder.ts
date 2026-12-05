@@ -4,6 +4,7 @@
  * 浏览器引擎直接用 Web Speech API，不需要先录成文件；这里负责采集一段音频，
  * 交给 Rust 侧的 `asr_transcribe` 调 `/audio/transcriptions`。
  */
+import { t } from '../i18n';
 
 export interface Recorder {
   /** 停止录音并返回音频 Blob。 */
@@ -20,10 +21,10 @@ function pickMimeType(): string | undefined {
 
 export async function startRecording(): Promise<Recorder> {
   if (typeof MediaRecorder === 'undefined') {
-    throw new Error('当前环境不支持录音，请改用浏览器识别引擎');
+    throw new Error(t('recorder.unsupported'));
   }
   if (!navigator.mediaDevices?.getUserMedia) {
-    throw new Error('当前环境无法访问麦克风');
+    throw new Error(t('recorder.noMic'));
   }
 
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -45,7 +46,7 @@ export async function startRecording(): Promise<Recorder> {
     stop: () =>
       new Promise<Blob>((resolve, reject) => {
         if (done) {
-          reject(new Error('录音已结束'));
+          reject(new Error(t('recorder.ended')));
           return;
         }
         recorder.onstop = () => {

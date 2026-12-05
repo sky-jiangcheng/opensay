@@ -4,6 +4,7 @@
  * 与 `tts/browser.ts` 对称：识别在 WebView 内完成，Rust 不参与。
  * 识别结果只作为文本回填输入框，仍由用户确认后走原有提交链路。
  */
+import { t } from '../i18n';
 
 interface RecognitionAlternative {
   transcript: string;
@@ -72,17 +73,17 @@ function errorText(code: string | undefined): string {
   switch (code) {
     case 'not-allowed':
     case 'service-not-allowed':
-      return '麦克风权限被拒绝，请在系统设置中允许访问';
+      return t('asr.permissionDenied');
     case 'no-speech':
-      return '没有检测到语音，请重试';
+      return t('asr.noSpeech');
     case 'audio-capture':
-      return '未找到可用的麦克风';
+      return t('asr.noMic');
     case 'network':
-      return '语音识别服务网络异常';
+      return t('asr.network');
     case 'aborted':
       return '';
     default:
-      return code ? `语音识别失败：${code}` : '语音识别失败';
+      return code ? t('asr.failed', { code }) : t('asr.failedGeneric');
   }
 }
 
@@ -95,7 +96,7 @@ export function createBrowserAsr(): BrowserAsr {
     start(options) {
       const Ctor = resolveCtor();
       if (!Ctor) {
-        options.onError('当前环境不支持浏览器语音识别，请在配置中改用 http 引擎');
+        options.onError(t('asr.unsupported'));
         return;
       }
       if (current) return;
@@ -128,7 +129,7 @@ export function createBrowserAsr(): BrowserAsr {
         recognition.start();
       } catch {
         current = null;
-        options.onError('无法启动语音识别，请稍后重试');
+        options.onError(t('asr.startFailed'));
       }
     },
 
