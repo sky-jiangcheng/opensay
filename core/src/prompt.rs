@@ -4,6 +4,7 @@
 //! 改动提示词时请同时提升 [`PROMPT_VERSION`]，方便回溯历史打分的口径。
 
 use crate::config::{Persona, Rubric};
+use crate::ScoreReport;
 
 /// 提示词版本。打分口径变化时递增。
 pub const PROMPT_VERSION: &str = "v1";
@@ -21,9 +22,7 @@ pub fn score_system_prompt(rubric: &Rubric, persona: Persona) -> String {
         Persona::Encouraging => {
             "你是鼓励型外教：先肯定用户表达中做对的地方，再指出最影响理解的一处问题。"
         }
-        Persona::Strict => {
-            "你是严谨的纠错老师：直接指出语法与用词问题，并给出可替换的更地道表达。"
-        }
+        Persona::Strict => "你是严谨的纠错老师：直接指出语法与用词问题，并给出可替换的更地道表达。",
     };
 
     format!(
@@ -41,23 +40,74 @@ pub fn score_system_prompt(rubric: &Rubric, persona: Persona) -> String {
 /// 对话回复用的 system prompt。
 pub fn chat_system_prompt(persona: Persona) -> String {
     match persona {
-        Persona::Encouraging => {
-            "你是 OpenSay 的鼓励型外教。用简单、自然的英语和用户对话，\
+        Persona::Encouraging => "你是 OpenSay 的鼓励型外教。用简单、自然的英语和用户对话，\
              每次回复不超过两句，并在结尾问一个能继续聊下去的问题。\
              不要纠正语法，纠错交给打分环节。"
-                .to_string()
-        }
-        Persona::Strict => {
-            "你是 OpenSay 的严谨教练。用清晰、地道的英语回应，\
+            .to_string(),
+        Persona::Strict => "你是 OpenSay 的严谨教练。用清晰、地道的英语回应，\
              回复控制在两句以内，可以顺带示范一个更好的说法。"
-                .to_string()
-        }
+            .to_string(),
     }
 }
 
 /// 打分请求里的 user message。
 pub fn score_user_message(topic: &str, answer: &str) -> String {
     format!("话题：{topic}\n用户表达：{answer}")
+}
+
+/// 把评分结果交给对话模型，避免老师反馈与分数相互矛盾。
+pub fn coach_feedback_prompt(prompt: &str, answer: &str, report: &ScoreReport) -> String {
+    let dimensions = report
+        .dimensions
+        .iter()
+        .map(|d| {
+            format!(
+                "- {}：{}/100{}",
+                d.name,
+                d.score,
+                d.comment
+                    .as_deref()
+                    .map(|c| format!("；{c}"))
+                    .unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "当前问题：{prompt}\n我的回答：{answer}\n\n本次评分：{}/100\n{dimensions}\n请结合以上评分回应，语气与分数保持一致，并自然提出一个下一步问题。",
+        report.total
+    )
+}
+
+/// 取老师回复中最后一个问句，作为下一轮的持久化 prompt。
+pub fn follow_up_question(reply: &str) -> Option<String> {
+    for line in reply.lines().rev() {
+        let clean = line.trim_start_matches(['-', '*', '#', '>', ' ']).trim();
+        let Some((qpos, mark)) = clean
+            .char_indices()
+            .filter(|(_, c)| matches!(c, '?' | '？'))
+            .last()
+        else {
+            continue;
+        };
+        let end = qpos + mark.len_utf8();
+        let start = clean[..qpos]
+            .char_indices()
+            .filter(|(_, c)| matches!(c, '。' | '！' | '!' | '?' | '？'))
+            .last()
+            .map(|(i, c)| i + c.len_utf8())
+            .unwrap_or(0);
+        let question = clean[start..end]
+            .trim()
+            .trim_matches(['*', '_', ' '])
+            .chars()
+            .take(500)
+            .collect::<String>();
+        if !question.is_empty() {
+            return Some(question);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -116,5 +166,33 @@ mod tests {
         let m = score_user_message("Describe your hometown", "My hometown is a small city.");
         assert!(m.contains("Describe your hometown"));
         assert!(m.contains("My hometown is a small city."));
+    }
+
+    #[test]
+    fn extracts_last_follow_up_question() {
+        let reply = "Good detail. Your sentence is clear.\nWhat do you usually do there?";
+        assert_eq!(
+            follow_up_question(reply).as_deref(),
+            Some("What do you usually do there?")
+        );
+        assert_eq!(follow_up_question("No question here."), None);
+    }
+
+    #[test]
+    fn feedback_prompt_includes_score_and_comments() {
+        let report = ScoreReport {
+            dimensions: vec![crate::DimensionScore {
+                name: "语法".into(),
+                score: 55,
+                weight: 1.0,
+                comment: Some("注意时态".into()),
+            }],
+            total: 55,
+            comments: vec![],
+        };
+        let prompt = coach_feedback_prompt("Tell me more", "I go yesterday", &report);
+        assert!(prompt.contains("55/100"));
+        assert!(prompt.contains("注意时态"));
+        assert!(prompt.contains("Tell me more"));
     }
 }

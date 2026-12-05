@@ -28,6 +28,12 @@ pub fn get_config(state: State<'_, AppState>) -> Result<Config, ErrorPayload> {
     Ok(config.clone())
 }
 
+/// 启动降级（例如数据库只落在内存）必须可见，不能只在日志里出现。
+#[tauri::command]
+pub fn startup_warnings(state: State<'_, AppState>) -> Vec<String> {
+    state.startup_warnings.clone()
+}
+
 /// 保存配置前先校验；阈值变化会同步给 Actor。
 #[tauri::command]
 pub async fn save_config(state: State<'_, AppState>, config: Config) -> Result<(), ErrorPayload> {
@@ -56,13 +62,15 @@ pub fn save_config_file(state: State<'_, AppState>, path: String) -> Result<(), 
         std::fs::create_dir_all(parent)
             .map_err(|e| CoachError::Internal(format!("创建配置目录失败: {e}")))?;
     }
-    std::fs::write(path, text)
-        .map_err(|e| CoachError::Internal(format!("写入配置失败: {e}")))?;
+    std::fs::write(path, text).map_err(|e| CoachError::Internal(format!("写入配置失败: {e}")))?;
     Ok(())
 }
 
 #[tauri::command]
-pub async fn load_config_file(state: State<'_, AppState>, path: String) -> Result<Config, ErrorPayload> {
+pub async fn load_config_file(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Config, ErrorPayload> {
     let config = Config::load(expand_tilde(&path)).map_err(CoachError::from)?;
     let thresholds = config.correction.thresholds;
     {
@@ -158,8 +166,11 @@ pub async fn record_message(
 }
 
 #[tauri::command]
-pub async fn next_turn(state: State<'_, AppState>) -> Result<MachineSnapshot, ErrorPayload> {
-    Ok(state.service.next_turn().await?)
+pub async fn next_turn(
+    state: State<'_, AppState>,
+    prompt: Option<String>,
+) -> Result<MachineSnapshot, ErrorPayload> {
+    Ok(state.service.next_turn(prompt).await?)
 }
 
 #[tauri::command]
@@ -176,7 +187,10 @@ pub async fn apply_score(
     answer: Option<String>,
 ) -> Result<MachineSnapshot, ErrorPayload> {
     let config = state.config.lock().map_err(lock_err)?.clone();
-    Ok(state.service.apply_score(&config, report, topic, answer).await?)
+    Ok(state
+        .service
+        .apply_score(&config, report, topic, answer)
+        .await?)
 }
 
 /// 传入模型原始输出，内部按 rubric 解析后应用。
@@ -188,7 +202,10 @@ pub async fn apply_raw_score(
     answer: Option<String>,
 ) -> Result<MachineSnapshot, ErrorPayload> {
     let config = state.config.lock().map_err(lock_err)?.clone();
-    Ok(state.service.apply_raw_score(&config, &raw, topic, answer).await?)
+    Ok(state
+        .service
+        .apply_raw_score(&config, &raw, topic, answer)
+        .await?)
 }
 
 // ---------------------------------------------------------------------------
@@ -229,7 +246,10 @@ pub async fn chat_stream(
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn start_session(state: State<'_, AppState>, topic: String) -> Result<Session, ErrorPayload> {
+pub async fn start_session(
+    state: State<'_, AppState>,
+    topic: String,
+) -> Result<Session, ErrorPayload> {
     let config = state.config.lock().map_err(lock_err)?.clone();
     Ok(state.service.start_session(&config, topic).await?)
 }
@@ -266,9 +286,8 @@ pub async fn list_sessions(
 /// 解析排序参数；缺省或空串回退到最近优先。
 fn parse_sort(sort: Option<String>) -> Result<SessionSort, ErrorPayload> {
     let raw = sort.unwrap_or_default();
-    SessionSort::parse(&raw).ok_or_else(|| {
-        ErrorPayload::from(CoachError::Internal(format!("不支持的排序方式: {raw}")))
-    })
+    SessionSort::parse(&raw)
+        .ok_or_else(|| ErrorPayload::from(CoachError::Internal(format!("不支持的排序方式: {raw}"))))
 }
 
 /// 当前配置的达标线，作为「有低分」筛选阈值。
