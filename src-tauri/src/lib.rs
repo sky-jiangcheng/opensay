@@ -1,13 +1,18 @@
 mod commands;
+mod lan_server;
 
 use opensay_app::App;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tracing_subscriber::EnvFilter;
 
-/// Tauri 托管状态：可变配置 + 编排层句柄。
+/// Tauri 托管状态：可变配置 + 编排层句柄 + 局域网服务。
+///
+/// 配置用 `Arc<Mutex<_>>` 是为了让局域网线程按需读取最新配置快照，
+/// 保存配置后无需重启服务即可同步给 iOS。
 pub struct AppState {
-    pub config: Mutex<opensay_core::Config>,
+    pub config: Arc<Mutex<opensay_core::Config>>,
     pub service: opensay_app::CoachService,
+    pub lan: lan_server::LanServer,
 }
 
 /// 初始化日志。`RUST_LOG` 优先，默认只输出 opensay 自己的 info 及以上。
@@ -35,8 +40,9 @@ pub fn run() {
 
     let app = App::from_config(config);
     let state = AppState {
-        config: Mutex::new(app.config),
+        config: Arc::new(Mutex::new(app.config)),
         service: app.service,
+        lan: lan_server::LanServer::default(),
     };
 
     tauri::Builder::default()
@@ -57,6 +63,10 @@ pub fn run() {
             commands::score_answer,
             commands::chat_stream,
             commands::tts_speak,
+            commands::asr_transcribe,
+            commands::lan_start,
+            commands::lan_stop,
+            commands::lan_status,
             commands::next_turn,
             commands::reset_practice,
             commands::start_session,

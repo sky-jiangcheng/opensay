@@ -4,6 +4,7 @@ export type Persona = 'encouraging' | 'strict';
 export type Language = 'en' | 'en-US' | 'en-GB';
 export type ModelSource = 'local' | 'remote' | 'third-party';
 export type TtsEngine = 'browser' | 'edge' | 'openai' | 'azure';
+export type AsrEngine = 'browser' | 'http' | 'edge' | 'custom';
 export type ProviderId =
   | 'ollama'
   | 'deepseek'
@@ -56,6 +57,18 @@ export interface TtsConfig {
   pitch: number;
 }
 
+/** 语音识别配置；默认 browser，零配置。 */
+export interface AsrConfig {
+  engine: AsrEngine;
+  enabled: boolean;
+  language?: string | null;
+  /** http / custom 引擎的识别端点；不填则沿用对话端点。 */
+  base_url?: string | null;
+  model_id?: string | null;
+  /** 敏感字段：导出给客户端时会被剥离。 */
+  api_key?: string;
+}
+
 export interface RubricDimension {
   name: string;
   weight: number;
@@ -87,6 +100,7 @@ export interface Config {
   app: AppConfig;
   model: ModelConfig;
   tts: TtsConfig;
+  asr: AsrConfig;
   correction: CorrectionConfig;
   persistence: PersistenceConfig;
 }

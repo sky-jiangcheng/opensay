@@ -6,8 +6,10 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Config, ProviderId } from './types/config';
 import type {
+  AsrResult,
   ChatMessage,
   ErrorPayload,
+  LanStatus,
   MachineSnapshot,
   MistakeItem,
   Session,
@@ -98,6 +100,13 @@ export const api = {
   }) => call<Config>('configure_provider', args),
 
   speak: (text: string) => call<void>('tts_speak', { text }),
+
+  /** 识别 base64 音频（http / custom 引擎）。浏览器引擎走 WebView 内识别。 */
+  transcribe: (audio: string) => call<AsrResult>('asr_transcribe', { audio }),
+
+  lanStatus: () => call<LanStatus>('lan_status'),
+  lanStart: () => call<LanStatus>('lan_start'),
+  lanStop: () => call<LanStatus>('lan_stop'),
 };
 
 /** 订阅流式 token。返回取消订阅函数。 */

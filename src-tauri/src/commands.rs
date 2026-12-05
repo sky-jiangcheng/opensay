@@ -4,11 +4,12 @@
 
 use opensay_app::CoachService;
 use opensay_core::{
-    build_provider_config, ensure_master_key, expand_tilde, ChatOverride, CoachError, Config,
-    ErrorPayload, MachineSnapshot, MistakeItem, ProviderId, ScoreReport, Session, SessionExport,
-    SessionFilter, SessionHistory, SessionSort, TtsEngine, TtsRequest, TtsSynthesizer, TurnRecord,
+    build_provider_config, ensure_master_key, expand_tilde, AsrEngine, AsrError, AsrResult,
+    AsrTranscriber, ChatOverride, CoachError, Config, ErrorPayload, Language, MachineSnapshot,
+    MistakeItem, ProviderId, ScoreReport, Session, SessionExport, SessionFilter, SessionHistory,
+    SessionSort, TtsEngine, TtsRequest, TtsSynthesizer, TurnRecord,
 };
-use opensay_model::{ChatMessage, HttpTtsEngine};
+use opensay_model::{ChatMessage, HttpAsrEngine, HttpTtsEngine};
 use tauri::State;
 
 use crate::AppState;
@@ -427,4 +428,93 @@ pub fn tts_speak(
             Ok(())
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// ASR（Phase 2.5）— 语音转文本
+// ---------------------------------------------------------------------------
+
+/// 识别 base64 音频并返回文本。
+///
+/// 浏览器引擎在 WebView 内完成，不走这里；`http` / `custom` 复用识别端点，
+/// 结果只作为文本回给前端，后续仍由用户确认后走原有 `submit_answer` 链路。
+#[tauri::command]
+pub fn asr_transcribe(
+    state: State<'_, AppState>,
+    audio: String,
+) -> Result<AsrResult, ErrorPayload> {
+    use base64::Engine as _;
+
+    let config = state.config.lock().map_err(lock_err)?;
+    let asr_cfg = config.asr.clone();
+    if !asr_cfg.enabled {
+        return Err(CoachError::Internal("语音识别已在配置中关闭".to_string()).into());
+    }
+    if matches!(asr_cfg.engine, AsrEngine::Browser) {
+        return Err(CoachError::from(AsrError::UnsupportedEngine("browser".to_string())).into());
+    }
+
+    let model_endpoint = config.model.chat_endpoint();
+    let base_url = asr_cfg
+        .base_url
+        .clone()
+        .unwrap_or_else(|| model_endpoint.base_url.clone());
+    let model_id = asr_cfg
+        .model_id
+        .clone()
+        .unwrap_or_else(|| "whisper-1".to_string());
+    let api_key = match asr_cfg.api_key.as_ref() {
+        Some(secret) => {
+            opensay_core::load_master_key().and_then(|master| secret.expose(&master).ok())
+        }
+        None => CoachService::api_key(&model_endpoint),
+    };
+    let language = asr_cfg.language.clone().or_else(|| {
+        Some(
+            match config.app.language {
+                Language::En => "en",
+                Language::EnUs => "en-US",
+                Language::EnGb => "en-GB",
+            }
+            .to_string(),
+        )
+    });
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(audio.trim())
+        .map_err(|e| CoachError::from(AsrError::Audio(format!("音频不是合法 base64: {e}"))))?;
+
+    let engine = HttpAsrEngine::new(&base_url, &model_id, api_key, model_endpoint.timeout_secs)
+        .map_err(CoachError::from)?;
+    let result = engine
+        .transcribe(&bytes, language.as_deref())
+        .map_err(CoachError::from)?;
+    Ok(result)
+}
+
+// ---------------------------------------------------------------------------
+// LAN（Phase 3）— 只读配置同步
+// ---------------------------------------------------------------------------
+
+/// 启动局域网只读服务；重复启动幂等。
+#[tauri::command]
+pub fn lan_start(state: State<'_, AppState>) -> Result<crate::lan_server::LanStatus, ErrorPayload> {
+    state
+        .lan
+        .start(state.config.clone())
+        .map_err(|e| CoachError::Internal(e).into())
+}
+
+/// 停止局域网只读服务。
+#[tauri::command]
+pub fn lan_stop(state: State<'_, AppState>) -> Result<crate::lan_server::LanStatus, ErrorPayload> {
+    state.lan.stop().map_err(|e| CoachError::Internal(e).into())
+}
+
+/// 查询局域网服务状态。
+#[tauri::command]
+pub fn lan_status(
+    state: State<'_, AppState>,
+) -> Result<crate::lan_server::LanStatus, ErrorPayload> {
+    Ok(state.lan.status())
 }

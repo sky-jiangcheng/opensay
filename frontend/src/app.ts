@@ -5,12 +5,15 @@
  * 顶部可切「对话 / 轨迹」两个视图。
  * 业务规则不在这里：打分/判定/落库全在 Rust core，UI 只负责呈现与调用命令。
  */
+import { createBrowserAsr } from './asr/browser';
+import { blobToBase64, startRecording, type Recorder } from './asr/recorder';
 import { ApiError, api, desktopReady, onToken, onTts } from './bridge';
 import { verdictOf } from './state/scoring';
 import { createBrowserTts } from './tts/browser';
 import type { Config, ProviderId } from './types/config';
 import type {
   ChatMessage,
+  LanStatus,
   MachineSnapshot,
   MessageRecord,
   MistakeItem,
@@ -85,6 +88,13 @@ let sortMode: SessionSort = 'recent';
 let sessionFilter: SessionFilter = 'all';
 /** 对话上下文：陪练与自由模式共用，保证多轮连贯。 */
 let chatHistory: ChatMessage[] = [];
+
+/** 语音输入状态；识别结果只回填输入框，不自动提交。 */
+type MicState = 'idle' | 'starting' | 'listening' | 'transcribing';
+let micState: MicState = 'idle';
+let browserAsr: ReturnType<typeof createBrowserAsr> | null = null;
+let recorder: Recorder | null = null;
+let lanStatus: LanStatus | null = null;
 
 // --- DOM helpers -----------------------------------------------------------
 
@@ -184,6 +194,7 @@ function mountShell(): void {
             <textarea id="input" rows="1" placeholder="输入练习话题…"></textarea>
             <div class="composer-tools">
               <button class="tool-btn" id="btn-templates">＋ 话题模板</button>
+              <button class="tool-btn hidden" id="btn-mic" title="语音输入" aria-label="语音输入" aria-pressed="false">🎙 语音输入</button>
               <div class="mode-switch">
                 <button id="mode-coach" class="active">陪练</button>
                 <button id="mode-free">自由对话</button>
@@ -213,6 +224,23 @@ function mountShell(): void {
           <div class="modal-divider">对话模型（可选，留空则沿用打分模型）</div>
           <label>对话模型 ID<input id="f-chat-model" placeholder="gpt-4o-mini" /></label>
           <label>对话温度<input id="f-chat-temp" type="number" step="0.1" min="0" max="2" placeholder="0.7" /></label>
+          <div class="modal-divider">局域网同步（只读，默认关闭）</div>
+          <div class="lan-box" id="lan-box">
+            <div class="lan-head">
+              <span id="lan-status">未开启</span>
+              <span class="lan-state" id="lan-state">OFF</span>
+            </div>
+            <div class="lan-detail hidden" id="lan-detail">
+              <div class="lan-row"><span class="lan-label">地址</span><code id="lan-url"></code></div>
+              <div class="lan-row"><span class="lan-label">配对码</span><code id="lan-code"></code></div>
+            </div>
+            <div class="lan-actions">
+              <button class="ghost-btn" id="btn-lan-start" type="button">开启</button>
+              <button class="ghost-btn" id="btn-lan-stop" type="button" disabled>关闭</button>
+              <button class="ghost-btn" id="btn-lan-copy" type="button" disabled>复制地址</button>
+            </div>
+            <div class="form-note" id="lan-note">iOS 端需同时填写地址与配对码；只返回剔除密钥后的配置。</div>
+          </div>
           <div class="form-note">API Key 加密保存到本地配置，不明文落盘；配置与 CLI 共用同一份文件。</div>
         </div>
         <div class="modal-foot">
@@ -1225,6 +1253,7 @@ function openSettings(): void {
   byId<HTMLInputElement>('f-chat-temp').value = '';
   setFormError('');
   byId('settings-mask').classList.remove('hidden');
+  void refreshLan();
   byId<HTMLInputElement>('f-model').focus();
 }
 
@@ -1324,9 +1353,185 @@ async function saveSettings(): Promise<void> {
     renderModel();
     renderGoal();
     renderHeader();
+    renderMic();
     system('模型配置已更新并保存');
   } catch (e) {
     setFormError(errorMessage(e));
+  }
+}
+
+// --- 语音输入（Phase 2.5） --------------------------------------------------
+
+/** 识别语种：优先 asr.language，其次跟随 app.language。 */
+function asrLanguage(): string {
+  const raw = config?.asr?.language ?? config?.app?.language ?? 'en';
+  return raw === 'en' ? 'en-US' : raw;
+}
+
+function setMicState(next: MicState): void {
+  micState = next;
+  const btn = byId<HTMLButtonElement>('btn-mic');
+  btn.classList.toggle('recording', next !== 'idle');
+  btn.disabled = next === 'starting' || next === 'transcribing';
+  btn.textContent =
+    next === 'idle'
+      ? '🎙 语音输入'
+      : next === 'starting'
+        ? '… 准备中'
+        : next === 'listening'
+          ? '● 正在识别…'
+          : '… 转写中';
+  btn.setAttribute('aria-pressed', String(next !== 'idle'));
+}
+
+/** 根据配置决定是否显示麦克风；浏览器引擎不可用时给出明确提示。 */
+function renderMic(): void {
+  const btn = byId<HTMLButtonElement>('btn-mic');
+  const asr = config?.asr;
+  const show = desktopReady && asr?.enabled !== false;
+  btn.classList.toggle('hidden', !show);
+  if (!show) return;
+  if (asr?.engine === 'browser') {
+    browserAsr ??= createBrowserAsr();
+    const supported = browserAsr.supported();
+    btn.title = supported
+      ? '语音输入（识别后填入输入框，确认后再发送）'
+      : '当前环境不支持浏览器识别，请在配置中改用 http 引擎';
+  } else {
+    btn.title = '录音并转写（识别后填入输入框，确认后再发送）';
+  }
+  btn.setAttribute('aria-label', btn.title);
+}
+
+/** 把识别文本追加到输入框，保留已有草稿。 */
+function appendTranscript(text: string): void {
+  const clean = text.trim();
+  if (!clean) return;
+  const input = byId<HTMLTextAreaElement>('input');
+  const gap = input.value.length > 0 && !input.value.endsWith(' ') ? ' ' : '';
+  input.value = `${input.value}${gap}${clean}`;
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+  input.focus();
+  updateSendState();
+}
+
+function startBrowserMic(): void {
+  browserAsr ??= createBrowserAsr();
+  if (!browserAsr.supported()) {
+    system('当前环境不支持浏览器语音识别，请在配置中把 asr.engine 改为 http');
+    return;
+  }
+  setMicState('listening');
+  browserAsr.start({
+    lang: asrLanguage(),
+    onResult: (text, isFinal) => {
+      if (isFinal) appendTranscript(text);
+    },
+    onError: (message) => {
+      setMicState('idle');
+      system(message);
+    },
+    onEnd: () => setMicState('idle'),
+  });
+}
+
+async function startHttpMic(): Promise<void> {
+  setMicState('starting');
+  try {
+    recorder = await startRecording();
+    setMicState('listening');
+    announce('录音中，再次点击结束');
+  } catch (e) {
+    setMicState('idle');
+    system(`无法开始录音：${errorMessage(e)}`);
+  }
+}
+
+async function finishHttpMic(): Promise<void> {
+  const active = recorder;
+  recorder = null;
+  if (!active) return;
+  setMicState('transcribing');
+  try {
+    const blob = await active.stop();
+    if (blob.size === 0) throw new Error('没有录到音频');
+    const result = await api.transcribe(await blobToBase64(blob));
+    appendTranscript(result.text);
+    announce(`语音识别完成：${result.text}`);
+  } catch (e) {
+    system(`语音识别失败：${errorMessage(e)}`);
+  } finally {
+    setMicState('idle');
+  }
+}
+
+async function toggleMic(): Promise<void> {
+  const asr = config?.asr;
+  if (!asr || asr.enabled === false) {
+    system('语音识别未启用');
+    return;
+  }
+  if (micState === 'starting' || micState === 'transcribing') return;
+  if (micState === 'listening') {
+    if (asr.engine === 'browser') browserAsr?.stop();
+    else await finishHttpMic();
+    return;
+  }
+  if (asr.engine === 'browser') startBrowserMic();
+  else await startHttpMic();
+}
+
+// --- 局域网同步（Phase 3） --------------------------------------------------
+
+async function refreshLan(): Promise<void> {
+  if (!desktopReady) {
+    byId('lan-box').classList.add('hidden');
+    return;
+  }
+  try {
+    lanStatus = await api.lanStatus();
+  } catch {
+    lanStatus = null;
+  }
+  renderLan();
+}
+
+function renderLan(): void {
+  const running = !!lanStatus?.running;
+  byId('lan-status').textContent = running ? '已开启，可供局域网只读访问' : '未开启（仅本机）';
+  const state = byId('lan-state');
+  state.textContent = running ? 'ON' : 'OFF';
+  state.classList.toggle('on', running);
+  byId('lan-detail').classList.toggle('hidden', !running);
+  byId('lan-url').textContent = lanStatus?.url ?? '';
+  byId('lan-code').textContent = lanStatus?.code ?? '';
+  byId<HTMLButtonElement>('btn-lan-start').disabled = running;
+  byId<HTMLButtonElement>('btn-lan-stop').disabled = !running;
+  byId<HTMLButtonElement>('btn-lan-copy').disabled = !running;
+}
+
+async function toggleLan(start: boolean): Promise<void> {
+  const note = byId('lan-note');
+  try {
+    lanStatus = start ? await api.lanStart() : await api.lanStop();
+    renderLan();
+    note.textContent = start
+      ? '已启动；关闭设置后服务继续运行。'
+      : '已停止，局域网无法再读取配置。';
+  } catch (e) {
+    note.textContent = `操作失败：${errorMessage(e)}`;
+  }
+}
+
+async function copyLan(): Promise<void> {
+  if (!lanStatus?.running || !lanStatus.url) return;
+  const text = `${lanStatus.url}/snapshot?code=${lanStatus.code ?? ''}`;
+  try {
+    await navigator.clipboard.writeText(text);
+    byId('lan-note').textContent = '已复制快照地址';
+  } catch {
+    byId('lan-note').textContent = `复制失败，请手动记录：${text}`;
   }
 }
 
@@ -1460,6 +1665,10 @@ async function boot(): Promise<void> {
   byId('mode-coach').addEventListener('click', () => setMode('coach'));
   byId('mode-free').addEventListener('click', () => setMode('free'));
   byId('btn-templates').addEventListener('click', showTemplates);
+  byId('btn-mic').addEventListener('click', () => void toggleMic());
+  byId('btn-lan-start').addEventListener('click', () => void toggleLan(true));
+  byId('btn-lan-stop').addEventListener('click', () => void toggleLan(false));
+  byId('btn-lan-copy').addEventListener('click', () => void copyLan());
   byId('btn-speak').addEventListener('click', () => {
     autoSpeak = !autoSpeak;
     byId('btn-speak').classList.toggle('on', autoSpeak);
@@ -1533,6 +1742,7 @@ async function boot(): Promise<void> {
 
   if (!desktopReady) {
     renderModel();
+    renderMic();
     return;
   }
 
@@ -1540,8 +1750,10 @@ async function boot(): Promise<void> {
     config = await api.config();
     renderModel();
     renderGoal();
+    renderMic();
   } catch (e) {
     renderModel();
+    renderMic();
     system(`配置加载失败：${errorMessage(e)}`);
   }
 

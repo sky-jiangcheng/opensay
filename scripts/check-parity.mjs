@@ -125,6 +125,20 @@ const capabilities = [
     cli: [],
     note: '刻意不对齐',
   },
+  {
+    label: '语音识别（桌面专有）',
+    tauri: ['asr_transcribe'],
+    bridge: ['transcribe'],
+    cli: [],
+    note: '桌面专有',
+  },
+  {
+    label: '局域网同步（桌面专有）',
+    tauri: ['lan_start', 'lan_stop', 'lan_status'],
+    bridge: ['lanStatus', 'lanStart', 'lanStop'],
+    cli: [],
+    note: '桌面专有',
+  },
 ];
 
 const failures = [];

@@ -101,6 +101,20 @@ export interface ErrorPayload {
   retryable: boolean;
 }
 
+/** 一次语音识别结果。 */
+export interface AsrResult {
+  text: string;
+  confidence?: number | null;
+  engine: string;
+}
+
+/** 局域网只读服务状态。 */
+export interface LanStatus {
+  running: boolean;
+  url: string | null;
+  code: string | null;
+}
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;

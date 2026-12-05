@@ -4,7 +4,7 @@
 
 英语 / 雅思口语表达陪练桌面端。本仓库是路线图 **Phase 1** 的落地代码：配置契约 + 打分解析 + 练习状态机。
 
-> 语音输入按规划「先文字、后置接入」，Phase 1 已在接口层预留（见 `state` 与 UI 占位约定）。
+> 语音输入已接通：默认在 WebView 内识别，也可切 HTTP ASR；识别文本回填输入框，仍走原有提交与状态机。
 
 ## 目录结构
 
@@ -121,13 +121,14 @@ git push origin v0.1.0
 ## 快速验证
 
 ```bash
-cd core  && cargo test --offline   # 72 个测试：67 单元 + 5 集成（含主密钥熵源/0600/状态机回滚）
+cd core  && cargo test --offline   # 73 个测试：68 单元 + 5 集成（含主密钥熵源/0600/配对码/状态机回滚）
 cd model && cargo test --offline   # 34 个测试：23 单元 + 11 集成（含重试、流式降级、TTS/ASR、连接池、真实 HTTP 往返）
 cd store && cargo test --offline   # 21 个测试：落库 / 恢复 / 搜索 / 排序 / 置顶 / 错题本筛选
 cd app   && cargo test --offline   # 22 个测试：Actor 串行、会话管理、错题本、失败撤销、落库回滚
 cd eval  && cargo test --offline   #  9 个测试：统计量、方差识别、期望判定
 cd cli   && cargo test --offline   # 12 个测试：会话命令解析、列表/历史/轨迹渲染
-node scripts/check-parity.mjs      # CLI / App 功能对齐检查（13 项能力，三端覆盖）
+cd src-tauri && cargo test --lib   #  3 个测试：局域网私有地址 / 配对码 / 快照剥离密钥
+node scripts/check-parity.mjs      # CLI / App 功能对齐检查（15 项能力，三端覆盖）
 ```
 
 ## 模型接入（双模型 + 供应商预设）
@@ -430,6 +431,42 @@ await invoke('tts_speak', { text: 'Your corrected sentence.' });
 - 三方 TTS 与 ASR 引擎共用一个进程级阻塞客户端（连接池只建一次），重复朗读/识别可复用连接，超时按请求设置；
 - 文本为空或语速/音高越界，在进入引擎前就被 `TtsRequest::validate()` 拦下。
 
+## ASR（Phase 2.5）
+
+把「说」接到原有链路，状态机不感知语音：
+
+| 引擎 | 实现位置 | 说明 |
+|---|---|---|
+| `browser` | `frontend/src/asr/browser.ts` | WebView 内 SpeechRecognition，零配置 |
+| `http` / `custom` | `frontend/src/asr/recorder.ts` + `model/src/asr.rs` | 录一段音频，Rust 调 `/audio/transcriptions` |
+
+```jsonc
+"asr": {
+  "engine": "browser",       // 或 "http" / "custom"
+  "enabled": true,
+  "language": null,          // 不填则跟随 app.language
+  "base_url": null,          // http / custom 必填
+  "model_id": "whisper-1",
+  "api_key": null            // 留空复用对话端点密钥
+}
+```
+
+识别结果只**回填输入框**，用户确认后照常发送；`submit_answer`、打分与纠错链路完全不变。
+浏览器引擎依赖 WebView 是否实现 SpeechRecognition，不支持时改用 `http` 引擎。
+
+## 局域网同步（Phase 3）
+
+设置弹窗底部可手动开启只读服务。开启后显示 `http://<局域网IP>:<端口>` 与 6 位配对码：
+
+```bash
+curl "http://192.168.1.10:54321/health"
+curl "http://192.168.1.10:54321/snapshot?code=123456"   # to_client_snapshot()，已剥离密钥
+```
+
+- 默认关闭，每次启动重新生成配对码；
+- 仅接受私有地址（回环 / 10/8 / 172.16/12 / 192.168/16 / 链路本地 / IPv6 ULA）；
+- 只有 `GET /snapshot?code=...` 返回配置，服务端不提供任何写接口。
+
 ## 下一步（对应架构迁移计划）
 
 - ✅ **第 1 步：`ModelClient`** —— `model/` crate 已落地：`score` 非流式、`chat_stream` 流式。
@@ -442,8 +479,11 @@ await invoke('tts_speak', { text: 'Your corrected sentence.' });
 路线图侧的后续：
 
 - ✅ **Phase 2：TTS** —— `browser` / `openai` / `azure` 引擎已落地，`tts_speak` 命令与前端浏览器朗读已接通；`edge` 待 WebSocket 客户端。
-- Phase 2.5：语音输入预留——麦克风按钮 + `语音→文本` 进入 `submit_answer`，状态机无需改动。
-- Phase 3：`to_client_snapshot()` 已能产出给 iOS 的只读配置，补局域网服务与配对码即可。
+- ✅ **Phase 2.5：语音输入** —— 麦克风按钮 + `语音→文本` 回填输入框，确认后走原有
+  `submit_answer`；默认 `browser` 引擎在 WebView 内识别，`http` 引擎由 `asr_transcribe`
+  调 `/audio/transcriptions`，状态机无需改动。
+- ✅ **Phase 3：局域网同步** —— 设置里可手动开启只读服务：6 位配对码、仅接受私有地址、
+  只返回 `to_client_snapshot()`（已剥离密钥），iOS 通过 `/snapshot?code=...` 拉取配置。
 
 ## 已知边界
 

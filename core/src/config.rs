@@ -87,6 +87,13 @@ fn rand_u64() -> u64 {
     t ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
 }
 
+/// 生成 6 位数字配对码（含前导零），用于局域网只读服务的访问校验。
+///
+/// 每次启动服务重新生成，避免配对码长期不变；随机源与主密钥一致。
+pub fn pairing_code() -> String {
+    format!("{:06}", rand_u64() % 1_000_000)
+}
+
 /// 取已有主密钥；没有则生成并写入 master.key（权限 600）。
 ///
 /// 返回值一定与 `master.key` 文件内容一致，且会同步进环境变量，
@@ -920,6 +927,19 @@ mod tests {
         let a = rand_u64();
         let b = rand_u64();
         assert_ne!(a, b, "连续两次主密钥熵应不同，否则可被预测");
+    }
+
+    /// 配对码必须是 6 位数字，且允许前导零。
+    #[test]
+    fn pairing_code_is_six_digits() {
+        for _ in 0..32 {
+            let code = pairing_code();
+            assert_eq!(code.len(), 6, "配对码应为 6 位：{code}");
+            assert!(
+                code.chars().all(|c| c.is_ascii_digit()),
+                "配对码必须全为数字：{code}"
+            );
+        }
     }
 
     /// set_private 应把文件权限收紧到 0600（仅属主可读写），与 master.key 口径一致。
