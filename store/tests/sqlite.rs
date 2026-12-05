@@ -2,7 +2,7 @@
 
 use opensay_core::{
     DimensionScore, PracticeMachine, PracticeState, ScoreRecord, ScoreReport, SessionRepo,
-    Thresholds, TurnRecord, Verdict,
+    SessionSort, Thresholds, TurnRecord, Verdict,
 };
 use opensay_store::SqliteRepo;
 
@@ -136,7 +136,7 @@ fn list_sessions_is_recent_first() {
     r.create_session("new", "1.0.0", 300).unwrap();
     r.create_session("mid", "1.0.0", 200).unwrap();
 
-    let sessions = r.list_sessions(10).unwrap();
+    let sessions = r.list_sessions(10, SessionSort::Recent).unwrap();
     assert_eq!(sessions.len(), 3);
     assert_eq!(sessions[0].topic, "new");
     assert_eq!(sessions[2].topic, "old");
@@ -159,12 +159,12 @@ fn search_sessions_is_case_insensitive_and_recent_first() {
     r.create_session("describe your weekend", "1.0.0", 300).unwrap();
     r.create_session("Talk about food", "1.0.0", 200).unwrap();
 
-    let hits = r.search_sessions("DESCRIBE", 10).unwrap();
+    let hits = r.search_sessions("DESCRIBE", 10, SessionSort::Recent).unwrap();
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].topic, "describe your weekend", "最近开始的排前面");
     assert_eq!(hits[1].topic, "Describe your hometown");
 
-    let limited = r.search_sessions("describe", 1).unwrap();
+    let limited = r.search_sessions("describe", 1, SessionSort::Recent).unwrap();
     assert_eq!(limited.len(), 1);
     assert_eq!(limited[0].topic, "describe your weekend");
 }
@@ -176,11 +176,11 @@ fn search_escapes_like_wildcards() {
     r.create_session("100X done", "1.0.0", 200).unwrap();
     r.create_session("under_score", "1.0.0", 300).unwrap();
 
-    let percent = r.search_sessions("%", 10).unwrap();
+    let percent = r.search_sessions("%", 10, SessionSort::Recent).unwrap();
     assert_eq!(percent.len(), 1);
     assert_eq!(percent[0].topic, "100% done");
 
-    let underscore = r.search_sessions("_", 10).unwrap();
+    let underscore = r.search_sessions("_", 10, SessionSort::Recent).unwrap();
     assert_eq!(underscore.len(), 1);
     assert_eq!(underscore[0].topic, "under_score");
 }
@@ -197,7 +197,7 @@ fn rename_session_updates_topic() {
     let stored = r.get_session(&s.id).unwrap().unwrap();
     assert_eq!(stored.topic, "new topic");
 
-    let hits = r.search_sessions("new", 10).unwrap();
+    let hits = r.search_sessions("new", 10, SessionSort::Recent).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].id, s.id);
 
@@ -239,4 +239,83 @@ fn delete_session_cascades_and_keeps_other_sessions() {
 
     let err = r.delete_session(&doomed.id).unwrap_err();
     assert!(matches!(err, opensay_core::RepoError::NotFound(_)));
+}
+
+#[test]
+fn pinned_sessions_sort_first_across_modes() {
+    let mut r = repo();
+    let alpha = r.create_session("alpha", "1.0.0", 100).unwrap();
+    let beta = r.create_session("beta", "1.0.0", 200).unwrap();
+    let gamma = r.create_session("gamma", "1.0.0", 300).unwrap();
+
+    r.set_session_pinned(&alpha.id, true).unwrap();
+
+    let recent = r.list_sessions(10, SessionSort::Recent).unwrap();
+    assert_eq!(recent[0].id, alpha.id, "置顶永远第一");
+    assert!(recent[0].pinned);
+    assert_eq!(recent[1].id, gamma.id);
+    assert_eq!(recent[2].id, beta.id);
+
+    let oldest = r.list_sessions(10, SessionSort::Oldest).unwrap();
+    assert_eq!(oldest[0].id, alpha.id);
+    assert_eq!(oldest[1].id, beta.id);
+    assert_eq!(oldest[2].id, gamma.id);
+
+    let topic = r.list_sessions(10, SessionSort::Topic).unwrap();
+    assert_eq!(topic[0].id, alpha.id);
+    assert_eq!(topic[1].id, beta.id);
+    assert_eq!(topic[2].id, gamma.id);
+
+    // 搜索同样遵守置顶与排序。
+    let hits = r.search_sessions("a", 10, SessionSort::Oldest).unwrap();
+    assert_eq!(hits[0].id, alpha.id);
+}
+
+#[test]
+fn set_session_pinned_toggles_and_persists() {
+    let mut r = repo();
+    let s = r.create_session("topic", "1.0.0", 1).unwrap();
+    assert!(!s.pinned);
+
+    let pinned = r.set_session_pinned(&s.id, true).unwrap();
+    assert!(pinned.pinned);
+    assert!(r.get_session(&s.id).unwrap().unwrap().pinned);
+
+    let unpinned = r.set_session_pinned(&s.id, false).unwrap();
+    assert!(!unpinned.pinned);
+
+    let err = r.set_session_pinned("ses_missing", true).unwrap_err();
+    assert!(matches!(err, opensay_core::RepoError::NotFound(_)));
+}
+
+#[test]
+fn legacy_database_gets_pinned_column_on_open() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("opensay-legacy-{nanos}.db"));
+    let path_str = path.to_string_lossy().to_string();
+    let _ = std::fs::remove_file(&path);
+
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (
+               id TEXT PRIMARY KEY, topic TEXT NOT NULL,
+               config_version TEXT NOT NULL, started_at INTEGER NOT NULL
+             );
+             INSERT INTO sessions (id, topic, config_version, started_at)
+             VALUES ('ses_legacy', 'legacy topic', '1.0.0', 1);",
+        )
+        .unwrap();
+    }
+
+    let r = SqliteRepo::open(&path_str).unwrap();
+    let legacy = r.get_session("ses_legacy").unwrap().unwrap();
+    assert_eq!(legacy.topic, "legacy topic");
+    assert!(!legacy.pinned, "老记录默认不置顶");
+
+    drop(r);
+    let _ = std::fs::remove_file(&path);
 }

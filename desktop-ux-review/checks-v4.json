@@ -1,0 +1,37 @@
+{
+  "initial": [
+    "Describe your weekend",
+    "Talk about your favorite food",
+    "Introduce yourself"
+  ],
+  "initialGroups": [
+    "▾\n今天",
+    "▾\n昨天"
+  ],
+  "afterPin": [
+    "Introduce yourself",
+    "Describe your weekend",
+    "Talk about your favorite food"
+  ],
+  "pinnedRows": 1,
+  "pinnedGroup": "▾\n置顶",
+  "oldest": [
+    "Introduce yourself",
+    "Talk about your favorite food",
+    "Describe your weekend"
+  ],
+  "byTopic": [
+    "Introduce yourself",
+    "Describe your weekend",
+    "Talk about your favorite food"
+  ],
+  "sortStored": "topic",
+  "menuLabel": "取消置顶",
+  "afterUnpin": [
+    "Describe your weekend",
+    "Introduce yourself",
+    "Talk about your favorite food"
+  ],
+  "pinnedRowsAfterUnpin": 0,
+  "sortAfterReload": "topic"
+}

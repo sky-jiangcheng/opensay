@@ -64,6 +64,7 @@ pub fn run() {
             commands::get_session_history,
             commands::list_sessions,
             commands::search_sessions,
+            commands::set_session_pinned,
             commands::rename_session,
             commands::delete_session,
             commands::export_session,

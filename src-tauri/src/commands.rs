@@ -6,7 +6,7 @@ use opensay_app::CoachService;
 use opensay_core::{
     build_provider_config, ensure_master_key, expand_tilde, ChatOverride, CoachError, Config,
     ErrorPayload, MachineSnapshot, ProviderId, ScoreReport, Session, SessionExport, SessionHistory,
-    TtsEngine, TtsRequest, TtsSynthesizer, TurnRecord,
+    SessionSort, TtsEngine, TtsRequest, TtsSynthesizer, TurnRecord,
 };
 use opensay_model::{ChatMessage, HttpTtsEngine};
 use tauri::State;
@@ -251,8 +251,31 @@ pub async fn get_session_history(
 }
 
 #[tauri::command]
-pub async fn list_sessions(state: State<'_, AppState>, limit: usize) -> Result<Vec<Session>, ErrorPayload> {
-    Ok(state.service.list_sessions(limit).await?)
+pub async fn list_sessions(
+    state: State<'_, AppState>,
+    limit: usize,
+    sort: Option<String>,
+) -> Result<Vec<Session>, ErrorPayload> {
+    let sort = parse_sort(sort)?;
+    Ok(state.service.list_sessions(limit, sort).await?)
+}
+
+/// 解析排序参数；缺省或空串回退到最近优先。
+fn parse_sort(sort: Option<String>) -> Result<SessionSort, ErrorPayload> {
+    let raw = sort.unwrap_or_default();
+    SessionSort::parse(&raw).ok_or_else(|| {
+        ErrorPayload::from(CoachError::Internal(format!("不支持的排序方式: {raw}")))
+    })
+}
+
+/// 置顶 / 取消置顶会话。
+#[tauri::command]
+pub async fn set_session_pinned(
+    state: State<'_, AppState>,
+    session_id: String,
+    pinned: bool,
+) -> Result<Session, ErrorPayload> {
+    Ok(state.service.set_session_pinned(session_id, pinned).await?)
 }
 
 /// 错题本：低于阈值的轮次。
@@ -271,8 +294,10 @@ pub async fn search_sessions(
     state: State<'_, AppState>,
     query: String,
     limit: usize,
+    sort: Option<String>,
 ) -> Result<Vec<Session>, ErrorPayload> {
-    Ok(state.service.search_sessions(query, limit).await?)
+    let sort = parse_sort(sort)?;
+    Ok(state.service.search_sessions(query, limit, sort).await?)
 }
 
 #[tauri::command]

@@ -4,7 +4,7 @@
 use opensay_app::CoachHandle;
 use opensay_core::{
     DimensionScore, PracticeState, RepoError, ScoreRecord, ScoreReport, Session, SessionRepo,
-    Thresholds, TurnRecord,
+    SessionSort, Thresholds, TurnRecord,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -26,6 +26,7 @@ impl SessionRepo for FailingRepo {
             topic: topic.to_string(),
             config_version: config_version.to_string(),
             started_at: at,
+            pinned: false,
         })
     }
 
@@ -106,7 +107,11 @@ impl SessionRepo for FailingRepo {
         Ok(vec![])
     }
 
-    fn list_sessions(&self, _limit: usize) -> Result<Vec<Session>, RepoError> {
+    fn list_sessions(
+        &self,
+        _limit: usize,
+        _sort: SessionSort,
+    ) -> Result<Vec<Session>, RepoError> {
         Ok(vec![])
     }
 
@@ -114,7 +119,12 @@ impl SessionRepo for FailingRepo {
         Ok(None)
     }
 
-    fn search_sessions(&self, _query: &str, _limit: usize) -> Result<Vec<Session>, RepoError> {
+    fn search_sessions(
+        &self,
+        _query: &str,
+        _limit: usize,
+        _sort: SessionSort,
+    ) -> Result<Vec<Session>, RepoError> {
         Ok(vec![])
     }
 
@@ -128,6 +138,21 @@ impl SessionRepo for FailingRepo {
             topic: topic.to_string(),
             config_version: "1.0.0".to_string(),
             started_at: 0,
+            pinned: false,
+        })
+    }
+
+    fn set_session_pinned(
+        &mut self,
+        session_id: &str,
+        pinned: bool,
+    ) -> Result<Session, RepoError> {
+        Ok(Session {
+            id: session_id.to_string(),
+            topic: String::new(),
+            config_version: "1.0.0".to_string(),
+            started_at: 0,
+            pinned,
         })
     }
 

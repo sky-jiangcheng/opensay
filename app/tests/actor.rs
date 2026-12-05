@@ -1,7 +1,7 @@
 //! Actor 的集成测试：消息串行、落库、恢复。
 
 use opensay_app::{CoachHandle, PersistMeta};
-use opensay_core::{DimensionScore, PracticeState, ScoreReport, Thresholds};
+use opensay_core::{DimensionScore, PracticeState, ScoreReport, SessionSort, Thresholds};
 use opensay_store::SqliteRepo;
 
 fn handle() -> CoachHandle {
@@ -194,7 +194,7 @@ async fn rename_session_reflects_in_list_and_restore() {
     assert_eq!(renamed.id, session.id);
     assert_eq!(renamed.topic, "new topic");
 
-    let listed = coach.list_sessions(10).await.unwrap();
+    let listed = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
     assert_eq!(listed[0].topic, "new topic");
 
     // 恢复仍指向同一个会话，轮次连续。
@@ -207,7 +207,7 @@ async fn rename_session_reflects_in_list_and_restore() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("话题不能为空"), "实际: {err}");
-    let listed = coach.list_sessions(10).await.unwrap();
+    let listed = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
     assert_eq!(listed[0].topic, "new topic");
 }
 
@@ -224,7 +224,7 @@ async fn search_sessions_via_actor() {
         .unwrap();
 
     let hits = coach
-        .search_sessions("describe".to_string(), 10)
+        .search_sessions("describe".to_string(), 10, SessionSort::Recent)
         .await
         .unwrap();
     assert_eq!(hits.len(), 2);
@@ -232,13 +232,16 @@ async fn search_sessions_via_actor() {
     assert!(hits.iter().any(|s| s.id == second.id));
 
     let limited = coach
-        .search_sessions("DESCRIBE".to_string(), 1)
+        .search_sessions("DESCRIBE".to_string(), 1, SessionSort::Recent)
         .await
         .unwrap();
     assert_eq!(limited.len(), 1);
     assert_eq!(limited[0].id, second.id, "最近开始的优先");
 
-    let none = coach.search_sessions("food".to_string(), 10).await.unwrap();
+    let none = coach
+        .search_sessions("food".to_string(), 10, SessionSort::Recent)
+        .await
+        .unwrap();
     assert!(none.is_empty());
 }
 
@@ -297,7 +300,7 @@ async fn delete_session_removes_record_and_resets_current_context() {
 
     // 删除非当前会话：列表只留下另一个，恢复被删的会报错。
     coach.delete_session(doomed.id.clone()).await.unwrap();
-    let listed = coach.list_sessions(10).await.unwrap();
+    let listed = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, kept.id);
 
@@ -314,8 +317,65 @@ async fn delete_session_removes_record_and_resets_current_context() {
     assert_eq!(snap.state, PracticeState::Idle);
     assert_eq!(snap.round, 1);
     assert_eq!(snap.attempts, 0);
-    assert!(coach.list_sessions(10).await.unwrap().is_empty());
+    assert!(coach
+        .list_sessions(10, SessionSort::Recent)
+        .await
+        .unwrap()
+        .is_empty());
 
     let err = coach.delete_session(kept.id).await.unwrap_err();
+    assert!(err.to_string().contains("记录不存在"), "实际: {err}");
+}
+
+#[tokio::test]
+async fn pin_session_via_actor_orders_first() {
+    let coach = handle();
+    let older = coach
+        .start_session("alpha topic".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    let newer = coach
+        .start_session("beta topic".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+
+    // 默认最近优先：后创建的在前。
+    let recent = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
+    assert_eq!(recent[0].id, newer.id);
+
+    // 置顶较早的会话后，它排到最前。
+    let pinned = coach
+        .set_session_pinned(older.id.clone(), true)
+        .await
+        .unwrap();
+    assert!(pinned.pinned);
+    let recent = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
+    assert_eq!(recent[0].id, older.id);
+    assert!(recent[0].pinned);
+
+    // 最早优先时置顶仍第一，其余按时间正序。
+    let oldest = coach.list_sessions(10, SessionSort::Oldest).await.unwrap();
+    assert_eq!(oldest[0].id, older.id);
+    assert_eq!(oldest[1].id, newer.id);
+
+    // 按名称：alpha 在 beta 前。
+    let by_topic = coach.list_sessions(10, SessionSort::Topic).await.unwrap();
+    assert_eq!(by_topic[0].id, older.id);
+    assert_eq!(by_topic[1].id, newer.id);
+
+    // 取消置顶后回到普通顺序。
+    coach
+        .set_session_pinned(older.id.clone(), false)
+        .await
+        .unwrap();
+    let recent = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
+    assert_eq!(recent[0].id, newer.id);
+    assert!(!recent[0].pinned);
+
+    // 缺失会话返回 NotFound。
+    let err = coach
+        .set_session_pinned("ses_missing".to_string(), true)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("记录不存在"), "实际: {err}");
 }

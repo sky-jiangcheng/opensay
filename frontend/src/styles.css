@@ -201,13 +201,16 @@ button {
   min-height: 0;
 }
 
-.session-search {
+.side-tools {
+  display: flex;
+  gap: 6px;
   padding: 0 4px;
   margin-top: 12px;
 }
 
-.session-search input {
-  width: 100%;
+.side-tools input {
+  flex: 1;
+  min-width: 0;
   padding: 7px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -216,11 +219,22 @@ button {
   font-size: 12.5px;
 }
 
-.session-search input::placeholder {
+.side-tools input::placeholder {
   color: var(--text-faint);
 }
 
-.session-search input:focus {
+.side-tools select {
+  flex: 0 0 auto;
+  padding: 6px 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.side-tools input:focus,
+.side-tools select:focus {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -258,6 +272,14 @@ button {
 .session-row.active {
   background: var(--bg-active);
   color: var(--text);
+}
+
+.session-row.pinned {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.group-label.pinned-label {
+  color: var(--text-dim);
 }
 
 .session-main {
@@ -1380,7 +1402,7 @@ button:focus-visible,
 .shell.collapsed .new-chat .kbd,
 .shell.collapsed .nav-label,
 .shell.collapsed .side-scroll,
-.shell.collapsed .session-search,
+.shell.collapsed .side-tools,
 .shell.collapsed .me-info,
 .shell.collapsed .side-foot .side-btn {
   display: none;

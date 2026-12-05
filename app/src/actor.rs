@@ -9,7 +9,7 @@
 use opensay_core::{
     CoachError, ExportFormat, MachineSnapshot, MessageRecord, PracticeAction, PracticeMachine,
     PracticeState, ScoreRecord, ScoreReport, Session, SessionExport, SessionHistory, SessionRepo,
-    Thresholds, Transition, TurnRecord, Verdict,
+    SessionSort, Thresholds, Transition, TurnRecord, Verdict,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot};
@@ -80,12 +80,19 @@ pub enum CoachCommand {
     },
     ListSessions {
         limit: usize,
+        sort: SessionSort,
         reply: Reply<Vec<Session>>,
     },
     SearchSessions {
         query: String,
         limit: usize,
+        sort: SessionSort,
         reply: Reply<Vec<Session>>,
+    },
+    SetSessionPinned {
+        session_id: String,
+        pinned: bool,
+        reply: Reply<Session>,
     },
     RenameSession {
         session_id: String,
@@ -189,17 +196,33 @@ impl CoachActor {
             } => {
                 let _ = reply.send(self.restore(&session_id));
             }
-            CoachCommand::ListSessions { limit, reply } => {
-                let _ = reply.send(self.repo.list_sessions(limit).map_err(CoachError::from));
+            CoachCommand::ListSessions { limit, sort, reply } => {
+                let _ = reply.send(
+                    self.repo
+                        .list_sessions(limit, sort)
+                        .map_err(CoachError::from),
+                );
             }
             CoachCommand::SearchSessions {
                 query,
                 limit,
+                sort,
                 reply,
             } => {
                 let _ = reply.send(
                     self.repo
-                        .search_sessions(&query, limit)
+                        .search_sessions(&query, limit, sort)
+                        .map_err(CoachError::from),
+                );
+            }
+            CoachCommand::SetSessionPinned {
+                session_id,
+                pinned,
+                reply,
+            } => {
+                let _ = reply.send(
+                    self.repo
+                        .set_session_pinned(&session_id, pinned)
                         .map_err(CoachError::from),
                 );
             }
@@ -704,8 +727,25 @@ impl CoachHandle {
             .await
     }
 
-    pub async fn list_sessions(&self, limit: usize) -> Result<Vec<Session>, CoachError> {
-        self.call(|reply| CoachCommand::ListSessions { limit, reply })
+    pub async fn set_session_pinned(
+        &self,
+        session_id: String,
+        pinned: bool,
+    ) -> Result<Session, CoachError> {
+        self.call(|reply| CoachCommand::SetSessionPinned {
+            session_id,
+            pinned,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn list_sessions(
+        &self,
+        limit: usize,
+        sort: SessionSort,
+    ) -> Result<Vec<Session>, CoachError> {
+        self.call(|reply| CoachCommand::ListSessions { limit, sort, reply })
             .await
     }
 
@@ -713,10 +753,12 @@ impl CoachHandle {
         &self,
         query: String,
         limit: usize,
+        sort: SessionSort,
     ) -> Result<Vec<Session>, CoachError> {
         self.call(|reply| CoachCommand::SearchSessions {
             query,
             limit,
+            sort,
             reply,
         })
         .await

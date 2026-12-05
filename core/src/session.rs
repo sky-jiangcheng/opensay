@@ -17,6 +17,32 @@ pub struct Session {
     /// 创建时的配置版本，保证旧记录可解释。
     pub config_version: String,
     pub started_at: i64,
+    /// 置顶：始终排在列表最前。
+    pub pinned: bool,
+}
+
+/// 会话列表排序方式。置顶会话始终优先于排序规则。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionSort {
+    /// 最近创建优先（默认）。
+    Recent,
+    /// 最早创建优先。
+    Oldest,
+    /// 按话题名称字典序。
+    Topic,
+}
+
+impl SessionSort {
+    /// 解析前端 / CLI 传入的排序串；空串回退到最近优先。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" | "recent" => Some(SessionSort::Recent),
+            "oldest" => Some(SessionSort::Oldest),
+            "topic" => Some(SessionSort::Topic),
+            _ => None,
+        }
+    }
 }
 
 /// 一轮练习：用户说一句 → 打分 → 修改 → 达标。
@@ -122,17 +148,43 @@ pub trait SessionRepo {
     /// 错题本：总分低于阈值的轮次，按最近打分倒序。
     fn low_score_turns(&self, below: u8, limit: usize) -> Result<Vec<TurnRecord>, RepoError>;
 
-    fn list_sessions(&self, limit: usize) -> Result<Vec<Session>, RepoError>;
+    fn list_sessions(&self, limit: usize, sort: SessionSort) -> Result<Vec<Session>, RepoError>;
 
     /// 按 id 读取会话；不存在返回 `None`。
     fn get_session(&self, session_id: &str) -> Result<Option<Session>, RepoError>;
 
-    /// 按话题子串搜索会话（大小写不敏感），按开始时间倒序。
-    fn search_sessions(&self, query: &str, limit: usize) -> Result<Vec<Session>, RepoError>;
+    /// 按话题子串搜索会话（大小写不敏感），置顶优先，再按 `sort` 排序。
+    fn search_sessions(
+        &self,
+        query: &str,
+        limit: usize,
+        sort: SessionSort,
+    ) -> Result<Vec<Session>, RepoError>;
 
     /// 重命名话题，返回更新后的记录；不存在返回 [`RepoError::NotFound`]。
     fn rename_session(&mut self, session_id: &str, topic: &str) -> Result<Session, RepoError>;
 
+    /// 置顶 / 取消置顶，返回更新后的记录；不存在返回 [`RepoError::NotFound`]。
+    fn set_session_pinned(
+        &mut self,
+        session_id: &str,
+        pinned: bool,
+    ) -> Result<Session, RepoError>;
+
     /// 删除会话及其全部轮次、消息与打分；不存在返回 [`RepoError::NotFound`]。
     fn delete_session(&mut self, session_id: &str) -> Result<(), RepoError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SessionSort;
+
+    #[test]
+    fn sort_parse_accepts_known_values_and_defaults_empty() {
+        assert_eq!(SessionSort::parse(""), Some(SessionSort::Recent));
+        assert_eq!(SessionSort::parse("recent"), Some(SessionSort::Recent));
+        assert_eq!(SessionSort::parse("OLDEST"), Some(SessionSort::Oldest));
+        assert_eq!(SessionSort::parse(" topic "), Some(SessionSort::Topic));
+        assert_eq!(SessionSort::parse("unknown"), None);
+    }
 }

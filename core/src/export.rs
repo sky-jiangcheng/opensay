@@ -192,6 +192,7 @@ mod tests {
             topic: "Describe your hometown".to_string(),
             config_version: "1.0.0".to_string(),
             started_at: 1_735_732_800_000,
+            pinned: false,
         }
     }
 

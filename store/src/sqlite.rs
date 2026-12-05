@@ -6,7 +6,8 @@
 //! - 时间戳统一用 Unix 毫秒，避免时区问题。
 
 use opensay_core::{
-    MessageRecord, PracticeState, RepoError, ScoreRecord, Session, SessionRepo, TurnRecord, Verdict,
+    MessageRecord, PracticeState, RepoError, ScoreRecord, Session, SessionRepo, SessionSort,
+    TurnRecord, Verdict,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -15,7 +16,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   id             TEXT PRIMARY KEY,
   topic          TEXT NOT NULL,
   config_version TEXT NOT NULL,
-  started_at     INTEGER NOT NULL
+  started_at     INTEGER NOT NULL,
+  pinned         INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS turns (
@@ -73,7 +75,29 @@ impl SqliteRepo {
     }
 
     fn migrate(&self) -> Result<(), RepoError> {
-        self.conn.execute_batch(SCHEMA).map_err(backend)
+        self.conn.execute_batch(SCHEMA).map_err(backend)?;
+        self.ensure_pinned_column()
+    }
+
+    /// 老库没有 `pinned` 列，启动时补上，避免升级后列表查询失败。
+    fn ensure_pinned_column(&self) -> Result<(), RepoError> {
+        let exists: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'pinned'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(backend)?;
+        if exists == 0 {
+            self.conn
+                .execute(
+                    "ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+                    [],
+                )
+                .map_err(backend)?;
+        }
+        Ok(())
     }
 }
 
@@ -91,6 +115,17 @@ fn escape_like(query: &str) -> String {
         .replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
+}
+
+/// 置顶永远是第一排序键，其余按用户选择。
+fn order_clause(sort: SessionSort) -> &'static str {
+    match sort {
+        SessionSort::Recent => "pinned DESC, started_at DESC, rowid DESC",
+        SessionSort::Oldest => "pinned DESC, started_at ASC, rowid ASC",
+        SessionSort::Topic => {
+            "pinned DESC, topic COLLATE NOCASE ASC, started_at DESC, rowid DESC"
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +228,7 @@ impl SessionRepo for SqliteRepo {
             topic: topic.to_string(),
             config_version: config_version.to_string(),
             started_at: at,
+            pinned: false,
         };
         self.conn
             .execute(
@@ -420,14 +456,13 @@ impl SessionRepo for SqliteRepo {
         rows.into_iter().map(RawTurn::into_record).collect()
     }
 
-    fn list_sessions(&self, limit: usize) -> Result<Vec<Session>, RepoError> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, topic, config_version, started_at FROM sessions
-                 ORDER BY started_at DESC, rowid DESC LIMIT ?1",
-            )
-            .map_err(backend)?;
+    fn list_sessions(&self, limit: usize, sort: SessionSort) -> Result<Vec<Session>, RepoError> {
+        let sql = format!(
+            "SELECT id, topic, config_version, started_at, pinned FROM sessions
+             ORDER BY {} LIMIT ?1",
+            order_clause(sort)
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(backend)?;
 
         let rows = stmt
             .query_map(params![limit as i64], |r| {
@@ -436,6 +471,7 @@ impl SessionRepo for SqliteRepo {
                     topic: r.get(1)?,
                     config_version: r.get(2)?,
                     started_at: r.get(3)?,
+                    pinned: r.get(4)?,
                 })
             })
             .map_err(backend)?
@@ -448,7 +484,8 @@ impl SessionRepo for SqliteRepo {
     fn get_session(&self, session_id: &str) -> Result<Option<Session>, RepoError> {
         self.conn
             .query_row(
-                "SELECT id, topic, config_version, started_at FROM sessions WHERE id = ?1",
+                "SELECT id, topic, config_version, started_at, pinned
+                 FROM sessions WHERE id = ?1",
                 params![session_id],
                 |r| {
                     Ok(Session {
@@ -456,6 +493,7 @@ impl SessionRepo for SqliteRepo {
                         topic: r.get(1)?,
                         config_version: r.get(2)?,
                         started_at: r.get(3)?,
+                        pinned: r.get(4)?,
                     })
                 },
             )
@@ -463,16 +501,20 @@ impl SessionRepo for SqliteRepo {
             .map_err(backend)
     }
 
-    fn search_sessions(&self, query: &str, limit: usize) -> Result<Vec<Session>, RepoError> {
+    fn search_sessions(
+        &self,
+        query: &str,
+        limit: usize,
+        sort: SessionSort,
+    ) -> Result<Vec<Session>, RepoError> {
         let pattern = format!("%{}%", escape_like(query));
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, topic, config_version, started_at FROM sessions
-                 WHERE topic LIKE ?1 ESCAPE '\\'
-                 ORDER BY started_at DESC, rowid DESC LIMIT ?2",
-            )
-            .map_err(backend)?;
+        let sql = format!(
+            "SELECT id, topic, config_version, started_at, pinned FROM sessions
+             WHERE topic LIKE ?1 ESCAPE '\\'
+             ORDER BY {} LIMIT ?2",
+            order_clause(sort)
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(backend)?;
 
         let rows = stmt
             .query_map(params![pattern, limit as i64], |r| {
@@ -481,6 +523,7 @@ impl SessionRepo for SqliteRepo {
                     topic: r.get(1)?,
                     config_version: r.get(2)?,
                     started_at: r.get(3)?,
+                    pinned: r.get(4)?,
                 })
             })
             .map_err(backend)?
@@ -496,6 +539,25 @@ impl SessionRepo for SqliteRepo {
             .execute(
                 "UPDATE sessions SET topic = ?2 WHERE id = ?1",
                 params![session_id, topic],
+            )
+            .map_err(backend)?;
+        if changed == 0 {
+            return Err(RepoError::NotFound(session_id.to_string()));
+        }
+        self.get_session(session_id)?
+            .ok_or_else(|| RepoError::NotFound(session_id.to_string()))
+    }
+
+    fn set_session_pinned(
+        &mut self,
+        session_id: &str,
+        pinned: bool,
+    ) -> Result<Session, RepoError> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE sessions SET pinned = ?2 WHERE id = ?1",
+                params![session_id, pinned],
             )
             .map_err(backend)?;
         if changed == 0 {

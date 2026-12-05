@@ -18,6 +18,7 @@ import type {
   Session,
   SessionExport,
   SessionHistory,
+  SessionSort,
 } from './types/desktop';
 
 type Role = 'user' | 'coach' | 'system';
@@ -66,6 +67,7 @@ const TEMPLATES = [
 ];
 
 const ACTIVE_KEY = 'opensay.activeSession';
+const SORT_KEY = 'opensay.sessionSort';
 
 let config: Config | null = null;
 let sessions: Session[] = [];
@@ -77,6 +79,7 @@ let mode: Mode = 'coach';
 let autoSpeak = false;
 let collapsed = false;
 let searchTimer: number | undefined;
+let sortMode: SessionSort = 'recent';
 /** 对话上下文：陪练与自由模式共用，保证多轮连贯。 */
 let chatHistory: ChatMessage[] = [];
 
@@ -127,8 +130,13 @@ function mountShell(): void {
           <button class="nav-item" id="nav-settings" title="模型设置" aria-label="模型设置"><span class="nav-icon">⚙</span><span class="nav-label">模型设置</span></button>
         </nav>
 
-        <div class="session-search">
+        <div class="side-tools">
           <input id="session-search" type="search" placeholder="搜索会话…" aria-label="搜索会话" autocomplete="off" />
+          <select id="session-sort" aria-label="会话排序">
+            <option value="recent">最近</option>
+            <option value="oldest">最早</option>
+            <option value="topic">名称</option>
+          </select>
         </div>
 
         <div class="side-scroll" id="session-list"></div>
@@ -237,8 +245,20 @@ function renderSessions(): void {
     );
     return;
   }
+
+  // 后端已把置顶排在最前；这里单独成组，避免按日期分组把它们拆散。
+  const pinned = sessions.filter((s) => s.pinned);
+  const rest = sessions.filter((s) => !s.pinned);
+  if (pinned.length > 0) {
+    const head = el('div', 'group-label pinned-label');
+    head.append(el('span', 'caret', '▾'));
+    head.append(el('span', undefined, '置顶'));
+    list.append(head);
+    for (const s of pinned) list.append(sessionRow(s));
+  }
+
   let group = '';
-  for (const s of sessions) {
+  for (const s of rest) {
     const label = dayLabel(s.started_at);
     if (label !== group) {
       group = label;
@@ -247,19 +267,23 @@ function renderSessions(): void {
       head.append(el('span', undefined, label));
       list.append(head);
     }
-
-    const row = el('div', 'session-row');
-    row.dataset.id = s.id;
-    if (session?.id === s.id) row.classList.add('active');
-
-    const main = el('button', 'session-main');
-    main.title = s.topic;
-    main.append(el('span', 'session-topic', s.topic));
-    main.append(el('span', 'session-meta', clockOf(s.started_at)));
-    main.addEventListener('click', () => void openSession(s));
-    row.append(main, sessionActions(s));
-    list.append(row);
+    list.append(sessionRow(s));
   }
+}
+
+function sessionRow(s: Session): HTMLElement {
+  const row = el('div', 'session-row');
+  row.dataset.id = s.id;
+  if (session?.id === s.id) row.classList.add('active');
+  if (s.pinned) row.classList.add('pinned');
+
+  const main = el('button', 'session-main');
+  main.title = s.topic;
+  main.append(el('span', 'session-topic', s.topic));
+  main.append(el('span', 'session-meta', clockOf(s.started_at)));
+  main.addEventListener('click', () => void openSession(s));
+  row.append(main, sessionActions(s));
+  return row;
 }
 
 /** 每行的「⋯」操作菜单：重命名 / 导出 / 删除。 */
@@ -300,6 +324,7 @@ function sessionActions(s: Session): HTMLElement {
     more.setAttribute('aria-expanded', String(willOpen));
   });
 
+  menu.append(item(s.pinned ? '取消置顶' : '置顶', () => void togglePin(s)));
   menu.append(item('重命名', () => startRename(s)));
   menu.append(item('导出 Markdown', () => void exportSession(s, 'markdown')));
   menu.append(item('导出 JSON', () => void exportSession(s, 'json')));
@@ -309,16 +334,23 @@ function sessionActions(s: Session): HTMLElement {
   return wrap;
 }
 
-/** 按搜索框内容刷新列表；空串回到最近会话。 */
+/** 按搜索框内容与当前排序刷新列表；空串回到最近会话。 */
 async function refreshSessions(): Promise<void> {
   const input = document.getElementById('session-search') as HTMLInputElement | null;
   const query = input?.value.trim() ?? '';
   try {
-    sessions = query ? await api.searchSessions(query, 50) : await api.listSessions(50);
+    sessions = query
+      ? await api.searchSessions(query, 50, sortMode)
+      : await api.listSessions(50, sortMode);
     renderSessions();
   } catch (e) {
     system(`会话列表加载失败：${errorMessage(e)}`);
   }
+}
+
+function loadSortMode(): SessionSort {
+  const raw = localStorage.getItem(SORT_KEY);
+  return raw === 'oldest' || raw === 'topic' ? raw : 'recent';
 }
 
 function startRename(s: Session): void {
@@ -346,16 +378,13 @@ function startRename(s: Session): void {
     }
     try {
       const updated = await api.renameSession(s.id, topic);
-      const idx = sessions.findIndex((x) => x.id === s.id);
-      if (idx >= 0) sessions[idx] = updated;
       if (session?.id === s.id) session = updated;
       renderHeader();
       announce(`已重命名为「${updated.topic}」`);
     } catch (e) {
       system(`重命名失败：${errorMessage(e)}`);
-    } finally {
-      renderSessions();
     }
+    await refreshSessions();
   };
 
   input.addEventListener('keydown', (e) => {
@@ -428,6 +457,17 @@ async function removeSession(s: Session): Promise<void> {
     announce(`已删除会话「${s.topic}」`);
   } catch (e) {
     system(`删除失败：${errorMessage(e)}`);
+  }
+}
+
+async function togglePin(s: Session): Promise<void> {
+  const next = !s.pinned;
+  try {
+    await api.setSessionPinned(s.id, next);
+    await refreshSessions();
+    announce(next ? `已置顶「${s.topic}」` : `已取消置顶「${s.topic}」`);
+  } catch (e) {
+    system(`置顶失败：${errorMessage(e)}`);
   }
 }
 
@@ -1107,7 +1147,6 @@ async function send(): Promise<void> {
     try {
       const created = await api.startSession(text);
       session = created;
-      sessions.unshift(created);
       localStorage.setItem(ACTIVE_KEY, created.id);
       snapshot = await api.snapshot();
       const intro = `话题已设定：「${text}」。\n请用英文回答，我会从语法、用词地道性、句式多样性和连贯性四个维度打分。`;
@@ -1118,7 +1157,7 @@ async function send(): Promise<void> {
         { role: 'assistant', content: intro },
       ];
       await api.recordMessage('assistant', intro).catch(() => undefined);
-      renderSessions();
+      await refreshSessions();
       renderHeader();
       renderGoal();
       announce(`会话已开始：${text}`);
@@ -1260,6 +1299,8 @@ function showTemplates(): void {
 
 async function boot(): Promise<void> {
   mountShell();
+  sortMode = loadSortMode();
+  byId<HTMLSelectElement>('session-sort').value = sortMode;
   setCollapsed(localStorage.getItem('opensay.sidebarCollapsed') === '1');
   autoSpeak = localStorage.getItem('opensay.autoSpeak') === '1';
   byId('btn-speak').classList.toggle('on', autoSpeak);
@@ -1274,6 +1315,15 @@ async function boot(): Promise<void> {
   byId<HTMLInputElement>('session-search').addEventListener('input', () => {
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => void refreshSessions(), 180);
+  });
+  const sortSelect = byId<HTMLSelectElement>('session-sort');
+  sortSelect.addEventListener('change', () => {
+    sortMode =
+      sortSelect.value === 'oldest' || sortSelect.value === 'topic'
+        ? sortSelect.value
+        : 'recent';
+    localStorage.setItem(SORT_KEY, sortMode);
+    void refreshSessions();
   });
   document.addEventListener('click', () => {
     document.querySelectorAll('.row-menu:not(.hidden)').forEach((n) => n.classList.add('hidden'));

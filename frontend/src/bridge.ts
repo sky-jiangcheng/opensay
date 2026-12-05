@@ -12,6 +12,7 @@ import type {
   Session,
   SessionExport,
   SessionHistory,
+  SessionSort,
 } from './types/desktop';
 import type { TtsRequest } from './types/tts';
 
@@ -55,9 +56,12 @@ export const api = {
   snapshot: () => call<MachineSnapshot>('get_snapshot'),
 
   startSession: (topic: string) => call<Session>('start_session', { topic }),
-  listSessions: (limit: number) => call<Session[]>('list_sessions', { limit }),
-  searchSessions: (query: string, limit: number) =>
-    call<Session[]>('search_sessions', { query, limit }),
+  listSessions: (limit: number, sort: SessionSort) =>
+    call<Session[]>('list_sessions', { limit, sort }),
+  searchSessions: (query: string, limit: number, sort: SessionSort) =>
+    call<Session[]>('search_sessions', { query, limit, sort }),
+  setSessionPinned: (sessionId: string, pinned: boolean) =>
+    call<Session>('set_session_pinned', { sessionId, pinned }),
   renameSession: (sessionId: string, topic: string) =>
     call<Session>('rename_session', { sessionId, topic }),
   deleteSession: (sessionId: string) => call<void>('delete_session', { sessionId }),

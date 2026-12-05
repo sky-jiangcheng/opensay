@@ -38,7 +38,11 @@ export interface Session {
   topic: string;
   config_version: string;
   started_at: number;
+  pinned: boolean;
 }
+
+/** 会话列表排序方式；置顶会话始终优先。 */
+export type SessionSort = 'recent' | 'oldest' | 'topic';
 
 export interface TurnRecord {
   id: string;
