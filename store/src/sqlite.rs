@@ -85,6 +85,14 @@ fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", uuid::Uuid::new_v4().simple())
 }
 
+/// 转义 LIKE 通配符，让用户输入的 `%` / `_` 按字面量匹配。
+fn escape_like(query: &str) -> String {
+    query
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
 // ---------------------------------------------------------------------------
 // 行映射
 // ---------------------------------------------------------------------------
@@ -417,7 +425,7 @@ impl SessionRepo for SqliteRepo {
             .conn
             .prepare(
                 "SELECT id, topic, config_version, started_at FROM sessions
-                 ORDER BY started_at DESC LIMIT ?1",
+                 ORDER BY started_at DESC, rowid DESC LIMIT ?1",
             )
             .map_err(backend)?;
 
@@ -435,5 +443,98 @@ impl SessionRepo for SqliteRepo {
             .map_err(backend)?;
 
         Ok(rows)
+    }
+
+    fn get_session(&self, session_id: &str) -> Result<Option<Session>, RepoError> {
+        self.conn
+            .query_row(
+                "SELECT id, topic, config_version, started_at FROM sessions WHERE id = ?1",
+                params![session_id],
+                |r| {
+                    Ok(Session {
+                        id: r.get(0)?,
+                        topic: r.get(1)?,
+                        config_version: r.get(2)?,
+                        started_at: r.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(backend)
+    }
+
+    fn search_sessions(&self, query: &str, limit: usize) -> Result<Vec<Session>, RepoError> {
+        let pattern = format!("%{}%", escape_like(query));
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, topic, config_version, started_at FROM sessions
+                 WHERE topic LIKE ?1 ESCAPE '\\'
+                 ORDER BY started_at DESC, rowid DESC LIMIT ?2",
+            )
+            .map_err(backend)?;
+
+        let rows = stmt
+            .query_map(params![pattern, limit as i64], |r| {
+                Ok(Session {
+                    id: r.get(0)?,
+                    topic: r.get(1)?,
+                    config_version: r.get(2)?,
+                    started_at: r.get(3)?,
+                })
+            })
+            .map_err(backend)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?;
+
+        Ok(rows)
+    }
+
+    fn rename_session(&mut self, session_id: &str, topic: &str) -> Result<Session, RepoError> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE sessions SET topic = ?2 WHERE id = ?1",
+                params![session_id, topic],
+            )
+            .map_err(backend)?;
+        if changed == 0 {
+            return Err(RepoError::NotFound(session_id.to_string()));
+        }
+        self.get_session(session_id)?
+            .ok_or_else(|| RepoError::NotFound(session_id.to_string()))
+    }
+
+    fn delete_session(&mut self, session_id: &str) -> Result<(), RepoError> {
+        let tx = self.conn.transaction().map_err(backend)?;
+        let exists: Option<String> = tx
+            .query_row(
+                "SELECT id FROM sessions WHERE id = ?1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(backend)?;
+        if exists.is_none() {
+            return Err(RepoError::NotFound(session_id.to_string()));
+        }
+
+        // 子表按 turn 归属删除，显式清理，不依赖调用方是否开启外键。
+        tx.execute(
+            "DELETE FROM scores WHERE turn_id IN (SELECT id FROM turns WHERE session_id = ?1)",
+            params![session_id],
+        )
+        .map_err(backend)?;
+        tx.execute(
+            "DELETE FROM messages WHERE turn_id IN (SELECT id FROM turns WHERE session_id = ?1)",
+            params![session_id],
+        )
+        .map_err(backend)?;
+        tx.execute("DELETE FROM turns WHERE session_id = ?1", params![session_id])
+            .map_err(backend)?;
+        tx.execute("DELETE FROM sessions WHERE id = ?1", params![session_id])
+            .map_err(backend)?;
+        tx.commit().map_err(backend)?;
+        Ok(())
     }
 }

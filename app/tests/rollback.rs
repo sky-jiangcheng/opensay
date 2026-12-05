@@ -109,6 +109,31 @@ impl SessionRepo for FailingRepo {
     fn list_sessions(&self, _limit: usize) -> Result<Vec<Session>, RepoError> {
         Ok(vec![])
     }
+
+    fn get_session(&self, _session_id: &str) -> Result<Option<Session>, RepoError> {
+        Ok(None)
+    }
+
+    fn search_sessions(&self, _query: &str, _limit: usize) -> Result<Vec<Session>, RepoError> {
+        Ok(vec![])
+    }
+
+    fn rename_session(
+        &mut self,
+        session_id: &str,
+        topic: &str,
+    ) -> Result<Session, RepoError> {
+        Ok(Session {
+            id: session_id.to_string(),
+            topic: topic.to_string(),
+            config_version: "1.0.0".to_string(),
+            started_at: 0,
+        })
+    }
+
+    fn delete_session(&mut self, _session_id: &str) -> Result<(), RepoError> {
+        Ok(())
+    }
 }
 
 fn report(total: u8) -> ScoreReport {

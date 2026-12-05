@@ -63,6 +63,10 @@ pub fn run() {
             commands::restore_session,
             commands::get_session_history,
             commands::list_sessions,
+            commands::search_sessions,
+            commands::rename_session,
+            commands::delete_session,
+            commands::export_session,
             commands::low_score_turns,
         ])
         .run(tauri::generate_context!())

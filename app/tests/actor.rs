@@ -176,3 +176,146 @@ async fn thresholds_update_changes_verdict() {
     let snap = coach.apply_score(report(88), meta()).await.unwrap();
     assert_eq!(snap.state, PracticeState::NeedsCorrection);
 }
+
+#[tokio::test]
+async fn rename_session_reflects_in_list_and_restore() {
+    let coach = handle();
+    let session = coach
+        .start_session("old topic".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    coach.submit().await.unwrap();
+    coach.apply_score(report(95), meta()).await.unwrap();
+
+    let renamed = coach
+        .rename_session(session.id.clone(), "  new topic  ".to_string())
+        .await
+        .unwrap();
+    assert_eq!(renamed.id, session.id);
+    assert_eq!(renamed.topic, "new topic");
+
+    let listed = coach.list_sessions(10).await.unwrap();
+    assert_eq!(listed[0].topic, "new topic");
+
+    // 恢复仍指向同一个会话，轮次连续。
+    let restored = coach.restore(session.id.clone()).await.unwrap();
+    assert_eq!(restored.round, 2);
+
+    // 空话题被拒绝，标题保持不变。
+    let err = coach
+        .rename_session(session.id.clone(), "   ".to_string())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("话题不能为空"), "实际: {err}");
+    let listed = coach.list_sessions(10).await.unwrap();
+    assert_eq!(listed[0].topic, "new topic");
+}
+
+#[tokio::test]
+async fn search_sessions_via_actor() {
+    let coach = handle();
+    let first = coach
+        .start_session("Describe your hometown".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    let second = coach
+        .start_session("Describe your weekend".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+
+    let hits = coach
+        .search_sessions("describe".to_string(), 10)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 2);
+    assert!(hits.iter().any(|s| s.id == first.id));
+    assert!(hits.iter().any(|s| s.id == second.id));
+
+    let limited = coach
+        .search_sessions("DESCRIBE".to_string(), 1)
+        .await
+        .unwrap();
+    assert_eq!(limited.len(), 1);
+    assert_eq!(limited[0].id, second.id, "最近开始的优先");
+
+    let none = coach.search_sessions("food".to_string(), 10).await.unwrap();
+    assert!(none.is_empty());
+}
+
+#[tokio::test]
+async fn export_session_markdown_and_json() {
+    let coach = handle();
+    let session = coach
+        .start_session("Describe your hometown".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    coach.submit().await.unwrap();
+    coach.apply_score(report(60), meta()).await.unwrap();
+
+    let md = coach
+        .export_session(session.id.clone(), "markdown".to_string())
+        .await
+        .unwrap();
+    assert!(md.filename.ends_with(".md"), "实际文件名: {}", md.filename);
+    assert!(md.content.contains("Describe your hometown"));
+    assert!(md.content.contains("My hometown is a small city."));
+    assert!(md.content.contains("60 分"));
+    assert!(md.content.contains("需要修改"));
+
+    let json = coach
+        .export_session(session.id.clone(), "json".to_string())
+        .await
+        .unwrap();
+    assert!(json.filename.ends_with(".json"));
+    assert!(json.content.contains(&session.id));
+    assert!(json.content.contains("\"total\": 60"));
+    assert!(json.content.contains("\"role\": \"user\""));
+
+    let err = coach
+        .export_session(session.id.clone(), "pdf".to_string())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("不支持的导出格式"), "实际: {err}");
+}
+
+#[tokio::test]
+async fn delete_session_removes_record_and_resets_current_context() {
+    let coach = handle();
+    let doomed = coach
+        .start_session("doomed".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    coach.submit().await.unwrap();
+    coach.apply_score(report(60), meta()).await.unwrap();
+
+    let kept = coach
+        .start_session("kept".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    coach.submit().await.unwrap();
+    coach.apply_score(report(95), meta()).await.unwrap();
+
+    // 删除非当前会话：列表只留下另一个，恢复被删的会报错。
+    coach.delete_session(doomed.id.clone()).await.unwrap();
+    let listed = coach.list_sessions(10).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, kept.id);
+
+    let err = coach.restore(doomed.id.clone()).await.unwrap_err();
+    assert!(err.to_string().contains("记录不存在"), "实际: {err}");
+    let history = coach.session_history(doomed.id.clone()).await.unwrap();
+    assert!(history.turns.is_empty());
+    assert!(history.messages.is_empty());
+    assert!(history.scores.is_empty());
+
+    // 删除当前会话：状态机与上下文一起清空。
+    coach.delete_session(kept.id.clone()).await.unwrap();
+    let snap = coach.snapshot().await.unwrap();
+    assert_eq!(snap.state, PracticeState::Idle);
+    assert_eq!(snap.round, 1);
+    assert_eq!(snap.attempts, 0);
+    assert!(coach.list_sessions(10).await.unwrap().is_empty());
+
+    let err = coach.delete_session(kept.id).await.unwrap_err();
+    assert!(err.to_string().contains("记录不存在"), "实际: {err}");
+}

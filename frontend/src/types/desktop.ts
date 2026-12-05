@@ -75,6 +75,12 @@ export interface SessionHistory {
   scores: ScoreRecord[];
 }
 
+/** 导出结果：推荐文件名 + 内容（Markdown 或 JSON 文本）。 */
+export interface SessionExport {
+  filename: string;
+  content: string;
+}
+
 export interface ErrorPayload {
   code: string;
   message: string;

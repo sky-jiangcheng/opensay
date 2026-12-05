@@ -141,3 +141,102 @@ fn list_sessions_is_recent_first() {
     assert_eq!(sessions[0].topic, "new");
     assert_eq!(sessions[2].topic, "old");
 }
+
+#[test]
+fn get_session_returns_record_or_none() {
+    let mut r = repo();
+    let s = r.create_session("topic", "1.0.0", 10).unwrap();
+
+    let found = r.get_session(&s.id).unwrap().expect("应能读到会话");
+    assert_eq!(found, s);
+    assert!(r.get_session("ses_missing").unwrap().is_none());
+}
+
+#[test]
+fn search_sessions_is_case_insensitive_and_recent_first() {
+    let mut r = repo();
+    r.create_session("Describe your hometown", "1.0.0", 100).unwrap();
+    r.create_session("describe your weekend", "1.0.0", 300).unwrap();
+    r.create_session("Talk about food", "1.0.0", 200).unwrap();
+
+    let hits = r.search_sessions("DESCRIBE", 10).unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].topic, "describe your weekend", "最近开始的排前面");
+    assert_eq!(hits[1].topic, "Describe your hometown");
+
+    let limited = r.search_sessions("describe", 1).unwrap();
+    assert_eq!(limited.len(), 1);
+    assert_eq!(limited[0].topic, "describe your weekend");
+}
+
+#[test]
+fn search_escapes_like_wildcards() {
+    let mut r = repo();
+    r.create_session("100% done", "1.0.0", 100).unwrap();
+    r.create_session("100X done", "1.0.0", 200).unwrap();
+    r.create_session("under_score", "1.0.0", 300).unwrap();
+
+    let percent = r.search_sessions("%", 10).unwrap();
+    assert_eq!(percent.len(), 1);
+    assert_eq!(percent[0].topic, "100% done");
+
+    let underscore = r.search_sessions("_", 10).unwrap();
+    assert_eq!(underscore.len(), 1);
+    assert_eq!(underscore[0].topic, "under_score");
+}
+
+#[test]
+fn rename_session_updates_topic() {
+    let mut r = repo();
+    let s = r.create_session("old topic", "1.0.0", 10).unwrap();
+
+    let renamed = r.rename_session(&s.id, "new topic").unwrap();
+    assert_eq!(renamed.id, s.id);
+    assert_eq!(renamed.topic, "new topic");
+
+    let stored = r.get_session(&s.id).unwrap().unwrap();
+    assert_eq!(stored.topic, "new topic");
+
+    let hits = r.search_sessions("new", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, s.id);
+
+    let err = r.rename_session("ses_missing", "x").unwrap_err();
+    assert!(matches!(err, opensay_core::RepoError::NotFound(_)));
+}
+
+#[test]
+fn delete_session_cascades_and_keeps_other_sessions() {
+    let mut r = repo();
+    let doomed = r.create_session("doomed", "1.0.0", 100).unwrap();
+    let kept = r.create_session("kept", "1.0.0", 200).unwrap();
+
+    let d = r.create_turn(&doomed.id, 1, "p", 101).unwrap();
+    r.append_score(&make_score(&d.id, 1, 60, 102)).unwrap();
+    r.append_message(&opensay_core::MessageRecord {
+        id: "msg_doomed".to_string(),
+        turn_id: d.id.clone(),
+        role: "user".to_string(),
+        content: "hello".to_string(),
+        created_at: 103,
+    })
+    .unwrap();
+
+    let k = r.create_turn(&kept.id, 1, "p", 201).unwrap();
+    r.append_score(&make_score(&k.id, 1, 95, 202)).unwrap();
+
+    r.delete_session(&doomed.id).unwrap();
+
+    assert!(r.get_session(&doomed.id).unwrap().is_none());
+    assert!(r.list_turns(&doomed.id).unwrap().is_empty());
+    assert!(r.list_messages(&doomed.id).unwrap().is_empty());
+    assert!(r.list_scores(&doomed.id).unwrap().is_empty());
+
+    // 其他会话不受影响。
+    assert!(r.get_session(&kept.id).unwrap().is_some());
+    assert_eq!(r.list_turns(&kept.id).unwrap().len(), 1);
+    assert_eq!(r.list_scores(&kept.id).unwrap().len(), 1);
+
+    let err = r.delete_session(&doomed.id).unwrap_err();
+    assert!(matches!(err, opensay_core::RepoError::NotFound(_)));
+}

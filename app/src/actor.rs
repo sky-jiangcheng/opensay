@@ -7,9 +7,9 @@
 //! - 仓储与状态机在同一个所有者里，不可能出现两者不一致。
 
 use opensay_core::{
-    CoachError, MachineSnapshot, MessageRecord, PracticeAction, PracticeMachine, PracticeState,
-    ScoreRecord, ScoreReport, Session, SessionHistory, SessionRepo, Thresholds, Transition,
-    TurnRecord, Verdict,
+    CoachError, ExportFormat, MachineSnapshot, MessageRecord, PracticeAction, PracticeMachine,
+    PracticeState, ScoreRecord, ScoreReport, Session, SessionExport, SessionHistory, SessionRepo,
+    Thresholds, Transition, TurnRecord, Verdict,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot};
@@ -81,6 +81,25 @@ pub enum CoachCommand {
     ListSessions {
         limit: usize,
         reply: Reply<Vec<Session>>,
+    },
+    SearchSessions {
+        query: String,
+        limit: usize,
+        reply: Reply<Vec<Session>>,
+    },
+    RenameSession {
+        session_id: String,
+        topic: String,
+        reply: Reply<Session>,
+    },
+    DeleteSession {
+        session_id: String,
+        reply: Reply<()>,
+    },
+    ExportSession {
+        session_id: String,
+        format: String,
+        reply: Reply<SessionExport>,
     },
     LowScoreTurns {
         below: u8,
@@ -172,6 +191,34 @@ impl CoachActor {
             }
             CoachCommand::ListSessions { limit, reply } => {
                 let _ = reply.send(self.repo.list_sessions(limit).map_err(CoachError::from));
+            }
+            CoachCommand::SearchSessions {
+                query,
+                limit,
+                reply,
+            } => {
+                let _ = reply.send(
+                    self.repo
+                        .search_sessions(&query, limit)
+                        .map_err(CoachError::from),
+                );
+            }
+            CoachCommand::RenameSession {
+                session_id,
+                topic,
+                reply,
+            } => {
+                let _ = reply.send(self.rename_session(&session_id, &topic));
+            }
+            CoachCommand::DeleteSession { session_id, reply } => {
+                let _ = reply.send(self.delete_session(&session_id));
+            }
+            CoachCommand::ExportSession {
+                session_id,
+                format,
+                reply,
+            } => {
+                let _ = reply.send(self.export_session(&session_id, &format));
             }
             CoachCommand::LowScoreTurns {
                 below,
@@ -386,7 +433,43 @@ impl CoachActor {
         Ok(session)
     }
 
+    fn rename_session(&mut self, session_id: &str, topic: &str) -> Result<Session, CoachError> {
+        let topic = topic.trim();
+        if topic.is_empty() {
+            return Err(CoachError::Internal("话题不能为空".to_string()));
+        }
+        Ok(self.repo.rename_session(session_id, topic)?)
+    }
+
+    /// 删除会话；若删的正是当前会话，同步清空状态机与上下文。
+    fn delete_session(&mut self, session_id: &str) -> Result<(), CoachError> {
+        self.repo.delete_session(session_id)?;
+        if self.current.session_id.as_deref() == Some(session_id) {
+            self.machine = PracticeMachine::new(self.thresholds);
+            self.current = CurrentContext::default();
+        }
+        Ok(())
+    }
+
+    fn export_session(&self, session_id: &str, format: &str) -> Result<SessionExport, CoachError> {
+        let format = ExportFormat::parse(format)
+            .ok_or_else(|| CoachError::Internal(format!("不支持的导出格式: {format}")))?;
+        let session = self
+            .repo
+            .get_session(session_id)?
+            .ok_or_else(|| CoachError::Internal(format!("会话不存在: {session_id}")))?;
+        let history = self.session_history(session_id)?;
+        opensay_core::export_session(&session, &history, format)
+            .map_err(CoachError::Internal)
+    }
+
     fn restore(&mut self, session_id: &str) -> Result<MachineSnapshot, CoachError> {
+        // 会话可能已被删除：给出明确错误，避免恢复出空上下文。
+        if self.repo.get_session(session_id)?.is_none() {
+            return Err(CoachError::Storage(opensay_core::RepoError::NotFound(
+                session_id.to_string(),
+            )));
+        }
         let mut turns = self.repo.list_turns(session_id)?;
 
         // 上一轮已完成但还没点“下一轮”（例如应用在打分后退出）：恢复时直接进入新一轮，
@@ -624,6 +707,50 @@ impl CoachHandle {
     pub async fn list_sessions(&self, limit: usize) -> Result<Vec<Session>, CoachError> {
         self.call(|reply| CoachCommand::ListSessions { limit, reply })
             .await
+    }
+
+    pub async fn search_sessions(
+        &self,
+        query: String,
+        limit: usize,
+    ) -> Result<Vec<Session>, CoachError> {
+        self.call(|reply| CoachCommand::SearchSessions {
+            query,
+            limit,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn rename_session(
+        &self,
+        session_id: String,
+        topic: String,
+    ) -> Result<Session, CoachError> {
+        self.call(|reply| CoachCommand::RenameSession {
+            session_id,
+            topic,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn delete_session(&self, session_id: String) -> Result<(), CoachError> {
+        self.call(|reply| CoachCommand::DeleteSession { session_id, reply })
+            .await
+    }
+
+    pub async fn export_session(
+        &self,
+        session_id: String,
+        format: String,
+    ) -> Result<SessionExport, CoachError> {
+        self.call(|reply| CoachCommand::ExportSession {
+            session_id,
+            format,
+            reply,
+        })
+        .await
     }
 
     pub async fn low_score_turns(

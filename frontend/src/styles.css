@@ -201,6 +201,30 @@ button {
   min-height: 0;
 }
 
+.session-search {
+  padding: 0 4px;
+  margin-top: 12px;
+}
+
+.session-search input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.session-search input::placeholder {
+  color: var(--text-faint);
+}
+
+.session-search input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .group-label {
   display: flex;
   align-items: center;
@@ -217,13 +241,11 @@ button {
 }
 
 .session-row {
+  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
   border-radius: 8px;
-  text-align: left;
   color: var(--text-dim);
   font-size: 13px;
 }
@@ -236,6 +258,86 @@ button {
 .session-row.active {
   background: var(--bg-active);
   color: var(--text);
+}
+
+.session-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.row-actions {
+  position: relative;
+  flex-shrink: 0;
+  padding-right: 4px;
+}
+
+.row-more {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-faint);
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.session-row:hover .row-more,
+.row-more:focus-visible,
+.row-more[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.row-more:hover {
+  background: var(--bg-active);
+  color: var(--text);
+}
+
+.row-menu {
+  position: absolute;
+  right: 0;
+  top: 28px;
+  z-index: 20;
+  min-width: 132px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+.row-menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.row-menu-item:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.row-menu-item.danger {
+  color: var(--bad);
+}
+
+.rename-input {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: 13px;
 }
 
 .session-topic {
@@ -1278,6 +1380,7 @@ button:focus-visible,
 .shell.collapsed .new-chat .kbd,
 .shell.collapsed .nav-label,
 .shell.collapsed .side-scroll,
+.shell.collapsed .session-search,
 .shell.collapsed .me-info,
 .shell.collapsed .side-foot .side-btn {
   display: none;

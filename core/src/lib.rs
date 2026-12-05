@@ -11,6 +11,7 @@
 pub mod asr;
 pub mod config;
 pub mod error;
+pub mod export;
 pub mod prompt;
 pub mod providers;
 pub mod scoring;
@@ -28,6 +29,9 @@ pub use config::{
     Secret, Thresholds, TtsConfig, TtsEngine, CONFIG_VERSION, MASTER_ENV,
 };
 pub use error::{CoachError, ErrorPayload, Retryable};
+pub use export::{
+    export_session, session_json, session_markdown, ExportFormat, SessionExport,
+};
 pub use providers::{lookup, lookup_str, ProviderOverride, ProviderId, ProviderSpec};
 pub use prompt::{
     chat_system_prompt, score_system_prompt, score_user_message, PROMPT_VERSION,

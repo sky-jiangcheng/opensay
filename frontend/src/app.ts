@@ -16,6 +16,7 @@ import type {
   ScoreRecord,
   ScoreReport,
   Session,
+  SessionExport,
   SessionHistory,
 } from './types/desktop';
 
@@ -75,6 +76,7 @@ let streamTarget: HTMLElement | null = null;
 let mode: Mode = 'coach';
 let autoSpeak = false;
 let collapsed = false;
+let searchTimer: number | undefined;
 /** 对话上下文：陪练与自由模式共用，保证多轮连贯。 */
 let chatHistory: ChatMessage[] = [];
 
@@ -124,6 +126,10 @@ function mountShell(): void {
           <button class="nav-item" id="nav-timeline" title="练习轨迹" aria-label="练习轨迹"><span class="nav-icon">⎔</span><span class="nav-label">练习轨迹</span></button>
           <button class="nav-item" id="nav-settings" title="模型设置" aria-label="模型设置"><span class="nav-icon">⚙</span><span class="nav-label">模型设置</span></button>
         </nav>
+
+        <div class="session-search">
+          <input id="session-search" type="search" placeholder="搜索会话…" aria-label="搜索会话" autocomplete="off" />
+        </div>
 
         <div class="side-scroll" id="session-list"></div>
 
@@ -223,8 +229,12 @@ function dayLabel(ts: number): string {
 function renderSessions(): void {
   const list = byId('session-list');
   list.replaceChildren();
+  const query =
+    (document.getElementById('session-search') as HTMLInputElement | null)?.value.trim() ?? '';
   if (sessions.length === 0) {
-    list.append(el('div', 'side-empty', '还没有练习记录'));
+    list.append(
+      el('div', 'side-empty', query ? `没有匹配「${query}」的会话` : '还没有练习记录'),
+    );
     return;
   }
   let group = '';
@@ -237,13 +247,187 @@ function renderSessions(): void {
       head.append(el('span', undefined, label));
       list.append(head);
     }
-    const row = el('button', 'session-row');
-    row.title = s.topic;
+
+    const row = el('div', 'session-row');
+    row.dataset.id = s.id;
     if (session?.id === s.id) row.classList.add('active');
-    row.append(el('span', 'session-topic', s.topic));
-    row.append(el('span', 'session-meta', clockOf(s.started_at)));
-    row.addEventListener('click', () => void openSession(s));
+
+    const main = el('button', 'session-main');
+    main.title = s.topic;
+    main.append(el('span', 'session-topic', s.topic));
+    main.append(el('span', 'session-meta', clockOf(s.started_at)));
+    main.addEventListener('click', () => void openSession(s));
+    row.append(main, sessionActions(s));
     list.append(row);
+  }
+}
+
+/** 每行的「⋯」操作菜单：重命名 / 导出 / 删除。 */
+function sessionActions(s: Session): HTMLElement {
+  const wrap = el('div', 'row-actions');
+  const more = el('button', 'row-more', '⋯');
+  more.type = 'button';
+  more.title = '会话操作';
+  more.setAttribute('aria-label', `会话操作：${s.topic}`);
+  more.setAttribute('aria-haspopup', 'true');
+  more.setAttribute('aria-expanded', 'false');
+
+  const menu = el('div', 'row-menu hidden');
+  const close = (): void => {
+    menu.classList.add('hidden');
+    more.setAttribute('aria-expanded', 'false');
+  };
+
+  const item = (label: string, onClick: () => void, danger = false): HTMLElement => {
+    const btn = el('button', danger ? 'row-menu-item danger' : 'row-menu-item', label);
+    btn.type = 'button';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      close();
+      onClick();
+    });
+    return btn;
+  };
+
+  more.addEventListener('click', (e) => {
+    e.stopPropagation();
+    document.querySelectorAll('.row-menu:not(.hidden)').forEach((n) => n.classList.add('hidden'));
+    document
+      .querySelectorAll('.row-more[aria-expanded="true"]')
+      .forEach((n) => n.setAttribute('aria-expanded', 'false'));
+    const willOpen = menu.classList.contains('hidden');
+    menu.classList.toggle('hidden', !willOpen);
+    more.setAttribute('aria-expanded', String(willOpen));
+  });
+
+  menu.append(item('重命名', () => startRename(s)));
+  menu.append(item('导出 Markdown', () => void exportSession(s, 'markdown')));
+  menu.append(item('导出 JSON', () => void exportSession(s, 'json')));
+  menu.append(item('删除', () => void removeSession(s), true));
+
+  wrap.append(more, menu);
+  return wrap;
+}
+
+/** 按搜索框内容刷新列表；空串回到最近会话。 */
+async function refreshSessions(): Promise<void> {
+  const input = document.getElementById('session-search') as HTMLInputElement | null;
+  const query = input?.value.trim() ?? '';
+  try {
+    sessions = query ? await api.searchSessions(query, 50) : await api.listSessions(50);
+    renderSessions();
+  } catch (e) {
+    system(`会话列表加载失败：${errorMessage(e)}`);
+  }
+}
+
+function startRename(s: Session): void {
+  const row = Array.from(byId('session-list').querySelectorAll<HTMLElement>('.session-row')).find(
+    (r) => r.dataset.id === s.id,
+  );
+  const main = row?.querySelector<HTMLElement>('.session-main');
+  if (!main) return;
+
+  const input = el('input', 'rename-input');
+  input.value = s.topic;
+  input.setAttribute('aria-label', '会话标题');
+  main.replaceChildren(input);
+  input.focus();
+  input.select();
+
+  let done = false;
+  const commit = async (): Promise<void> => {
+    if (done) return;
+    done = true;
+    const topic = input.value.trim();
+    if (!topic || topic === s.topic) {
+      renderSessions();
+      return;
+    }
+    try {
+      const updated = await api.renameSession(s.id, topic);
+      const idx = sessions.findIndex((x) => x.id === s.id);
+      if (idx >= 0) sessions[idx] = updated;
+      if (session?.id === s.id) session = updated;
+      renderHeader();
+      announce(`已重命名为「${updated.topic}」`);
+    } catch (e) {
+      system(`重命名失败：${errorMessage(e)}`);
+    } finally {
+      renderSessions();
+    }
+  };
+
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void commit();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      done = true;
+      renderSessions();
+    }
+  });
+  input.addEventListener('click', (e) => e.stopPropagation());
+  input.addEventListener('blur', () => void commit());
+}
+
+function downloadFile(filename: string, content: string, type: string): void {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function exportSession(s: Session, format: 'markdown' | 'json'): Promise<void> {
+  let data: SessionExport;
+  try {
+    data = await api.exportSession(s.id, format);
+  } catch (e) {
+    system(`导出失败：${errorMessage(e)}`);
+    return;
+  }
+  const type = format === 'json' ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8';
+  try {
+    downloadFile(data.filename, data.content, type);
+    announce(`已导出「${s.topic}」`);
+  } catch {
+    try {
+      await navigator.clipboard.writeText(data.content);
+      system('无法自动下载，会话内容已复制到剪贴板。');
+    } catch (e) {
+      system(`导出失败：${errorMessage(e)}`);
+    }
+  }
+}
+
+async function removeSession(s: Session): Promise<void> {
+  if (!window.confirm(`删除会话「${s.topic}」？此操作不可恢复。`)) return;
+  try {
+    await api.deleteSession(s.id);
+    const wasCurrent = session?.id === s.id;
+    sessions = sessions.filter((x) => x.id !== s.id);
+    if (wasCurrent) {
+      session = null;
+      snapshot = null;
+      chatHistory = [];
+      localStorage.removeItem(ACTIVE_KEY);
+      showWelcome();
+      renderHeader();
+      renderGoal();
+      renderTimeline();
+      updateSendState();
+    }
+    renderSessions();
+    announce(`已删除会话「${s.topic}」`);
+  } catch (e) {
+    system(`删除失败：${errorMessage(e)}`);
   }
 }
 
@@ -900,10 +1084,9 @@ async function runScore(text: string, opts: { appendUser?: boolean } = {}): Prom
   }
 
   try {
-    sessions = await api.listSessions(50);
-    renderSessions();
-  } catch {
-    // 列表刷新失败不影响本轮结果。
+    await refreshSessions();
+  } catch (e) {
+    system(`会话列表加载失败：${errorMessage(e)}`);
   }
   busy = false;
   renderHeader();
@@ -1087,6 +1270,17 @@ async function boot(): Promise<void> {
   byId('btn-collapse').addEventListener('click', () => setCollapsed(!collapsed));
   byId('btn-send').addEventListener('click', () => void send());
   byId('btn-new').addEventListener('click', () => void newSession());
+
+  byId<HTMLInputElement>('session-search').addEventListener('input', () => {
+    window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => void refreshSessions(), 180);
+  });
+  document.addEventListener('click', () => {
+    document.querySelectorAll('.row-menu:not(.hidden)').forEach((n) => n.classList.add('hidden'));
+    document
+      .querySelectorAll('.row-more[aria-expanded="true"]')
+      .forEach((n) => n.setAttribute('aria-expanded', 'false'));
+  });
   byId('btn-settings-foot').addEventListener('click', openSettings);
   byId('nav-settings').addEventListener('click', openSettings);
   byId('btn-close-settings').addEventListener('click', closeSettings);
@@ -1184,8 +1378,7 @@ async function boot(): Promise<void> {
   }
 
   try {
-    sessions = await api.listSessions(50);
-    renderSessions();
+    await refreshSessions();
   } catch (e) {
     system(`会话列表加载失败：${errorMessage(e)}`);
   }

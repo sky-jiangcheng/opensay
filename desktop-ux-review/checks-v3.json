@@ -1,0 +1,91 @@
+{
+  "initialRows": 3,
+  "hasSearch": 1,
+  "weekendRows": 1,
+  "weekendTopic": "Describe your weekend",
+  "emptyText": "没有匹配「不存在的话题」的会话",
+  "afterClearRows": 3,
+  "renamedTopic": "My favorite dish",
+  "renamedViaMock": "My favorite dish",
+  "exportFilename": "Describe_your_weekend.md",
+  "exportContent": "# Describe your weekend\n\n- 会话 ID：`s_weekend`\n- 轮次：2\n\n**老师**：话题已设定：「Describe your weekend」。请用英文回答。\n\n**你**：Last weekend I went hiking in the mountains.\n\n**老师**：Much clearer this time. Ready for the next topic?\n\n- 第 1 次：89 分\n",
+  "exportJsonFilename": "Describe_your_weekend.json",
+  "exportJson": {
+    "session": {
+      "id": "s_weekend",
+      "topic": "Describe your weekend",
+      "config_version": "1.0.0",
+      "started_at": 1796443296785
+    },
+    "turns": [
+      {
+        "id": "t_s_weekend_1",
+        "session_id": "s_weekend",
+        "ordinal": 1,
+        "prompt": "",
+        "state": "idle",
+        "attempts": 0,
+        "created_at": 1796450496785
+      },
+      {
+        "id": "t_s_weekend_2",
+        "session_id": "s_weekend",
+        "ordinal": 2,
+        "prompt": "",
+        "state": "idle",
+        "attempts": 0,
+        "created_at": 1796450496785
+      }
+    ],
+    "messages": [
+      {
+        "id": "m0",
+        "turn_id": "t_s_weekend_1",
+        "role": "assistant",
+        "content": "话题已设定：「Describe your weekend」。请用英文回答。",
+        "created_at": 1796443296785
+      },
+      {
+        "id": "m1",
+        "turn_id": "t_s_weekend_1",
+        "role": "user",
+        "content": "Last weekend I went hiking in the mountains.",
+        "created_at": 1796443496785
+      },
+      {
+        "id": "m2",
+        "turn_id": "t_s_weekend_1",
+        "role": "assistant",
+        "content": "Much clearer this time. Ready for the next topic?",
+        "created_at": 1796443796785
+      }
+    ],
+    "scores": [
+      {
+        "id": "sc1",
+        "turn_id": "t_s_weekend_1",
+        "attempt": 1,
+        "total": 89,
+        "verdict": "confirmed",
+        "dimensions": [
+          {
+            "name": "语法",
+            "score": 89,
+            "weight": 0.3,
+            "comment": null
+          }
+        ],
+        "model_id": "qwen2.5:7b",
+        "created_at": 1796443496785
+      }
+    ]
+  },
+  "beforeDeleteRows": 3,
+  "afterDeleteRows": 2,
+  "deletedGone": 0,
+  "activeTitle": "Describe your weekend",
+  "welcomeVisible": 1,
+  "pillAfterDelete": "就绪",
+  "activeKeyAfterDelete": null,
+  "remainingRows": 2
+}

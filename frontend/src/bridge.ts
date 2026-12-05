@@ -10,6 +10,7 @@ import type {
   ErrorPayload,
   MachineSnapshot,
   Session,
+  SessionExport,
   SessionHistory,
 } from './types/desktop';
 import type { TtsRequest } from './types/tts';
@@ -55,6 +56,13 @@ export const api = {
 
   startSession: (topic: string) => call<Session>('start_session', { topic }),
   listSessions: (limit: number) => call<Session[]>('list_sessions', { limit }),
+  searchSessions: (query: string, limit: number) =>
+    call<Session[]>('search_sessions', { query, limit }),
+  renameSession: (sessionId: string, topic: string) =>
+    call<Session>('rename_session', { sessionId, topic }),
+  deleteSession: (sessionId: string) => call<void>('delete_session', { sessionId }),
+  exportSession: (sessionId: string, format: 'markdown' | 'json') =>
+    call<SessionExport>('export_session', { sessionId, format }),
   restoreSession: (sessionId: string) =>
     call<MachineSnapshot>('restore_session', { sessionId }),
 

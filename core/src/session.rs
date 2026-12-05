@@ -123,4 +123,16 @@ pub trait SessionRepo {
     fn low_score_turns(&self, below: u8, limit: usize) -> Result<Vec<TurnRecord>, RepoError>;
 
     fn list_sessions(&self, limit: usize) -> Result<Vec<Session>, RepoError>;
+
+    /// 按 id 读取会话；不存在返回 `None`。
+    fn get_session(&self, session_id: &str) -> Result<Option<Session>, RepoError>;
+
+    /// 按话题子串搜索会话（大小写不敏感），按开始时间倒序。
+    fn search_sessions(&self, query: &str, limit: usize) -> Result<Vec<Session>, RepoError>;
+
+    /// 重命名话题，返回更新后的记录；不存在返回 [`RepoError::NotFound`]。
+    fn rename_session(&mut self, session_id: &str, topic: &str) -> Result<Session, RepoError>;
+
+    /// 删除会话及其全部轮次、消息与打分；不存在返回 [`RepoError::NotFound`]。
+    fn delete_session(&mut self, session_id: &str) -> Result<(), RepoError>;
 }
