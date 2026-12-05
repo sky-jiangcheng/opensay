@@ -1,0 +1,50 @@
+{
+  "fill": {
+    "automatic-gradient": "srgb:0.95294,0.92941,0.88235,1.00000"
+  },
+  "fill-specializations": {
+    "dark": {
+      "automatic-gradient": "srgb:0.15294,0.14510,0.13725,1.00000"
+    }
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "teeth.png",
+          "name": "teeth"
+        },
+        {
+          "image-name": "tongue.png",
+          "name": "tongue"
+        },
+        {
+          "image-name": "cavity.png",
+          "name": "cavity"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "lips.png",
+          "name": "lips",
+          "glass": true
+        }
+      ],
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.4
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
