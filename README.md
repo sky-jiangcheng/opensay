@@ -73,9 +73,9 @@ opensay --no-tui                      # 轻量行模式（管道/CI 自动使用
 ./scripts/install-cli.sh --uninstall  # 卸载
 ```
 
-- TTY 下默认全屏 TUI：Enter 提交、↑↓/PgUp/PgDn 滚动、Esc 退出。
+- TTY 下默认全屏 TUI：Enter 提交、↑↓/PgUp/PgDn 滚动、Esc 退出；支持 `/sessions` `/restore` `/topic` `/pin` `/rename` `/delete` `/export` 等会话命令。
 - 对话式配置：选供应商（内置 8 家预设）→ 填模型名与 API Key → 加密落盘到 `~/.config/opensay/config.json`。主密钥自动生成并保存到 `~/.config/opensay/master.key`（权限 600），也可用 `OPENSAY_MASTER_KEY` 覆盖。
-- 轻量模式命令：`/quit` `/sessions` `/topic` `/restore` `/configure` `/config` `/help`。
+- 轻量模式命令：`/quit` `/sessions` `/topic` `/restore` `/pin` `/unpin` `/rename` `/delete` `/export` `/configure` `/config` `/help`。`/sessions` 支持关键词以及 `--pinned` / `--low` / `--recent` / `--sort` / `--limit`。
 
 ### 桌面 App（Tauri v2 · macOS / Windows / Linux）
 

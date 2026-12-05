@@ -137,6 +137,10 @@ impl CoachService {
         self.coach.session_history(session_id).await
     }
 
+    pub async fn get_session(&self, session_id: String) -> Result<Session, CoachError> {
+        self.coach.get_session(session_id).await
+    }
+
     pub async fn next_turn(&self) -> Result<MachineSnapshot, CoachError> {
         self.coach.next_turn().await
     }

@@ -522,6 +522,20 @@ async fn pinned_filter_via_actor() {
 }
 
 #[tokio::test]
+async fn get_session_returns_metadata() {
+    let coach = handle();
+    let session = coach
+        .start_session("metadata topic".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+
+    let got = coach.get_session(session.id.clone()).await.unwrap();
+    assert_eq!(got.topic, "metadata topic");
+    assert!(!got.pinned);
+    assert!(coach.get_session("missing".to_string()).await.is_err());
+}
+
+#[tokio::test]
 async fn filter_combines_with_search_and_sort() {
     let coach = handle();
     for (topic, total) in [("low alpha", 60u8), ("low beta", 70), ("high alpha", 95)] {

@@ -55,6 +55,10 @@ pub enum CoachCommand {
         session_id: String,
         reply: Reply<SessionHistory>,
     },
+    GetSession {
+        session_id: String,
+        reply: Reply<Session>,
+    },
     ApplyScore {
         report: ScoreReport,
         meta: PersistMeta,
@@ -168,6 +172,9 @@ impl CoachActor {
             }
             CoachCommand::SessionHistory { session_id, reply } => {
                 let _ = reply.send(self.session_history(&session_id));
+            }
+            CoachCommand::GetSession { session_id, reply } => {
+                let _ = reply.send(self.get_session(&session_id));
             }
             CoachCommand::ApplyScore {
                 report,
@@ -329,6 +336,12 @@ impl CoachActor {
             messages: self.repo.list_messages(session_id)?,
             scores: self.repo.list_scores(session_id)?,
         })
+    }
+
+    fn get_session(&self, session_id: &str) -> Result<Session, CoachError> {
+        self.repo
+            .get_session(session_id)?
+            .ok_or_else(|| CoachError::Internal(format!("会话不存在: {session_id}")))
     }
 
     fn next_turn(&mut self) -> Result<MachineSnapshot, CoachError> {
@@ -689,6 +702,11 @@ impl CoachHandle {
         session_id: String,
     ) -> Result<SessionHistory, CoachError> {
         self.call(|reply| CoachCommand::SessionHistory { session_id, reply })
+            .await
+    }
+
+    pub async fn get_session(&self, session_id: String) -> Result<Session, CoachError> {
+        self.call(|reply| CoachCommand::GetSession { session_id, reply })
             .await
     }
 

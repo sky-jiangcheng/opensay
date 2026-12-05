@@ -17,6 +17,8 @@ use std::io::{self, Stdout};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+use crate::commands;
+
 type Term = Terminal<CrosstermBackend<Stdout>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,8 @@ enum UiEvent {
         hint: Option<String>,
         busy: Option<bool>,
     },
+    /// 会话命令执行完成。
+    Command(commands::Outcome),
     Done,
 }
 
@@ -155,6 +159,8 @@ async fn run_turn(
             }
         }
         Err(e) => {
+            // 打分失败时撤销本次提交，否则状态机会停在 awaiting_score。
+            let _ = service.cancel_submit().await;
             send(UiEvent::Message(Role::System, format!("打分失败：{e}")));
         }
     }
@@ -188,6 +194,7 @@ pub struct Tui {
     config: Arc<Config>,
     service: Arc<CoachService>,
     topic: String,
+    session_id: Option<String>,
     messages: Vec<Message>,
     input: String,
     status: Status,
@@ -196,7 +203,12 @@ pub struct Tui {
 }
 
 impl Tui {
-    pub fn new(config: Arc<Config>, service: Arc<CoachService>, topic: String) -> Self {
+    pub fn new(
+        config: Arc<Config>,
+        service: Arc<CoachService>,
+        topic: String,
+        session_id: Option<String>,
+    ) -> Self {
         let provider = config
             .model
             .provider
@@ -207,9 +219,10 @@ impl Tui {
             config,
             service,
             topic,
+            session_id,
             messages: vec![Message::new(
                 Role::System,
-                "会话已开始。输入回答提交打分，Esc 退出。",
+                "会话已开始。输入回答提交打分，/help 查看会话命令，Esc 退出。",
             )],
             input: String::new(),
             status: Status {
@@ -258,7 +271,67 @@ impl Tui {
                     self.busy = v;
                 }
             }
+            UiEvent::Command(outcome) => self.apply_command(outcome),
             UiEvent::Done => {}
+        }
+    }
+
+    fn apply_command(&mut self, outcome: commands::Outcome) {
+        self.busy = false;
+        self.status.hint = "输入回答".to_string();
+        let mut reset_status = false;
+
+        if let Some(session) = &outcome.started {
+            self.session_id = Some(session.id.clone());
+            self.topic = session.topic.clone();
+            self.messages.clear();
+            reset_status = true;
+        }
+        if let Some(restored) = &outcome.restored {
+            self.session_id = Some(restored.session.id.clone());
+            self.topic = restored.session.topic.clone();
+            self.messages.clear();
+        }
+        if let Some(id) = &outcome.deleted {
+            if self.session_id.as_deref() == Some(id.as_str()) {
+                self.session_id = None;
+                self.topic.clear();
+                self.messages.clear();
+                reset_status = true;
+            }
+        }
+        if let Some(session) = &outcome.renamed {
+            if self.session_id.as_deref() == Some(session.id.as_str()) {
+                self.topic = session.topic.clone();
+            }
+        }
+
+        for line in outcome.lines {
+            self.push(Role::System, line);
+        }
+        if let Some(restored) = &outcome.restored {
+            for line in commands::transcript(&restored.session, &restored.history) {
+                let role = match line.speaker {
+                    commands::Speaker::User => Role::User,
+                    commands::Speaker::Coach => Role::Coach,
+                    commands::Speaker::System => Role::System,
+                };
+                self.push(role, line.text);
+            }
+        }
+
+        if let Some(snapshot) = &outcome.snapshot {
+            self.status.state = format!("{:?}", snapshot.state).to_lowercase();
+            self.status.attempts = format!("{}/{}", snapshot.attempts, snapshot.max_attempts);
+            self.status.hint = match snapshot.state {
+                PracticeState::NeedsCorrection => "修改后重新提交",
+                PracticeState::AwaitingScore => "等待打分",
+                _ => "输入回答",
+            }
+            .to_string();
+        } else if reset_status {
+            self.status.state = "idle".to_string();
+            self.status.attempts = "0/0".to_string();
         }
     }
 
@@ -397,10 +470,57 @@ impl Tui {
                                         continue;
                                     }
                                     let answer = std::mem::take(&mut self.input);
-                                    if answer == "/quit" {
+                                    if answer.trim() == "/quit" {
                                         break;
                                     }
+
+                                    if answer.starts_with('/') {
+                                        self.push(Role::User, answer.clone());
+                                        match commands::parse(&answer) {
+                                            Ok(Some(commands::Command::Quit)) => break,
+                                            Ok(Some(
+                                                commands::Command::Configure
+                                                | commands::Command::Config,
+                                            )) => {
+                                                self.push(
+                                                    Role::System,
+                                                    "TUI 中不支持配置向导；请退出后使用 opensay --no-tui。"
+                                                        .to_string(),
+                                                );
+                                            }
+                                            Ok(Some(command)) => {
+                                                self.busy = true;
+                                                self.status.hint = "执行命令中…".to_string();
+                                                let tx = tx.clone();
+                                                let service = Arc::clone(&self.service);
+                                                let config = Arc::clone(&self.config);
+                                                let current = commands::CurrentSession {
+                                                    id: self.session_id.clone(),
+                                                };
+                                                tokio::spawn(async move {
+                                                    let outcome = commands::execute(
+                                                        command, &service, &config, &current,
+                                                    )
+                                                    .await;
+                                                    let _ = tx.send(UiEvent::Command(outcome));
+                                                });
+                                            }
+                                            Ok(None) => {}
+                                            Err(e) => self.push(Role::System, e),
+                                        }
+                                        self.draw(terminal)?;
+                                        continue;
+                                    }
+
                                     self.push(Role::User, answer.clone());
+                                    if self.session_id.is_none() {
+                                        self.push(
+                                            Role::System,
+                                            "请先使用 /topic <话题> 新建会话".to_string(),
+                                        );
+                                        self.draw(terminal)?;
+                                        continue;
+                                    }
                                     let tx = tx.clone();
                                     let service = Arc::clone(&self.service);
                                     let config = Arc::clone(&self.config);

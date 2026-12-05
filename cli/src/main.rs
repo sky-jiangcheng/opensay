@@ -8,13 +8,12 @@
 //! 一轮流程：start_session → 作答 → submit → score_answer → chat_stream → next_turn。
 //! 与桌面端共用 `CoachService`，不重复实现任何业务规则。
 
+mod commands;
 mod configure;
 mod tui;
 
 use opensay_app::App;
-use opensay_core::{
-    PracticeState, ScoreReport, SessionFilter, SessionSort, Thresholds, Verdict,
-};
+use opensay_core::{PracticeState, ScoreReport, Thresholds, Verdict};
 use opensay_model::ChatMessage;
 use std::io::{self, BufRead, Write};
 
@@ -37,8 +36,8 @@ opensay —— AI 表达陪练（命令行）
   --no-tui           强制使用轻量行模式（默认 TTY 下启用全屏 TUI）
   -h, --help         显示帮助
 
-全屏 TUI: Enter 提交 · ↑↓/PgUp/PgDn 滚动 · Esc 退出
-轻量模式: /quit /sessions /topic /restore /configure /config /help
+全屏 TUI: Enter 提交 · ↑↓/PgUp/PgDn 滚动 · Esc 退出 · 支持 /sessions 等会话命令
+轻量模式: /quit /sessions /topic /restore /pin /rename /delete /export /configure /config /help
 ";
 
 fn parse_args() -> Result<Args, String> {
@@ -98,6 +97,43 @@ fn print_report(report: &ScoreReport, thresholds: &Thresholds) {
     );
     for c in &report.comments {
         println!("  · {c}");
+    }
+}
+
+fn print_outcome(
+    outcome: &commands::Outcome,
+    session_id: &mut Option<String>,
+    topic: &mut String,
+) {
+    for line in &outcome.lines {
+        println!("{line}");
+    }
+    if let Some(session) = &outcome.started {
+        *session_id = Some(session.id.clone());
+        *topic = session.topic.clone();
+    }
+    if let Some(restored) = &outcome.restored {
+        *session_id = Some(restored.session.id.clone());
+        *topic = restored.session.topic.clone();
+        for line in commands::transcript(&restored.session, &restored.history) {
+            let prefix = match line.speaker {
+                commands::Speaker::User => "你  ",
+                commands::Speaker::Coach => "老师",
+                commands::Speaker::System => "系统",
+            };
+            println!("{prefix} {}", line.text);
+        }
+    }
+    if let Some(session) = &outcome.renamed {
+        if session_id.as_deref() == Some(session.id.as_str()) {
+            *topic = session.topic.clone();
+        }
+    }
+    if let Some(id) = &outcome.deleted {
+        if session_id.as_deref() == Some(id.as_str()) {
+            *session_id = None;
+            topic.clear();
+        }
     }
 }
 
@@ -161,20 +197,27 @@ async fn main() {
         },
     };
 
-    match service.start_session(&config, topic.clone()).await {
+    let session = match service.start_session(&config, topic.clone()).await {
         Ok(s) => {
             if !use_tui {
                 println!("会话 {} 已开始 · 话题「{}」", s.id, s.topic);
             }
+            s
         }
         Err(e) => {
             eprintln!("开始会话失败: {e}");
             return;
         }
-    }
+    };
+    let mut session_id = Some(session.id.clone());
 
     if use_tui {
-        let tui = tui::Tui::new(Arc::new(config), Arc::new(service), topic);
+        let tui = tui::Tui::new(
+            Arc::new(config),
+            Arc::new(service),
+            topic,
+            Some(session.id),
+        );
         if let Err(e) = tui.run().await {
             eprintln!("TUI 运行失败：{e}");
         }
@@ -204,45 +247,19 @@ async fn main() {
         }
 
         if input.starts_with('/') {
-            let mut parts = input.splitn(2, char::is_whitespace);
-            let cmd = parts.next().unwrap_or("");
-            let rest = parts.next().unwrap_or("").trim();
-            match cmd {
-                "/quit" => break,
-                "/topic" => {
-                    if rest.is_empty() {
-                        println!("用法: /topic <话题>");
-                        continue;
-                    }
-                    topic = rest.to_string();
-                    match service.start_session(&config, topic.clone()).await {
-                        Ok(s) => println!("会话 {} 已开始 · 话题「{}」", s.id, s.topic),
-                        Err(e) => eprintln!("开始会话失败: {e}"),
-                    }
+            let command = match commands::parse(&input) {
+                Ok(Some(command)) => command,
+                Ok(None) => continue,
+                Err(e) => {
+                    println!("{e}");
                     continue;
                 }
-                "/sessions" => match service
-                    .list_sessions(20, SessionSort::Recent, SessionFilter::All)
-                    .await
-                {
-                    Ok(list) => {
-                        for s in list {
-                            println!("  {}  {}  {}", s.id, s.topic, s.started_at);
-                        }
-                    }
-                    Err(e) => eprintln!("查询失败: {e}"),
-                },
-                "/restore" => {
-                    if rest.is_empty() {
-                        println!("用法: /restore <会话 id>");
-                        continue;
-                    }
-                    match service.restore(rest.to_string()).await {
-                        Ok(_) => println!("已恢复会话"),
-                        Err(e) => eprintln!("恢复失败: {e}"),
-                    }
-                }
-                "/configure" => match configure::run(&config) {
+            };
+
+            match command {
+                commands::Command::Quit => break,
+                commands::Command::Help => println!("{}", commands::HELP),
+                commands::Command::Configure => match configure::run(&config) {
                     Some(cfg) => {
                         let t = cfg.correction.thresholds;
                         if let Err(e) = service.set_thresholds(t).await {
@@ -255,10 +272,25 @@ async fn main() {
                     }
                     None => println!("配置已取消"),
                 },
-                "/config" => configure::show(&config),
-                "/help" => print!("{HELP}"),
-                other => println!("未知命令: {other}"),
+                commands::Command::Config => configure::show(&config),
+                other => {
+                    let outcome = commands::execute(
+                        other,
+                        &service,
+                        &config,
+                        &commands::CurrentSession {
+                            id: session_id.clone(),
+                        },
+                    )
+                    .await;
+                    print_outcome(&outcome, &mut session_id, &mut topic);
+                }
             }
+            continue;
+        }
+
+        if session_id.is_none() {
+            println!("请先使用 /topic <话题> 新建会话");
             continue;
         }
 
@@ -271,6 +303,9 @@ async fn main() {
             Ok(s) => s.last_report,
             Err(e) => {
                 eprintln!("打分失败: {e}");
+                if let Err(cancel) = service.cancel_submit().await {
+                    eprintln!("恢复作答状态失败: {cancel}");
+                }
                 continue;
             }
         };
