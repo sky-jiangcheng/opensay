@@ -4,6 +4,9 @@ use crate::command::{CommandSpec, COMMANDS};
 
 /// 输入以 `/` 开头且尚未输入空格时，返回匹配的命令（前缀匹配）。
 pub fn candidates(input: &str) -> Vec<&'static CommandSpec> {
+    if input.contains('\n') {
+        return Vec::new();
+    }
     let query = input.trim();
     if !query.starts_with('/') || query.contains(char::is_whitespace) {
         return Vec::new();
@@ -78,6 +81,7 @@ mod tests {
         assert_eq!(helps.len(), 1);
         assert_eq!(helps[0].name, "/help");
         assert!(candidates("/topic hello").is_empty());
+        assert!(candidates("/help\nmore").is_empty());
         assert!(candidates("hello").is_empty());
     }
 

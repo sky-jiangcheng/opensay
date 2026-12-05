@@ -14,7 +14,8 @@ use crate::command::{self, CommandAction, CommandState, Parsed};
 use crate::editor::{self, EditEvent, LineEditor};
 use crate::init;
 use crate::palette::{self, Palette};
-use crate::terminal::{self, LiveRegion, Tone, UiLine};
+use crate::picker::{self, Item};
+use crate::terminal::{self, LiveRegion, Theme, Tone, UiLine};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -248,6 +249,8 @@ impl Repl {
                 if palette_open {
                     self.palette.clamp(candidates.len());
                     self.palette.up(candidates.len());
+                } else if self.editor.has_newline() {
+                    self.editor.move_up();
                 } else {
                     self.editor.history_prev();
                 }
@@ -258,6 +261,8 @@ impl Repl {
                 if palette_open {
                     self.palette.clamp(candidates.len());
                     self.palette.down(candidates.len());
+                } else if self.editor.has_newline() {
+                    self.editor.move_down();
                 } else {
                     self.editor.history_next();
                 }
@@ -273,7 +278,7 @@ impl Repl {
                 self.draw_idle()?;
                 return Ok(false);
             }
-            KeyCode::Enter => {
+            KeyCode::Enter if !key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) => {
                 if palette_open {
                     self.palette.clamp(candidates.len());
                     if let Some(spec) = self.palette.selected(&candidates) {
@@ -294,7 +299,7 @@ impl Repl {
                 }
                 self.editor.clear();
                 self.palette.reset();
-                return self.dispatch(&text).await;
+                return self.dispatch(text.trim()).await;
             }
             _ => match self.editor.handle_key(key.code, key.modifiers) {
                 EditEvent::Submit => {}
@@ -366,6 +371,14 @@ impl Repl {
                         self.run_configure().await?;
                         return Ok(false);
                     }
+                    CommandAction::PickSession => {
+                        self.pick_session().await?;
+                        return Ok(false);
+                    }
+                    CommandAction::PickTheme => {
+                        self.pick_theme()?;
+                        return Ok(false);
+                    }
                     CommandAction::NewTurn {
                         answer,
                         submit_first,
@@ -380,6 +393,94 @@ impl Repl {
                 Ok(false)
             }
         }
+    }
+
+    async fn pick_session(&mut self) -> io::Result<()> {
+        self.live.clear()?;
+        let sessions = match self.service.list_sessions(50).await {
+            Ok(list) => list,
+            Err(e) => {
+                self.note_error(format!("查询失败: {e}"))?;
+                self.draw_idle()?;
+                return Ok(());
+            }
+        };
+        if sessions.is_empty() {
+            self.note("暂无会话")?;
+            self.draw_idle()?;
+            return Ok(());
+        }
+        let items: Vec<Item> = sessions
+            .iter()
+            .map(|s| {
+                Item::new(s.topic.clone())
+                    .with_detail(format!("{}  ·  {}", s.id, s.started_at))
+            })
+            .collect();
+        let Some(index) = picker::select(
+            &mut self.live,
+            "选择要恢复的会话（↑↓ 选择 · Enter 恢复 · Esc 取消）",
+            &items,
+        )?
+        else {
+            self.note("已取消")?;
+            self.draw_idle()?;
+            return Ok(());
+        };
+        let id = sessions[index].id.clone();
+        let topic = sessions[index].topic.clone();
+        match self.service.restore(id.clone()).await {
+            Ok(restored) => {
+                self.state.topic = topic.clone();
+                self.state.last_answer = None;
+                self.hint = None;
+                self.note(format!(
+                    "已恢复会话 {} · 状态 {} · 话题「{}」",
+                    id,
+                    restored.state.as_str(),
+                    topic
+                ))?;
+            }
+            Err(e) => self.note_error(format!("恢复失败: {e}"))?,
+        }
+        self.sync_snapshot().await;
+        self.draw_idle()
+    }
+
+    fn pick_theme(&mut self) -> io::Result<()> {
+        const THEMES: [Theme; 3] = [Theme::Dark, Theme::Light, Theme::Plain];
+        self.live.clear()?;
+        let current = terminal::theme();
+        let items: Vec<Item> = THEMES
+            .iter()
+            .map(|theme| {
+                let label = if *theme == current {
+                    format!("{}（当前）", theme.as_str())
+                } else {
+                    theme.as_str().to_string()
+                };
+                let detail = match theme {
+                    Theme::Dark => "深色终端 · 青色强调",
+                    Theme::Light => "浅色终端 · 蓝色强调",
+                    Theme::Plain => "无色输出 · 兼容 NO_COLOR / 录屏",
+                };
+                Item::new(label).with_detail(detail)
+            })
+            .collect();
+        if let Some(index) = picker::select(
+            &mut self.live,
+            "选择配色（↑↓ 选择 · Enter 确认 · Esc 取消）",
+            &items,
+        )? {
+            let theme = THEMES[index];
+            terminal::set_theme(theme);
+            if let Err(e) = terminal::save_theme(&self.config_file, theme) {
+                self.note_error(format!("主题保存失败: {e}"))?;
+            } else {
+                self.note(format!("主题已切换为 {}", theme.as_str()))?;
+            }
+        }
+        self.draw_idle()
     }
 
     async fn run_configure(&mut self) -> io::Result<()> {
@@ -403,7 +504,8 @@ impl Repl {
 
     fn start_turn(&mut self, answer: String, submit_first: bool, record_history: bool) {
         if record_history {
-            let _ = self.print_out(vec![(Tone::Plain, format!("> {answer}"))]);
+            let shown = answer.replace('\n', "\n  ");
+            let _ = self.print_out(vec![(Tone::Plain, format!("> {shown}"))]);
             self.editor.push_history(&answer);
             editor::append_history(&self.history_path, &answer);
         }
@@ -659,7 +761,7 @@ impl Repl {
             .map(|s| format!("{}/{}", s.attempts, s.max_attempts))
             .unwrap_or_else(|| "0/0".to_string());
         let mut text = format!(
-            "{provider}/{model} · {state} · 尝试 {attempts} · Enter 提交 · / 命令 · Ctrl+C 退出"
+            "{provider}/{model} · {state} · 尝试 {attempts} · Enter 提交 · Ctrl+J 换行 · / 命令 · Ctrl+C 退出"
         );
         if let Some(hint) = &self.hint {
             text.push_str(" · ");

@@ -7,10 +7,13 @@ use crossterm::{
     cursor::{MoveTo, MoveToColumn, MoveUp, Show},
     event::{DisableBracketedPaste, EnableBracketedPaste},
     execute,
-    style::{Color, ResetColor},
+    style::ResetColor,
     terminal::{self as cterm, Clear, ClearType},
 };
+use std::fs;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Once;
 use unicode_width::UnicodeWidthChar;
 
@@ -20,6 +23,78 @@ pub enum Tone {
     Dim,
     Accent,
     Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Theme {
+    Dark,
+    Light,
+    Plain,
+}
+
+impl Theme {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Theme::Dark => "dark",
+            Theme::Light => "light",
+            Theme::Plain => "plain",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "dark" => Some(Theme::Dark),
+            "light" => Some(Theme::Light),
+            "plain" | "none" | "no-color" => Some(Theme::Plain),
+            _ => None,
+        }
+    }
+}
+
+static THEME: AtomicU8 = AtomicU8::new(0);
+
+pub fn theme() -> Theme {
+    match THEME.load(Ordering::Relaxed) {
+        1 => Theme::Light,
+        2 => Theme::Plain,
+        _ => Theme::Dark,
+    }
+}
+
+pub fn set_theme(theme: Theme) {
+    THEME.store(
+        match theme {
+            Theme::Dark => 0,
+            Theme::Light => 1,
+            Theme::Plain => 2,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+pub fn theme_path(config_file: &Path) -> PathBuf {
+    config_file.with_extension("theme")
+}
+
+/// 启动时初始化主题：`NO_COLOR` 优先降级为无色，其次读取配置文件旁的 theme 文件。
+pub fn init_theme(config_file: &Path) {
+    if std::env::var_os("NO_COLOR").is_some() {
+        set_theme(Theme::Plain);
+        return;
+    }
+    if let Ok(text) = fs::read_to_string(theme_path(config_file)) {
+        if let Some(theme) = Theme::parse(&text) {
+            set_theme(theme);
+        }
+    }
+}
+
+pub fn save_theme(config_file: &Path, theme: Theme) -> io::Result<()> {
+    let path = theme_path(config_file);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, format!("{}\n", theme.as_str()))
 }
 
 #[derive(Debug, Clone)]
@@ -49,6 +124,13 @@ pub fn width() -> usize {
     match cterm::size() {
         Ok((w, _)) if w > 0 => w as usize,
         _ => 80,
+    }
+}
+
+pub fn height() -> usize {
+    match cterm::size() {
+        Ok((_, h)) if h > 0 => h as usize,
+        _ => 24,
     }
 }
 
@@ -93,14 +175,9 @@ pub fn truncate_plain(text: &str, width: usize) -> String {
 }
 
 fn write_tone(out: &mut impl Write, text: &str, tone: Tone) -> io::Result<()> {
-    let color = match tone {
-        Tone::Plain => None,
-        Tone::Dim => Some(Color::DarkGrey),
-        Tone::Accent => Some(Color::Cyan),
-        Tone::Error => Some(Color::Red),
-    };
+    let color = color_code(tone);
     if let Some(color) = color {
-        write!(out, "\x1b[38;5;{}m", color_code(color))?;
+        write!(out, "\x1b[38;5;{color}m")?;
     }
     write!(out, "{text}")?;
     if color.is_some() {
@@ -109,12 +186,15 @@ fn write_tone(out: &mut impl Write, text: &str, tone: Tone) -> io::Result<()> {
     Ok(())
 }
 
-fn color_code(color: Color) -> u8 {
-    match color {
-        Color::DarkGrey => 240,
-        Color::Cyan => 51,
-        Color::Red => 203,
-        _ => 255,
+fn color_code(tone: Tone) -> Option<u8> {
+    match (theme(), tone) {
+        (Theme::Plain, _) | (_, Tone::Plain) => None,
+        (Theme::Dark, Tone::Dim) => Some(240),
+        (Theme::Dark, Tone::Accent) => Some(51),
+        (Theme::Dark, Tone::Error) => Some(203),
+        (Theme::Light, Tone::Dim) => Some(242),
+        (Theme::Light, Tone::Accent) => Some(25),
+        (Theme::Light, Tone::Error) => Some(160),
     }
 }
 
@@ -191,11 +271,7 @@ impl LiveRegion {
         if lines.is_empty() {
             return Ok(());
         }
-        let height = match cterm::size() {
-            Ok((_, h)) if h > 0 => h as usize,
-            _ => 24,
-        };
-        let max_rows = height.saturating_sub(1).max(1);
+        let max_rows = height().saturating_sub(1).max(1);
         let rows = lines.len().min(max_rows);
 
         let mut out = io::stdout().lock();
@@ -260,6 +336,14 @@ mod tests {
     fn wraps_ascii_and_cjk() {
         assert_eq!(wrap_plain("abcdef", 3), vec!["abc", "def"]);
         assert_eq!(wrap_plain("你好世界", 4), vec!["你好", "世界"]);
+    }
+
+    #[test]
+    fn parses_theme_names() {
+        assert_eq!(Theme::parse("dark"), Some(Theme::Dark));
+        assert_eq!(Theme::parse("LIGHT"), Some(Theme::Light));
+        assert_eq!(Theme::parse("plain"), Some(Theme::Plain));
+        assert_eq!(Theme::parse("other"), None);
     }
 
     #[test]

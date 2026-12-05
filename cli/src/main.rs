@@ -12,6 +12,7 @@ mod editor;
 mod init;
 mod line_mode;
 mod palette;
+mod picker;
 mod repl;
 mod terminal;
 
@@ -147,6 +148,7 @@ async fn main() {
         .as_deref()
         .map(PathBuf::from)
         .unwrap_or_else(configure::config_path);
+    terminal::init_theme(&config_file);
 
     let terminal = io::stdin().is_terminal() && io::stdout().is_terminal();
     let interactive = terminal && !args.no_tui;

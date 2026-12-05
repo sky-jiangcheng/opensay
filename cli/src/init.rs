@@ -2,19 +2,14 @@
 //!
 //! 只在 TTY 下使用；非 TTY 仍走 `configure.rs` 的逐行问答。
 
-use crossterm::{
-    cursor::{Hide, Show},
-    event::{self, Event, KeyCode, KeyEventKind},
-    execute,
-    style::ResetColor,
-};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use opensay_core::{
     build_provider_config, ensure_master_key, providers, save_config_file_at, ChatOverride, Config,
 };
-use std::io::{self, Write};
 use std::path::Path;
 
 use crate::editor::{EditEvent, LineEditor};
+use crate::picker::{self, Item};
 use crate::terminal::{self, LiveRegion, Tone, UiLine};
 
 pub fn run_at(base: &Config, path: &Path, region: &mut LiveRegion) -> Option<Config> {
@@ -163,17 +158,9 @@ pub fn run_at(base: &Config, path: &Path, region: &mut LiveRegion) -> Option<Con
 
 fn choose_provider(region: &mut LiveRegion) -> Option<providers::ProviderSpec> {
     let all = providers::default_registry();
-    let mut index = 0usize;
-    let mut stdout = io::stdout();
-    let _ = execute!(stdout, Hide);
-
-    let chosen = loop {
-        let mut lines = vec![UiLine::new(
-            "选择模型供应商（↑↓ 选择 · Enter 确认 · Esc 取消）",
-            Tone::Accent,
-        )];
-        lines.push(UiLine::plain(""));
-        for (i, spec) in all.iter().enumerate() {
+    let items: Vec<Item> = all
+        .iter()
+        .map(|spec| {
             let auth = if spec.api_key_required {
                 "需 Key"
             } else if spec.id == providers::ProviderId::Custom {
@@ -181,48 +168,20 @@ fn choose_provider(region: &mut LiveRegion) -> Option<providers::ProviderSpec> {
             } else {
                 "免 Key"
             };
-            let prefix = if i == index { "❯" } else { " " };
-            let tone = if i == index { Tone::Accent } else { Tone::Dim };
-            lines.push(UiLine::new(
-                format!(
-                    "{prefix} {}. {:<22} {}  — {}",
-                    i + 1,
-                    spec.display_name,
-                    auth,
-                    spec.note
-                ),
-                tone,
-            ));
-            if let Some(url) = spec.base_url {
-                lines.push(UiLine::dim(format!("     {url}")));
-            }
-        }
-        if region.draw(&lines, None).is_err() {
-            let _ = execute!(stdout, Show);
-            return None;
-        }
-
-        match event::read() {
-            Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => match key.code {
-                KeyCode::Up => index = (index + all.len() - 1) % all.len(),
-                KeyCode::Down => index = (index + 1) % all.len(),
-                KeyCode::Enter => break all.get(index).cloned(),
-                KeyCode::Esc | KeyCode::Char('q') => break None,
-                _ => {}
-            },
-            Ok(Event::Resize(_, _)) => {
-                let _ = terminal::clear_screen();
-                region.invalidate();
-            }
-            _ => {}
-        }
-    };
-
-    let _ = region.clear();
-    let _ = execute!(stdout, Show);
-    let _ = execute!(stdout, ResetColor);
-    let _ = stdout.flush();
-    chosen
+            let detail = match spec.base_url {
+                Some(url) => format!("{}  —  {url}", spec.note),
+                None => spec.note.to_string(),
+            };
+            Item::new(format!("{}  ·  {auth}", spec.display_name)).with_detail(detail)
+        })
+        .collect();
+    let index = picker::select(
+        region,
+        "选择模型供应商（↑↓ 选择 · Enter 确认 · Esc 取消）",
+        &items,
+    )
+    .ok()??;
+    all.get(index).cloned()
 }
 
 /// 单行输入。供向导与 REPL 的话题询问复用。
@@ -271,7 +230,7 @@ pub fn prompt_line(
                 match editor.handle_key(key.code, key.modifiers) {
                     EditEvent::Submit => {
                         let _ = region.clear();
-                        return Some(editor.text());
+                        return Some(editor.text().replace('\n', " "));
                     }
                     EditEvent::Cancel => {
                         let _ = region.clear();

@@ -7,7 +7,7 @@ use opensay_app::CoachService;
 use opensay_core::{Config, MachineSnapshot, ScoreReport, Session, Thresholds, TurnRecord, Verdict};
 use std::path::Path;
 
-use crate::terminal::Tone;
+use crate::terminal::{self, Theme, Tone};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -16,6 +16,8 @@ pub enum Command {
     Topic(String),
     Sessions(usize),
     Restore(String),
+    Resume,
+    Theme(Option<String>),
     LowScore { below: Option<u8>, limit: usize },
     Reset,
     Retry,
@@ -69,6 +71,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         takes_args: true,
     },
     CommandSpec {
+        name: "/resume",
+        args: "",
+        desc: "交互选择并恢复最近会话",
+        takes_args: false,
+    },
+    CommandSpec {
         name: "/low",
         args: "[分数] [条数]",
         desc: "错题本：低于分数的轮次",
@@ -110,6 +118,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         desc: "重新运行初始化向导",
         takes_args: false,
     },
+    CommandSpec {
+        name: "/theme",
+        args: "[dark|light|plain]",
+        desc: "切换配色；省略参数时交互选择",
+        takes_args: false,
+    },
 ];
 
 pub const DEFAULT_LIMIT: usize = 20;
@@ -121,6 +135,8 @@ pub enum CommandAction {
     None,
     Quit,
     Configure,
+    PickSession,
+    PickTheme,
     NewTurn { answer: String, submit_first: bool },
 }
 
@@ -141,7 +157,7 @@ pub fn help_text() -> String {
         };
         out.push_str(&format!("  {:<24} {}\n", usage, spec.desc));
     }
-    out.push_str("\n快捷键\n  Enter 提交 · ↑↓ 历史/选择 · Tab 补全 · Esc 中断 · Ctrl+C 退出\n");
+    out.push_str("\n快捷键\n  Enter 提交 · Ctrl+J 换行 · ↑↓ 历史/选择 · Tab 补全 · Esc 中断 · Ctrl+C 退出\n");
     out
 }
 
@@ -181,6 +197,12 @@ pub fn parse(input: &str) -> Option<Parsed> {
             }
             Command::Restore(rest.to_string())
         }
+        "/resume" => Command::Resume,
+        "/theme" => Command::Theme(if rest.is_empty() {
+            None
+        } else {
+            Some(rest.to_string())
+        }),
         "/low" => {
             let mut it = rest.split_whitespace();
             let below = match it.next() {
@@ -319,6 +341,27 @@ pub async fn execute(
                 out.push((Tone::Plain, line.to_string()));
             }
         }
+        Command::Resume => action = CommandAction::PickSession,
+        Command::Theme(name) => match name.as_deref().map(str::trim) {
+            None | Some("") => action = CommandAction::PickTheme,
+            Some(text) => match Theme::parse(text) {
+                Some(theme) => {
+                    terminal::set_theme(theme);
+                    let saved = terminal::save_theme(config_path, theme);
+                    out.push((
+                        Tone::Plain,
+                        format!("主题已切换为 {}", theme.as_str()),
+                    ));
+                    if let Err(e) = saved {
+                        out.push((Tone::Dim, format!("主题保存失败: {e}")));
+                    }
+                }
+                None => out.push((
+                    Tone::Error,
+                    "用法: /theme [dark|light|plain]".to_string(),
+                )),
+            },
+        },
         Command::Configure | Command::Init => action = CommandAction::Configure,
     }
 
@@ -441,6 +484,18 @@ mod tests {
                 below: None,
                 limit: DEFAULT_LIMIT
             }))
+        ));
+        assert!(matches!(
+            parse("/resume"),
+            Some(Parsed::Command(Command::Resume))
+        ));
+        assert!(matches!(
+            parse("/theme"),
+            Some(Parsed::Command(Command::Theme(None)))
+        ));
+        assert!(matches!(
+            parse("/theme light"),
+            Some(Parsed::Command(Command::Theme(Some(t)))) if t == "light"
         ));
     }
 

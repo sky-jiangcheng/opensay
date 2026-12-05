@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crate::command::{self, CommandAction, CommandState};
 use crate::configure;
-use crate::terminal::Tone;
+use crate::terminal::{self, Tone};
 
 fn prompt(label: &str) -> Option<String> {
     print!("{label}");
@@ -103,6 +103,13 @@ pub async fn run(
                     }
                     None => println!("配置已取消"),
                 },
+                CommandAction::PickSession => println!(
+                    "当前模式不支持交互选择；请用 /sessions 查看后 /restore <id>"
+                ),
+                CommandAction::PickTheme => println!(
+                    "当前主题: {}；使用 /theme dark|light|plain 切换",
+                    terminal::theme().as_str()
+                ),
                 CommandAction::NewTurn { answer, submit_first } => {
                     if submit_first {
                         if let Err(e) = service.submit().await {
