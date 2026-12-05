@@ -1006,6 +1006,7 @@ function showWelcome(): void {
   const box = byId('messages');
   box.replaceChildren();
   box.classList.add('welcome-mode');
+  setToolsOpen(true);
   const wrap = el('div', 'welcome');
   wrap.append(el('div', 'welcome-mark', '开'));
   wrap.append(el('h2', undefined, t('welcome.title')));
@@ -1026,8 +1027,10 @@ function showWelcome(): void {
   for (const topic of TEMPLATES.slice(0, 3)) {
     const chip = el('button', 'chip', topic);
     chip.addEventListener('click', () => {
-      byId<HTMLTextAreaElement>('input').value = topic;
-      byId<HTMLTextAreaElement>('input').focus();
+      const input = byId<HTMLTextAreaElement>('input');
+      input.value = topic;
+      input.focus();
+      updateSendState();
     });
     chips.append(chip);
   }
@@ -1044,6 +1047,18 @@ function system(text: string): void {
   box.append(row);
   scrollBottom();
   announce(text);
+}
+
+/** 恢复会话后在对话流内高亮当前待答问题，避免只靠顶部小字。 */
+function currentPromptCard(prompt: string): void {
+  if (!prompt.trim()) return;
+  const box = byId('messages');
+  box.classList.remove('welcome-mode');
+  box.querySelector('.welcome')?.remove();
+  const row = el('div', 'msg msg-prompt');
+  row.append(el('div', 'prompt-label', t('restore.currentPrompt')));
+  row.append(el('div', 'prompt-text', prompt));
+  box.append(row);
 }
 
 function announce(text: string): void {
@@ -1225,6 +1240,11 @@ async function openSession(s: Session): Promise<void> {
     renderGoal();
     renderTimeline();
     system(t('restore.done', { topic: s.topic, round: snapshot.round }));
+    if (mode !== 'free' && snapshot.state !== 'turn_complete') {
+      const prompt = snapshot.prompt.trim() || s.topic.trim();
+      if (prompt) currentPromptCard(prompt);
+    }
+    scrollBottom();
   } catch (e) {
     system(t('restore.failed', { msg: errorMessage(e) }));
   } finally {
@@ -1795,7 +1815,7 @@ async function refreshProgress(): Promise<void> {
       progressStat(
         t('progress.passRate'),
         `${Math.round((passed / data.scores.length) * 100)}%`,
-        t('progress.passHint', { score: confirm }),
+        t('progress.passHint', { score: confirm, passed, total: data.scores.length }),
       ),
     );
     body.append(stats);
@@ -2275,8 +2295,8 @@ async function boot(): Promise<void> {
   setLang(loadLang());
   applyTheme();
   mountShell();
-  applyTheme();
   applyI18n();
+  applyTheme();
   sortMode = loadSortMode();
   byId<HTMLSelectElement>('session-sort').value = sortMode;
   const storedSide = localStorage.getItem('opensay.sidebarCollapsed');
