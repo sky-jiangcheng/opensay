@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布 tag（如 v0.1.0）；留空则使用 src-tauri/tauri.conf.json 中的版本'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    name: Build & Release (${{ matrix.name }})
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (universal)
+            platform: macos-latest
+            args: --target universal-apple-darwin --config .github/tauri-build.ci.json
+          - name: Linux
+            platform: ubuntu-22.04
+            args: --bundles deb,appimage --config .github/tauri-build.ci.json
+          - name: Windows
+            platform: windows-latest
+            args: --config .github/tauri-build.ci.json
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 版本号唯一来源是 tauri.conf.json；tag 必须与之一致，避免 release 与安装包版本错位。
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            if [ -z "$TAG" ]; then TAG="v$VERSION"; fi
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "$TAG" in
+            "v$VERSION") PRERELEASE=false ;;
+            "v$VERSION"-*) PRERELEASE=true ;;
+            *)
+              echo "::error::tag $TAG 与 src-tauri/tauri.conf.json 的版本 $VERSION 不一致；请先更新版本号再打 tag"
+              exit 1
+              ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # macOS 通用包需要同时安装两种架构；其他平台留空。
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.platform }}
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            xdg-utils \
+            libssl-dev
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+
+      # 前端先独立构建；CI 配置会跳过 beforeBuildCommand，避免工作目录歧义。
+      - name: Build frontend
+        run: npm --prefix frontend run build
+
+      - name: Install Tauri CLI
+        run: npm install --global @tauri-apps/cli@^2
+
+      - name: Build & publish
+        id: publish
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 可选：macOS 签名 / 公证。在仓库 Secrets 配置后取消注释。
+          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          # APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          # APPLE_ID: ${{ secrets.APPLE_ID }}
+          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          tauriScript: tauri
+          args: ${{ matrix.args }}
+          tagName: ${{ steps.meta.outputs.tag }}
+          releaseName: 'OpenSay ${{ steps.meta.outputs.tag }}'
+          releaseDraft: false
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generateReleaseNotes: true
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: false
+          retryAttempts: 2
+          releaseBody: |
+            ## 下载安装包
+
+            在下方 **Assets** 中选择对应平台的安装包：
+
+            | 平台 | 安装包 |
+            | --- | --- |
+            | macOS（Apple Silicon / Intel） | `*.dmg`（universal） |
+            | Windows | `*.msi` 或 `*-setup.exe` |
+            | Linux | `*.AppImage` 或 `*.deb` |
+
+            安装提示：
+
+            - macOS 未签名版本首次打开需右键选择「打开」，或执行 `xattr -cr /Applications/OpenSay.app`。
+            - Windows 未签名版本可能被 SmartScreen 拦截，点击「更多信息 → 仍要运行」。
+            - Linux AppImage 需先 `chmod +x OpenSay*.AppImage`。
+
+      - name: Release summary
+        if: always()
+        shell: bash
+        run: |
+          echo "### ${{ matrix.name }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Release: ${{ steps.publish.outputs.releaseHtmlUrl }}" >> "$GITHUB_STEP_SUMMARY"

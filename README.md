@@ -87,6 +87,19 @@ opensay --no-tui                      # 轻量行模式（管道/CI 自动使用
 
 脚本会自动安装 tauri-cli（首次）与前端依赖。macOS 需 Xcode 命令行工具；Linux 需 webkit2gtk 等系统库（脚本内有提示）。若 macOS 上 tauri 的 dmg 脚本与新版 hdiutil 不兼容，脚本会自动回退到 hdiutil 生成 dmg。
 
+### 发版（GitHub Releases）
+
+```bash
+# 1. 更新 src-tauri/tauri.conf.json 的 version
+# 2. 提交后打 tag 并推送
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+推送 `v*` tag 后，[release.yml](.github/workflows/release.yml) 会在 macOS / Windows / Linux 上并行构建，自动创建 GitHub Release，并把 dmg、msi / setup.exe、AppImage / deb 挂到 Release 的 Assets，下载链接即发布页中的安装包列表。也可以在 Actions 页面手动触发 `Release` 工作流并填写 tag。
+
+安装包默认未签名：macOS 首次打开需右键「打开」或执行 `xattr -cr`；Windows SmartScreen 需选择「仍要运行」；Linux AppImage 需 `chmod +x`。如需 macOS 签名/公证，在仓库 Secrets 配置 Apple 证书与账号信息，并在 workflow 构建步骤中启用对应环境变量。
+
 界面为经典对话布局，视觉参考 Agnes Code 的取向：深色低饱和、弱化边框，靠留白与层级建立结构。
 
 - **左侧栏**：品牌与版本、新对话（⌘T）、对话记录 / 练习轨迹 / 模型设置三个入口；会话按「今天 / 昨天 / 日期」分组，底部是使用者信息与当前数据边界提示。
