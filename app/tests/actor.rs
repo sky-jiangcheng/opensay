@@ -53,6 +53,30 @@ async fn mistakes_include_topic_and_last_score() {
 }
 
 #[tokio::test]
+async fn progress_overview_aggregates_recent_sessions() {
+    let coach = handle();
+    let service =
+        opensay_app::CoachService::new(opensay_model::OpenAiClient::new().unwrap(), coach.clone());
+
+    for (topic, total) in [("First topic", 60u8), ("Second topic", 90u8)] {
+        coach
+            .start_session(topic.to_string(), "1.0.0".to_string())
+            .await
+            .unwrap();
+        coach.submit().await.unwrap();
+        coach.apply_score(report(total), meta()).await.unwrap();
+    }
+
+    let overview = service.progress_overview(50).await.unwrap();
+    assert_eq!(overview.sessions, 2);
+    assert_eq!(overview.turns, 2);
+    assert_eq!(overview.scores.len(), 2);
+    let totals: Vec<u8> = overview.scores.iter().map(|s| s.total).collect();
+    assert!(totals.contains(&60) && totals.contains(&90));
+    assert_eq!(overview.scores[0].dimensions[0].name, "语法");
+}
+
+#[tokio::test]
 async fn full_turn_through_actor() {
     let coach = handle();
     assert_eq!(coach.snapshot().await.unwrap().state, PracticeState::Idle);

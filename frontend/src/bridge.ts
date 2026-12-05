@@ -4,7 +4,13 @@
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Config, ProviderId } from './types/config';
+import type {
+  AsrEngine,
+  Config,
+  Persona,
+  ProviderId,
+  TtsEngine,
+} from './types/config';
 import type {
   AsrResult,
   ChatMessage,
@@ -12,6 +18,7 @@ import type {
   LanStatus,
   MachineSnapshot,
   MistakeItem,
+  ProgressOverview,
   Session,
   SessionExport,
   SessionFilter,
@@ -99,6 +106,21 @@ export const api = {
     chatModelId?: string | null;
     chatTemperature?: number | null;
   }) => call<Config>('configure_provider', args),
+
+  savePreferences: (args: {
+    persona: Persona;
+    confirmScore: number;
+    autoPassScore: number;
+    maxAttempts: number;
+    ttsEnabled: boolean;
+    ttsEngine: TtsEngine;
+    asrEnabled: boolean;
+    asrEngine: AsrEngine;
+    asrLanguage?: string | null;
+  }) => call<Config>('save_preferences', args),
+
+  progressOverview: (limit = 200) =>
+    call<ProgressOverview>('progress_overview', { limit }),
 
   speak: (text: string) => call<void>('tts_speak', { text }),
 

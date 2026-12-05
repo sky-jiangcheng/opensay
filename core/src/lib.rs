@@ -37,8 +37,8 @@ pub use prompt::{
 pub use providers::{lookup, lookup_str, ProviderId, ProviderOverride, ProviderSpec};
 pub use scoring::{parse_report, DimensionScore, ScoreReport, ScoringError, Verdict};
 pub use session::{
-    Id, MessageRecord, MistakeItem, RepoError, ScoreRecord, Session, SessionFilter, SessionHistory,
-    SessionRepo, SessionSort, TurnRecord,
+    Id, MessageRecord, MistakeItem, ProgressOverview, ProgressScore, RepoError, ScoreRecord,
+    Session, SessionFilter, SessionHistory, SessionRepo, SessionSort, TurnRecord,
 };
 pub use state::{
     MachineSnapshot, PracticeAction, PracticeMachine, PracticeState, StateError, Transition,

@@ -6,8 +6,9 @@ use opensay_app::CoachService;
 use opensay_core::{
     build_provider_config, ensure_master_key, expand_tilde, AsrEngine, AsrError, AsrResult,
     AsrTranscriber, ChatOverride, CoachError, Config, ErrorPayload, Language, MachineSnapshot,
-    MistakeItem, ProviderId, ScoreReport, Session, SessionExport, SessionFilter, SessionHistory,
-    SessionSort, TtsEngine, TtsRequest, TtsSynthesizer, TurnRecord,
+    MistakeItem, Persona, ProgressOverview, ProviderId, ScoreReport, Session, SessionExport,
+    SessionFilter, SessionHistory, SessionSort, Thresholds, TtsEngine, TtsRequest, TtsSynthesizer,
+    TurnRecord,
 };
 use opensay_model::{ChatMessage, HttpAsrEngine, HttpTtsEngine};
 use tauri::State;
@@ -45,6 +46,63 @@ pub async fn save_config(state: State<'_, AppState>, config: Config) -> Result<(
     }
     state.service.set_thresholds(thresholds).await?;
     Ok(())
+}
+
+/// 桌面设置里的练习策略与语音选项；只改这些字段，模型配置保持不动。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn save_preferences(
+    state: State<'_, AppState>,
+    persona: Persona,
+    confirm_score: u8,
+    auto_pass_score: u8,
+    max_attempts: u32,
+    tts_enabled: bool,
+    tts_engine: TtsEngine,
+    asr_enabled: bool,
+    asr_engine: AsrEngine,
+    asr_language: Option<String>,
+) -> Result<Config, ErrorPayload> {
+    let mut config = {
+        let slot = state.config.lock().map_err(lock_err)?;
+        slot.clone()
+    };
+    config.app.persona = persona;
+    config.correction.persona = Some(persona);
+    config.correction.thresholds = Thresholds {
+        confirm_score,
+        auto_pass_score,
+        max_attempts,
+    };
+    config.tts.enabled = tts_enabled;
+    config.tts.engine = tts_engine;
+    config.asr.enabled = asr_enabled;
+    config.asr.engine = asr_engine;
+    config.asr.language = asr_language
+        .map(|lang| lang.trim().to_string())
+        .filter(|lang| !lang.is_empty());
+    config.validate()?;
+
+    opensay_core::save_config_file(&config).map_err(CoachError::from)?;
+    let thresholds = config.correction.thresholds;
+    {
+        let mut slot = state.config.lock().map_err(lock_err)?;
+        *slot = config.clone();
+    }
+    state.service.set_thresholds(thresholds).await?;
+    Ok(config)
+}
+
+/// 长期进步数据：跨会话汇总打分，供桌面端趋势视图使用。
+#[tauri::command]
+pub async fn progress_overview(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<ProgressOverview, ErrorPayload> {
+    Ok(state
+        .service
+        .progress_overview(limit.unwrap_or(200))
+        .await?)
 }
 
 #[tauri::command]
@@ -416,6 +474,9 @@ pub fn tts_speak(
     use tauri::Emitter;
 
     let config = state.config.lock().map_err(lock_err)?;
+    if !config.tts.enabled {
+        return Err(CoachError::Internal("朗读已在设置中关闭".to_string()).into());
+    }
     let tts_cfg = config.tts.clone();
     let request = TtsRequest {
         text,
