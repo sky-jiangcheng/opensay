@@ -63,19 +63,22 @@ opensay/
 
 ## 安装与运行
 
-### CLI（opencode 风格全屏 TUI）
+### CLI（Claude Code 风格内联 REPL）
 
 ```bash
 ./scripts/install-cli.sh              # 一键安装到 ~/.local/bin
-opensay                               # 首次运行引导配置三方 provider
+opensay                               # 首次运行进入箭头选择 + 掩码密钥向导
+opensay init                          # 重新运行配置向导
 opensay --topic "Describe your weekend"
 opensay --no-tui                      # 轻量行模式（管道/CI 自动使用）
 ./scripts/install-cli.sh --uninstall  # 卸载
 ```
 
-- TTY 下默认全屏 TUI：Enter 提交、↑↓/PgUp/PgDn 滚动、Esc 退出。
-- 对话式配置：选供应商（内置 8 家预设）→ 填模型名与 API Key → 加密落盘到 `~/.config/opensay/config.json`。主密钥自动生成并保存到 `~/.config/opensay/master.key`（权限 600），也可用 `OPENSAY_MASTER_KEY` 覆盖。
-- 轻量模式命令：`/quit` `/sessions` `/topic` `/restore` `/configure` `/config` `/help`。
+- TTY 下使用**内联滚动**界面：历史消息进入终端 scrollback，底部固定输入区与状态行，不占用 alternate screen。
+- 输入 `/` 弹出命令面板：↑↓ 选择、Tab 补全、Enter 执行；↑↓ 在空闲时浏览历史；Esc 中断进行中的模型调用；空输入连按两次 Ctrl+C 退出。
+- 打分失败或中断后可用 `/retry` 只重跑打分，或 `/reset` 放弃本轮；直接输入新回答会自动重置未完成的打分。
+- 对话式初始化：↑↓ 选择供应商（内置 8 家预设）→ 掩码输入 API Key → 校验后加密落盘到 `~/.config/opensay/config.json`。主密钥自动生成到 `~/.config/opensay/master.key`（权限 600），也可用 `OPENSAY_MASTER_KEY` 覆盖。
+- 命令：`/help` `/quit` `/topic` `/sessions` `/restore` `/low` `/retry` `/reset` `/status` `/config` `/configure` `/init`。
 
 ### 桌面 App（Tauri v2 · macOS / Windows / Linux）
 
@@ -113,7 +116,7 @@ cd model && cargo test --offline   # 34 个测试：23 单元 + 11 集成（含�
 cd store && cargo test --offline   #  6 个测试：落库 / 恢复 / 错题本
 cd app   && cargo test --offline   #  9 个测试：Actor 串行、恢复、阈值更新、密钥加解密往返、落库回滚
 cd eval  && cargo test --offline   #  9 个测试：统计量、方差识别、期望判定
-cd cli   && cargo test --offline   # CLI 无单测，cargo build 验证
+cd cli   && cargo test --offline   # 13 个测试：命令解析、输入编辑/历史、命令面板、折行
 ```
 
 ## 模型接入（双模型 + 供应商预设）

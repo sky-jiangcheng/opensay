@@ -96,9 +96,9 @@ fn configure_chat(model_id: &str, temperature: f32) -> Option<ChatOverride> {
     })
 }
 
-/// 运行向导，返回新配置。`base` 是被修改的基准配置（保留阈值、语音、存储路径等）。
-/// 取消返回 None。
-pub fn run(base: &Config) -> Option<Config> {
+/// 运行向导，返回新配置。`base` 是被修改的基准配置（保留阈值、语音、存储路径等），
+/// `path` 是保存位置（与 `--config` 加载的是同一份）。取消返回 None。
+pub fn run(base: &Config, path: &std::path::Path) -> Option<Config> {
     println!("=== OpenSay provider 配置 ===\n");
 
     let spec = choose_provider()?;
@@ -166,7 +166,7 @@ pub fn run(base: &Config) -> Option<Config> {
         }
     };
 
-    let path = match opensay_core::save_config_file(&config) {
+    let path = match opensay_core::save_config_file_at(&config, path) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("写入配置失败：{e}");
@@ -185,8 +185,7 @@ fn describe_config_error(e: &ConfigError) -> String {
 }
 
 /// 启动时若配置不存在，引导用户配置。返回 None 表示用户取消。
-pub fn ensure_config() -> Option<Config> {
-    let path = config_path();
+pub fn ensure_config(base: &Config, path: &std::path::Path) -> Option<Config> {
     if path.exists() {
         return None;
     }
@@ -197,18 +196,40 @@ pub fn ensure_config() -> Option<Config> {
     if answer.eq_ignore_ascii_case("n") {
         return None;
     }
-    run(&Config::default())
+    run(base, path)
 }
 
-/// 打印当前配置概览（不显示密钥）。
-pub fn show(config: &Config) {
-    println!("配置文件：{}", config_path().display());
-    println!("  provider : {:?}", config.model.provider);
-    println!("  打分模型 : {}", config.model.model_id);
-    println!("  base_url : {:?}", config.model.base_url);
-    println!("  API Key  : {}", if config.model.api_key.is_some() { "已加密保存" } else { "未设置" });
+/// 配置概览文本（不显示密钥）。供行模式与全屏 REPL 共用。
+pub fn summary(config: &Config, path: &std::path::Path) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(out, "配置文件：{}", path.display());
+    let provider = config
+        .model
+        .provider
+        .map(|p| p.as_str())
+        .unwrap_or("(未指定)");
+    let _ = writeln!(out, "  provider : {provider}");
+    let _ = writeln!(out, "  打分模型 : {}", config.model.model_id);
+    let _ = writeln!(
+        out,
+        "  base_url : {}",
+        config.model.base_url.as_deref().unwrap_or("(供应商预设)")
+    );
+    let _ = writeln!(
+        out,
+        "  API Key  : {}",
+        if config.model.api_key.is_some() {
+            "已加密保存"
+        } else {
+            "未设置"
+        }
+    );
     if let Some(chat) = &config.model.chat {
-        println!("  对话模型 : {:?}", chat.model_id);
+        if let Some(model) = &chat.model_id {
+            let _ = writeln!(out, "  对话模型 : {model}");
+        }
     }
-    println!("  数据库   : {}", config.persistence.db_path);
+    let _ = writeln!(out, "  数据库   : {}", config.persistence.db_path);
+    out
 }
