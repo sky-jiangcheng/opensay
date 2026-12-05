@@ -36,7 +36,10 @@ fn ensure_master_key() -> String {
         save_master_key(&input);
         input
     };
-    println!("主密钥已保存到 {}（权限 600）", opensay_core::master_key_path().display());
+    println!(
+        "主密钥已保存到 {}（权限 600）",
+        opensay_core::master_key_path().display()
+    );
     key
 }
 
@@ -51,7 +54,13 @@ fn choose_provider() -> Option<&'static providers::ProviderSpec> {
         } else {
             "免 Key"
         };
-        println!("  {}. {:<22} {}  — {}", i + 1, spec.display_name, auth, spec.note);
+        println!(
+            "  {}. {:<22} {}  — {}",
+            i + 1,
+            spec.display_name,
+            auth,
+            spec.note
+        );
         if let Some(url) = spec.base_url {
             println!("     {}", url);
         }
@@ -77,7 +86,11 @@ fn choose_provider() -> Option<&'static providers::ProviderSpec> {
 
 fn ask(prompt: &str, default: &str) -> String {
     let input = read_line(&format!("{prompt}（默认 {default}）> ")).unwrap_or_default();
-    if input.is_empty() { default.to_string() } else { input }
+    if input.is_empty() {
+        default.to_string()
+    } else {
+        input
+    }
 }
 
 fn configure_chat(model_id: &str, temperature: f32) -> Option<ChatOverride> {
@@ -90,15 +103,20 @@ fn configure_chat(model_id: &str, temperature: f32) -> Option<ChatOverride> {
         .parse()
         .unwrap_or(temperature);
     Some(ChatOverride {
-        model_id: if chat_id == model_id { None } else { Some(chat_id) },
+        model_id: if chat_id == model_id {
+            None
+        } else {
+            Some(chat_id)
+        },
         temperature: Some(temp),
         ..Default::default()
     })
 }
 
-/// 运行向导，返回新配置。`base` 是被修改的基准配置（保留阈值、语音、存储路径等）。
+/// 运行向导，返回新配置。`base` 是被修改的基准配置（保留阈值、语音、存储路径等），
+/// `path` 是保存位置（`--config` 指定时与启动加载的是同一份）。
 /// 取消返回 None。
-pub fn run(base: &Config) -> Option<Config> {
+pub fn run(base: &Config, path: &std::path::Path) -> Option<Config> {
     println!("=== OpenSay provider 配置 ===\n");
 
     let spec = choose_provider()?;
@@ -166,7 +184,7 @@ pub fn run(base: &Config) -> Option<Config> {
         }
     };
 
-    let path = match opensay_core::save_config_file(&config) {
+    let path = match opensay_core::save_config_file_at(&config, path) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("写入配置失败：{e}");
@@ -175,8 +193,14 @@ pub fn run(base: &Config) -> Option<Config> {
     };
 
     println!("\n✓ 配置已保存到 {}", path.display());
-    println!("  供应商：{}  打分模型：{}", spec.display_name, config.model.model_id);
-    println!("  密钥已加密落盘，主密钥保存在 {}，运行时自动读取", opensay_core::master_key_path().display());
+    println!(
+        "  供应商：{}  打分模型：{}",
+        spec.display_name, config.model.model_id
+    );
+    println!(
+        "  密钥已加密落盘，主密钥保存在 {}，运行时自动读取",
+        opensay_core::master_key_path().display()
+    );
     Some(config)
 }
 
@@ -197,18 +221,43 @@ pub fn ensure_config() -> Option<Config> {
     if answer.eq_ignore_ascii_case("n") {
         return None;
     }
-    run(&Config::default())
+    run(&Config::default(), &path)
+}
+
+/// 配置概览文本（不显示密钥）。供行模式与全屏 TUI 共用。
+pub fn summary(config: &Config, path: &std::path::Path) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(out, "配置文件：{}", path.display());
+    let provider = config
+        .model
+        .provider
+        .map(|p| p.as_str())
+        .unwrap_or("(未指定)");
+    let _ = writeln!(out, "  provider : {provider}");
+    let _ = writeln!(out, "  打分模型 : {}", config.model.model_id);
+    let _ = writeln!(
+        out,
+        "  base_url : {}",
+        config.model.base_url.as_deref().unwrap_or("(供应商预设)")
+    );
+    let _ = writeln!(
+        out,
+        "  API Key  : {}",
+        if config.model.api_key.is_some() {
+            "已加密保存"
+        } else {
+            "未设置"
+        }
+    );
+    if let Some(chat) = &config.model.chat {
+        let _ = writeln!(out, "  对话模型 : {:?}", chat.model_id);
+    }
+    let _ = writeln!(out, "  数据库   : {}", config.persistence.db_path);
+    out
 }
 
 /// 打印当前配置概览（不显示密钥）。
-pub fn show(config: &Config) {
-    println!("配置文件：{}", config_path().display());
-    println!("  provider : {:?}", config.model.provider);
-    println!("  打分模型 : {}", config.model.model_id);
-    println!("  base_url : {:?}", config.model.base_url);
-    println!("  API Key  : {}", if config.model.api_key.is_some() { "已加密保存" } else { "未设置" });
-    if let Some(chat) = &config.model.chat {
-        println!("  对话模型 : {:?}", chat.model_id);
-    }
-    println!("  数据库   : {}", config.persistence.db_path);
+pub fn show(config: &Config, path: &std::path::Path) {
+    print!("{}", summary(config, path));
 }

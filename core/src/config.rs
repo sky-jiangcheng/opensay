@@ -124,14 +124,18 @@ pub fn save_master_key(key: &str) {
 
 /// 把配置写到默认路径（CLI 与桌面端共用同一份）。
 pub fn save_config_file(config: &Config) -> Result<PathBuf, ConfigError> {
-    let path = config_path();
+    save_config_file_at(config, &config_path())
+}
+
+/// 写入指定路径，供 `--config` 等自定义位置使用；权限与默认路径一致（0600）。
+pub fn save_config_file_at(config: &Config, path: &Path) -> Result<PathBuf, ConfigError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&path, config.to_pretty_json()?)?;
+    std::fs::write(path, config.to_pretty_json()?)?;
     // 配置文件里含 API Key 密文，权限与 master.key 保持一致（0600）。
-    set_private(&path);
-    Ok(path)
+    set_private(path);
+    Ok(path.to_path_buf())
 }
 
 /// 在 `base` 之上更换模型供应商，其余配置（语音、纠正策略、持久化）原样保留。

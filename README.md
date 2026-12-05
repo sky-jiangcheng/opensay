@@ -73,9 +73,10 @@ opensay --no-tui                      # 轻量行模式（管道/CI 自动使用
 ./scripts/install-cli.sh --uninstall  # 卸载
 ```
 
-- TTY 下默认全屏 TUI：Enter 提交、↑↓/PgUp/PgDn 滚动、Esc 退出。
+- TTY 下默认全屏 TUI：Enter 提交、↑↓/PgUp/PgDn 滚动、`/help` 查看斜杠命令、Esc 退出。
 - 对话式配置：选供应商（内置 8 家预设）→ 填模型名与 API Key → 加密落盘到 `~/.config/opensay/config.json`。主密钥自动生成并保存到 `~/.config/opensay/master.key`（权限 600），也可用 `OPENSAY_MASTER_KEY` 覆盖。
-- 轻量模式命令：`/quit` `/sessions` `/topic` `/restore` `/configure` `/config` `/help`。
+- 斜杠命令（TUI 与轻量模式一致）：`/help` `/quit` `/topic` `/sessions` `/restore` `/low` `/retry` `/reset` `/status` `/configure` `/config`。
+- 打分失败会停在待打分状态，用 `/retry` 重试或 `/reset` 放弃本轮，不会卡死。
 
 ### 桌面 App（Tauri v2 · macOS / Windows / Linux）
 
@@ -113,7 +114,7 @@ cd model && cargo test --offline   # 34 个测试：23 单元 + 11 集成（含�
 cd store && cargo test --offline   #  6 个测试：落库 / 恢复 / 错题本
 cd app   && cargo test --offline   #  9 个测试：Actor 串行、恢复、阈值更新、密钥加解密往返、落库回滚
 cd eval  && cargo test --offline   #  9 个测试：统计量、方差识别、期望判定
-cd cli   && cargo test --offline   # CLI 无单测，cargo build 验证
+cd cli   && cargo test --offline   #  3 个单测：斜杠命令解析；cargo build 验证全屏 TUI
 ```
 
 ## 模型接入（双模型 + 供应商预设）
