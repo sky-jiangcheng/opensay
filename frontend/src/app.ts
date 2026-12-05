@@ -140,7 +140,7 @@ function mountShell(): void {
         <div class="side-brand">
           <span class="brand-mark">开</span>
           <span class="brand-name">OpenSay</span>
-          <span class="brand-ver">v0.1</span>
+          <span class="brand-ver">v0.3.0</span>
           <div class="side-icons">
             <button class="side-btn" id="btn-collapse" title="收起侧栏" aria-label="收起侧栏" aria-expanded="true">▤</button>
           </div>

@@ -2,7 +2,7 @@
 
 > **简体中文** · [English](ARCHITECTURE.md)
 
-> 状态：v0.2.0 as-built（Phase 0–3 已落地）+ 目标架构（to-be）。
+> 状态：v0.3.0 as-built（Phase 0–3 已落地）+ 目标架构（to-be）。
 > 本文描述**为什么这样分层**、**关键决策**与**迁移过程**。实现细节见 [`README.zh-CN.md`](../README.zh-CN.md) / [`FEATURES.md`](FEATURES.zh-CN.md)。
 
 ---
@@ -78,7 +78,7 @@ opensay-app：CoachService + CoachActor（mpsc 串行）
 
 **理由**：状态机不关心输入来自键盘还是麦克风。这个抽象如果现在不守住，后期接 ASR 要重写时序。
 
-**现状（v0.2.0）**：已按此落地——浏览器识别与 `asr_transcribe` 只产出文本并回填输入框，`submit_answer` 仍是唯一入口。
+**现状（v0.3.0）**：已按此落地——浏览器识别与 `asr_transcribe` 只产出文本并回填输入框，`submit_answer` 仍是唯一入口。
 
 ---
 
@@ -110,9 +110,9 @@ opensay-app：CoachService + CoachActor（mpsc 串行）
 
 ---
 
-## 4. 目标架构（v0.2.0 已落地）
+## 4. 目标架构（v0.3.0 已落地）
 
-> 以下为设计蓝图，v0.2.0 已按此实现；保留用于解释「为什么这样分层」。与代码不一致处，以代码为准。
+> 以下为设计蓝图，v0.3.0 已按此实现；保留用于解释「为什么这样分层」。与代码不一致处，以代码为准。
 
 ### 4.1 六边形 + Actor
 

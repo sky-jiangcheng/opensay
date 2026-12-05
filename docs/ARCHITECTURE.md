@@ -2,7 +2,7 @@
 
 > **English** · [简体中文](ARCHITECTURE.zh-CN.md)
 
-> Status: v0.2.0 as-built (Phases 0–3 landed) + target architecture (to-be).
+> Status: v0.3.0 as-built (Phases 0–3 landed) + target architecture (to-be).
 > This document describes **why it is layered this way**, the **key decisions**, and the **migration process**. Implementation details are in [`README.md`](../README.md) / [`FEATURES.md`](FEATURES.md).
 
 ---
@@ -78,7 +78,7 @@ opensay-app: CoachService + CoachActor (mpsc serialization)
 
 **Rationale**: The state machine doesn't care whether input comes from the keyboard or the microphone. If this abstraction isn't upheld now, wiring ASR later would require rewriting the timing.
 
-**Current state (v0.2.0)**: Landed this way — browser recognition and `asr_transcribe` only produce text and fill the input box; `submit_answer` remains the only entry point.
+**Current state (v0.3.0)**: Landed this way — browser recognition and `asr_transcribe` only produce text and fill the input box; `submit_answer` remains the only entry point.
 
 ---
 
@@ -110,9 +110,9 @@ A 4-dimension rubric, a 0–100 score, and the requirement that repeated scoring
 
 ---
 
-## 4. Target Architecture (landed in v0.2.0)
+## 4. Target Architecture (landed in v0.3.0)
 
-> The following is the design blueprint; v0.2.0 implements it this way. It is kept to explain "why it is layered this way". Where it differs from the code, the code is authoritative.
+> The following is the design blueprint; v0.3.0 implements it this way. It is kept to explain "why it is layered this way". Where it differs from the code, the code is authoritative.
 
 ### 4.1 Hexagonal + Actor
 

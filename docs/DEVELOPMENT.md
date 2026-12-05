@@ -170,8 +170,8 @@ The single source of truth for the version number is `src-tauri/tauri.conf.json`
 ```bash
 # 1. Update the version in src-tauri/tauri.conf.json
 # 2. Commit, then tag and push
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 After pushing a `v*` tag, [release.yml](../.github/workflows/release.yml) runs in parallel on macOS / Windows / Linux:

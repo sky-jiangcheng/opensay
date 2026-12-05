@@ -170,8 +170,8 @@ python3 scripts/measure_scoring.py \
 ```bash
 # 1. 更新 src-tauri/tauri.conf.json 的 version
 # 2. 提交后打 tag 并推送
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 推送 `v*` tag 后，[release.yml](../.github/workflows/release.yml) 会在 macOS / Windows / Linux 上并行：
