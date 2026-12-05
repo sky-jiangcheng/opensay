@@ -52,6 +52,9 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      - name: Check CLI / App parity
+        run: node scripts/check-parity.mjs
+
       # 版本号唯一来源是 tauri.conf.json；tag 必须与之一致，避免 release 与安装包版本错位。
       - name: Resolve release tag
         id: meta

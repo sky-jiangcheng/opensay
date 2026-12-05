@@ -123,10 +123,11 @@ git push origin v0.1.0
 ```bash
 cd core  && cargo test --offline   # 72 个测试：67 单元 + 5 集成（含主密钥熵源/0600/状态机回滚）
 cd model && cargo test --offline   # 34 个测试：23 单元 + 11 集成（含重试、流式降级、TTS/ASR、连接池、真实 HTTP 往返）
-cd store && cargo test --offline   #  6 个测试：落库 / 恢复 / 错题本
-cd app   && cargo test --offline   # 11 个测试：Actor 串行、恢复、轮次/消息重建、失败撤销、阈值更新、落库回滚
+cd store && cargo test --offline   # 21 个测试：落库 / 恢复 / 搜索 / 排序 / 置顶 / 错题本筛选
+cd app   && cargo test --offline   # 22 个测试：Actor 串行、会话管理、错题本、失败撤销、落库回滚
 cd eval  && cargo test --offline   #  9 个测试：统计量、方差识别、期望判定
-cd cli   && cargo test --offline   # CLI 无单测，cargo build 验证
+cd cli   && cargo test --offline   # 12 个测试：会话命令解析、列表/历史/轨迹渲染
+node scripts/check-parity.mjs      # CLI / App 功能对齐检查（13 项能力，三端覆盖）
 ```
 
 ## 模型接入（双模型 + 供应商预设）
