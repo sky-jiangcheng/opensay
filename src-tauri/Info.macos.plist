@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>OpenSay uses the microphone to transcribe your spoken English answers for speaking practice. Audio is processed locally or sent to your configured speech-to-text provider only when you start recording.</string>
+  <key>CFBundleIconName</key>
+  <string>AppIcon</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon.icns</string>
+</dict>
+</plist>

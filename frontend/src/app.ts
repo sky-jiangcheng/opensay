@@ -1,7 +1,7 @@
 /**
  * OpenSay 桌面聊天界面。
  *
- * 布局参考 Agnes Code：左侧分组导航 + 中间对话流 + 底部输入区，
+ * 布局采用「导航轨 + 对话画布 + 底部输入区」，
  * 顶部可切「对话 / 轨迹」两个视图。
  * 业务规则不在这里：打分/判定/落库全在 Rust core，UI 只负责呈现与调用命令。
  */
@@ -9,6 +9,8 @@ import { createBrowserAsr } from './asr/browser';
 import { blobToBase64, startRecording, type Recorder } from './asr/recorder';
 import { ApiError, api, desktopReady, onToken, onTts } from './bridge';
 import { applyI18n, getLang, loadLang, setLang, t, type Lang } from './i18n';
+import { brandMark } from './brand';
+import { icon, setIcon } from './icons';
 import { verdictOf } from './state/scoring';
 import { createBrowserTts } from './tts/browser';
 import type { AsrEngine, Config, Persona, ProviderId, TtsEngine } from './types/config';
@@ -180,6 +182,14 @@ function byId<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 
+function iconLabelButton(className: string, name: Parameters<typeof icon>[0], label: string): HTMLButtonElement {
+  const button = el('button', className);
+  button.type = 'button';
+  setIcon(button, name);
+  button.append(el('span', undefined, label));
+  return button;
+}
+
 function clock(): string {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -206,27 +216,33 @@ function mountShell(): void {
   byId('app').innerHTML = `
     <div class="shell">
       <aside class="sidebar">
-        <div class="side-brand">
-          <span class="brand-mark">开</span>
-          <span class="brand-name">OpenSay</span>
-          <span class="brand-ver">v0.3.0</span>
-          <div class="side-icons">
-            <button class="side-btn" id="btn-collapse" data-i18n-title="side.collapse" data-i18n-aria-label="side.collapse" aria-expanded="true">▤</button>
-          </div>
-        </div>
+        <button class="brand-toggle" id="btn-collapse" data-i18n-title="side.collapse" data-i18n-aria-label="side.collapse" aria-expanded="true">
+          <span class="brand-mark">${brandMark()}</span>
+          <span class="brand-copy">
+            <span class="brand-name">OpenSay</span>
+            <span class="brand-ver">v0.3.0</span>
+          </span>
+        </button>
 
-        <button class="new-chat" id="btn-new" data-i18n-title="nav.newTitle" data-i18n-aria-label="nav.new"><span class="new-label" data-i18n="nav.newLabel">✦ 新对话</span><span class="kbd">⌘T</span></button>
+        <button class="new-chat" id="btn-new" data-i18n-title="nav.newTitle" data-i18n-aria-label="nav.new">
+          ${icon('plus')}
+          <span class="new-label" data-i18n="nav.newLabel">新对话</span>
+          <span class="kbd">⌘T</span>
+        </button>
 
         <nav class="side-nav">
-          <button class="nav-item active" id="nav-chat" data-i18n-title="nav.chat" data-i18n-aria-label="nav.chat"><span class="nav-icon">◈</span><span class="nav-label" data-i18n="nav.chat">对话记录</span></button>
-          <button class="nav-item" id="nav-timeline" data-i18n-title="nav.timeline" data-i18n-aria-label="nav.timeline"><span class="nav-icon">⎔</span><span class="nav-label" data-i18n="nav.timeline">练习轨迹</span></button>
-          <button class="nav-item" id="nav-mistakes" data-i18n-title="nav.mistakes" data-i18n-aria-label="nav.mistakes"><span class="nav-icon">◇</span><span class="nav-label" data-i18n="nav.mistakes">错题本</span></button>
-          <button class="nav-item" id="nav-progress" data-i18n-title="nav.progress" data-i18n-aria-label="nav.progress"><span class="nav-icon">↗</span><span class="nav-label" data-i18n="nav.progress">长期进步</span></button>
-          <button class="nav-item" id="nav-settings" data-i18n-title="nav.settings" data-i18n-aria-label="nav.settings"><span class="nav-icon">⚙</span><span class="nav-label" data-i18n="nav.settings">设置</span></button>
+          <button class="nav-item active" id="nav-chat" data-i18n-title="nav.chat" data-i18n-aria-label="nav.chat">${icon('chat')}<span class="nav-label" data-i18n="nav.chat">对话记录</span></button>
+          <button class="nav-item" id="nav-timeline" data-i18n-title="nav.timeline" data-i18n-aria-label="nav.timeline">${icon('history')}<span class="nav-label" data-i18n="nav.timeline">练习轨迹</span></button>
+          <button class="nav-item" id="nav-mistakes" data-i18n-title="nav.mistakes" data-i18n-aria-label="nav.mistakes">${icon('book')}<span class="nav-label" data-i18n="nav.mistakes">错题本</span></button>
+          <button class="nav-item" id="nav-progress" data-i18n-title="nav.progress" data-i18n-aria-label="nav.progress">${icon('chart')}<span class="nav-label" data-i18n="nav.progress">长期进步</span></button>
         </nav>
 
+        <div class="side-section-title" data-i18n="side.history">会话</div>
         <div class="side-tools">
-          <input id="session-search" type="search" data-i18n-placeholder="session.search" data-i18n-aria-label="session.searchLabel" autocomplete="off" />
+          <div class="search-field">
+            ${icon('search', 'search-icon')}
+            <input id="session-search" type="search" data-i18n-placeholder="session.search" data-i18n-aria-label="session.searchLabel" autocomplete="off" />
+          </div>
           <select id="session-sort" data-i18n-aria-label="session.sortLabel">
             <option value="recent" data-i18n="session.sortRecent">最近</option>
             <option value="oldest" data-i18n="session.sortOldest">最早</option>
@@ -244,12 +260,12 @@ function mountShell(): void {
         <div class="side-scroll" id="session-list"></div>
 
         <div class="side-foot">
-          <div class="avatar-me" data-i18n="side.avatar">练</div>
+          <div class="avatar-me" aria-hidden="true">${icon('user')}</div>
           <div class="me-info">
             <div class="me-name" data-i18n="side.meName">练习者</div>
             <div class="me-sub" id="privacy-note" data-i18n="privacy.local">本地运行 · 数据不出本机</div>
           </div>
-          <button class="side-btn" id="btn-settings-foot" data-i18n-title="nav.settings" data-i18n-aria-label="nav.settings">⚙</button>
+          <button class="side-btn settings-btn" id="nav-settings" data-i18n-title="nav.settings" data-i18n-aria-label="nav.settings">${icon('settings')}</button>
         </div>
       </aside>
 
@@ -260,10 +276,10 @@ function mountShell(): void {
             <div class="top-sub" id="topic-sub" data-i18n="top.defaultSub">设定一个话题，开始开口练习</div>
           </div>
           <div class="viewtabs" role="tablist" data-i18n-aria-label="view.switcher">
-            <button class="viewtab active" id="tab-chat" role="tab" aria-selected="true" data-i18n="view.chat">对话</button>
-            <button class="viewtab" id="tab-timeline" role="tab" aria-selected="false" data-i18n="view.trail">轨迹</button>
+            <button class="viewtab active" id="tab-chat" role="tab" aria-selected="true">${icon('chat')}<span data-i18n="view.chat">对话</span></button>
+            <button class="viewtab" id="tab-timeline" role="tab" aria-selected="false">${icon('history')}<span data-i18n="view.trail">轨迹</span></button>
           </div>
-          <button class="theme-btn" id="btn-theme" type="button" data-i18n-title="theme.initial" data-i18n-aria-label="theme.toggleLabel">◐</button>
+          <button class="theme-btn" id="btn-theme" type="button" data-i18n-title="theme.initial" data-i18n-aria-label="theme.toggleLabel">${icon('moon')}</button>
           <span class="pill" id="state-pill" aria-live="polite" data-i18n="state.ready">就绪</span>
         </header>
 
@@ -276,18 +292,18 @@ function mountShell(): void {
           <div class="composer">
             <textarea id="input" rows="1" data-i18n-placeholder="input.topicPlaceholder"></textarea>
             <div class="composer-tools">
-              <button class="tool-btn tools-toggle" id="btn-tools" data-i18n-title="tools.label" data-i18n-aria-label="tools.label" aria-expanded="false">⋯</button>
+              <button class="tool-btn tools-toggle" id="btn-tools" data-i18n-title="tools.label" data-i18n-aria-label="tools.label" aria-expanded="false">${icon('more')}</button>
               <div class="composer-extra" id="composer-extra">
-                <button class="tool-btn" id="btn-templates" data-i18n="tools.templates">＋ 模板</button>
-                <button class="tool-btn hidden" id="btn-mic" data-i18n-title="tools.micTitle" data-i18n-aria-label="tools.micTitle" aria-pressed="false" data-i18n="tools.mic">🎙 语音</button>
-                <button class="tool-btn" id="btn-speak" data-i18n-title="tools.speakTitle" data-i18n="tools.speak">🔊 朗读</button>
+                <button class="tool-btn" id="btn-templates">${icon('template')}<span data-i18n="tools.templates">模板</span></button>
+                <button class="tool-btn hidden" id="btn-mic" data-i18n-title="tools.micTitle" data-i18n-aria-label="tools.micTitle" aria-pressed="false">${icon('mic')}<span data-i18n="tools.mic">语音</span></button>
+                <button class="tool-btn" id="btn-speak" data-i18n-title="tools.speakTitle" data-i18n-aria-label="tools.speakTitle" aria-pressed="false">${icon('volume')}<span data-i18n="tools.speak">朗读</span></button>
                 <span class="model-chip" id="model-chip" data-i18n="model.loading">模型加载中…</span>
               </div>
               <div class="mode-switch">
                 <button id="mode-coach" class="active" data-i18n="mode.coach">陪练</button>
                 <button id="mode-free" data-i18n="mode.free">自由对话</button>
               </div>
-              <button class="send" id="btn-send" data-i18n-title="send.title" data-i18n-aria-label="send.label">↑</button>
+              <button class="send" id="btn-send" data-i18n-title="send.title" data-i18n-aria-label="send.label">${icon('send')}</button>
             </div>
           </div>
         </div>
@@ -298,7 +314,7 @@ function mountShell(): void {
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="modal-head">
           <h2 id="settings-title" data-i18n="settings.title">设置</h2>
-          <button class="icon-btn" id="btn-close-settings" data-i18n-aria-label="settings.close">✕</button>
+          <button class="icon-btn" id="btn-close-settings" data-i18n-aria-label="settings.close">${icon('close')}</button>
         </div>
         <div class="modal-body">
           <div class="form-error hidden" id="f-error" role="alert"></div>
@@ -391,7 +407,7 @@ function mountShell(): void {
       <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="mistakes-title">
         <div class="modal-head">
           <h2 id="mistakes-title" data-i18n="mistakes.title">错题本</h2>
-          <button class="icon-btn" id="btn-close-mistakes" data-i18n-aria-label="mistakes.close">✕</button>
+          <button class="icon-btn" id="btn-close-mistakes" data-i18n-aria-label="mistakes.close">${icon('close')}</button>
         </div>
         <div class="modal-body mistakes-body" id="mistakes-list"></div>
         <div class="modal-foot">
@@ -404,7 +420,7 @@ function mountShell(): void {
       <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="progress-title">
         <div class="modal-head">
           <h2 id="progress-title" data-i18n="progress.title">长期进步</h2>
-          <button class="icon-btn" id="btn-close-progress" data-i18n-aria-label="progress.close">✕</button>
+          <button class="icon-btn" id="btn-close-progress" data-i18n-aria-label="progress.close">${icon('close')}</button>
         </div>
         <div class="modal-body progress-body" id="progress-body"></div>
         <div class="modal-foot">
@@ -465,7 +481,9 @@ function renderSessions(): void {
   const rest = sessions.filter((s) => !s.pinned);
   if (pinned.length > 0) {
     const head = el('div', 'group-label pinned-label');
-    head.append(el('span', 'caret', '▾'));
+    const caret = el('span', 'caret');
+    setIcon(caret, 'chevron-down');
+    head.append(caret);
     head.append(el('span', undefined, t('sessions.pinned')));
     list.append(head);
     for (const s of pinned) list.append(sessionRow(s));
@@ -477,7 +495,9 @@ function renderSessions(): void {
     if (label !== group) {
       group = label;
       const head = el('div', 'group-label');
-      head.append(el('span', 'caret', '▾'));
+      const caret = el('span', 'caret');
+    setIcon(caret, 'chevron-down');
+    head.append(caret);
       head.append(el('span', undefined, label));
       list.append(head);
     }
@@ -510,10 +530,11 @@ function sessionRow(s: Session): HTMLElement {
   return row;
 }
 
-/** 每行的「⋯」操作菜单：重命名 / 导出 / 删除。 */
+/** 每行的更多操作菜单：重命名 / 导出 / 删除。 */
 function sessionActions(s: Session): HTMLElement {
   const wrap = el('div', 'row-actions');
-  const more = el('button', 'row-more', '⋯');
+  const more = el('button', 'row-more');
+  setIcon(more, 'more');
   more.type = 'button';
   more.title = t('session.actions');
   more.setAttribute('aria-label', t('session.actionsFor', { topic: s.topic }));
@@ -939,7 +960,9 @@ function scoreSummary(
     btn.append(el('span', 'score-pill-attempt', t('score.attempt', { n: opts.attempt })));
   }
   btn.append(el('span', 'score-pill-label', t('score.label')));
-  btn.append(el('span', 'score-pill-chevron', '⌄'));
+  const chevron = el('span', 'score-pill-chevron');
+  setIcon(chevron, 'chevron-down');
+  btn.append(chevron);
 
   const detail = el('div', 'score-detail hidden');
   detail.append(scoreDetails(report));
@@ -972,28 +995,35 @@ function addMessage(role: Role, text: string): HTMLElement {
   box.querySelector('.welcome')?.remove();
 
   const row = el('div', `msg msg-${role}`);
-  if (role === 'coach') row.append(el('div', 'avatar-coach', '开'));
+  if (role === 'coach') {
+    const avatar = el('div', 'avatar-coach');
+    avatar.innerHTML = brandMark();
+    row.append(avatar);
+  }
 
   const body = el('div', 'msg-body');
+  const meta = el('div', 'msg-meta');
+  meta.append(el('span', 'msg-role', role === 'coach' ? t('role.coach') : t('role.user')));
+  meta.append(el('span', 'msg-time', clock()));
+  body.append(meta);
   const bubble = el('div', 'bubble', text);
   body.append(bubble);
   row.append(body);
 
   if (role === 'coach') {
     const actions = el('div', 'msg-actions');
-    const copy = el('button', 'act-btn', t('action.copy'));
+    const copy = iconLabelButton('act-btn', 'copy', t('action.copy'));
     copy.addEventListener('click', () => {
       void navigator.clipboard?.writeText(text);
     });
     actions.append(copy);
     if (text.trim()) {
-      const speak = el('button', 'act-btn', t('action.speak'));
+      const speak = iconLabelButton('act-btn', 'volume', t('action.speak'));
       speak.addEventListener('click', () => {
         void api.speak(text).catch((e: unknown) => system(t('speak.failed', { msg: errorMessage(e) })));
       });
       actions.append(speak);
     }
-    actions.append(el('span', 'act-time', clock()));
     body.append(actions);
   }
 
@@ -1008,7 +1038,9 @@ function showWelcome(): void {
   box.classList.add('welcome-mode');
   setToolsOpen(true);
   const wrap = el('div', 'welcome');
-  wrap.append(el('div', 'welcome-mark', '开'));
+  const mark = el('div', 'welcome-mark');
+  mark.innerHTML = brandMark();
+  wrap.append(mark);
   wrap.append(el('h2', undefined, t('welcome.title')));
   wrap.append(
     el('p', undefined, t('welcome.body')),
@@ -1072,7 +1104,9 @@ function showThinking(label: string): HTMLElement {
   box.classList.remove('welcome-mode');
   box.querySelector('.welcome')?.remove();
   const row = el('div', 'msg msg-coach thinking-row');
-  row.append(el('div', 'avatar-coach', '开'));
+  const avatar = el('div', 'avatar-coach');
+  avatar.innerHTML = brandMark();
+  row.append(avatar);
   const body = el('div', 'msg-body');
   const bubble = el('div', 'bubble');
   fillTyping(bubble, label);
@@ -1099,7 +1133,10 @@ function showError(title: string, message: string, actions: ErrorAction[] = []):
   const row = el('div', 'msg msg-system');
   const card = el('div', 'error-card');
   card.setAttribute('role', 'alert');
-  card.append(el('div', 'error-title', `⚠ ${title}`));
+  const errorTitle = el('div', 'error-title');
+  setIcon(errorTitle, 'alert');
+  errorTitle.append(el('span', undefined, title));
+  card.append(errorTitle);
   card.append(el('div', 'error-message', message));
   if (actions.length > 0) {
     const bar = el('div', 'error-actions');
@@ -1996,7 +2033,9 @@ function setMicState(next: MicState): void {
   const btn = byId<HTMLButtonElement>('btn-mic');
   btn.classList.toggle('recording', next !== 'idle');
   btn.disabled = next === 'starting' || next === 'transcribing';
-  btn.textContent =
+  // 只更新文字节点，保留挂载时插入的麦克风图标（textContent 会清掉 SVG）。
+  const label = btn.querySelector('span');
+  const text =
     next === 'idle'
       ? t('mic.idle')
       : next === 'starting'
@@ -2004,6 +2043,8 @@ function setMicState(next: MicState): void {
         : next === 'listening'
           ? t('mic.listening')
           : t('mic.transcribing');
+  if (label) label.textContent = text;
+  else btn.textContent = text;
   btn.setAttribute('aria-pressed', String(next !== 'idle'));
 }
 
@@ -2188,7 +2229,8 @@ function setCollapsed(next: boolean): void {
   collapsed = next;
   document.querySelector('.shell')?.classList.toggle('collapsed', next);
   const btn = byId('btn-collapse');
-  btn.textContent = next ? '▥' : '▤';
+  const mark = btn.querySelector('.brand-mark');
+  if (mark) mark.innerHTML = brandMark();
   btn.title = next ? t('side.expand') : t('side.collapse');
   btn.setAttribute('aria-label', btn.title);
   btn.setAttribute('aria-expanded', String(!next));
@@ -2214,7 +2256,7 @@ function applyTheme(): void {
 
   const btn = document.getElementById('btn-theme');
   if (btn) {
-    btn.textContent = resolved === 'dark' ? '☾' : '☀';
+    setIcon(btn, resolved === 'dark' ? 'moon' : 'sun');
     const suffix =
       theme === 'system'
         ? t('theme.current', { mode: resolved === 'dark' ? t('theme.dark') : t('theme.light') })
@@ -2300,7 +2342,7 @@ async function boot(): Promise<void> {
   sortMode = loadSortMode();
   byId<HTMLSelectElement>('session-sort').value = sortMode;
   const storedSide = localStorage.getItem('opensay.sidebarCollapsed');
-  setCollapsed(storedSide === '1' || (storedSide === null && window.innerWidth < 1080));
+  setCollapsed(storedSide === '1' || (storedSide === null && window.innerWidth < 900));
   autoSpeak = localStorage.getItem('opensay.autoSpeak') === '1';
   byId('btn-speak').classList.toggle('on', autoSpeak);
   byId('btn-speak').setAttribute('aria-pressed', String(autoSpeak));
@@ -2363,7 +2405,6 @@ async function boot(): Promise<void> {
       .querySelectorAll('.row-more[aria-expanded="true"]')
       .forEach((n) => n.setAttribute('aria-expanded', 'false'));
   });
-  byId('btn-settings-foot').addEventListener('click', openSettings);
   byId('nav-settings').addEventListener('click', openSettings);
   byId('nav-mistakes').addEventListener('click', () => void openMistakes());
   byId('btn-close-mistakes').addEventListener('click', closeMistakes);

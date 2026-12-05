@@ -13,9 +13,9 @@
       "id": "hometown-ok",
       "topic": "Describe your hometown",
       "answer": "My hometown is a small coastal city. It is known for its seafood, and the locals are genuinely friendly.",
-      "expect_total": 82,
+      "expect_total": 86,
       "tolerance": 10,
-      "expect_verdict": "needs_correction"
+      "expect_verdict": "confirmed"
     },
     {
       "id": "hometown-strong",

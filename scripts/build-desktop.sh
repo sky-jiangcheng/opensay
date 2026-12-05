@@ -65,6 +65,17 @@ info "安装前端依赖"
 (cd "$FRONTEND" && npm install)
 # tauri build 的 beforeBuildCommand 会构建前端，这里不重复。
 
+# macOS Dock 图标是 Icon Composer 分层图标（.icon -> Assets.car + AppIcon.icns），
+# 需要 Xcode 的 actool；缺失时退回仓库里已编译好的产物。
+if [ "$(uname -s)" = "Darwin" ] && [ -d "$TAURI/icons/AppIcon.icon" ]; then
+  if xcrun --find actool >/dev/null 2>&1; then
+    info "编译分层应用图标"
+    node "$ROOT/scripts/build-appicon.mjs"
+  else
+    warn "缺少 actool（需完整 Xcode），沿用已编译的 Assets.car / AppIcon.icns"
+  fi
+fi
+
 if ! cargo tauri --version >/dev/null 2>&1; then
   info "安装 tauri-cli（首次构建，可能耗时数分钟）"
   cargo install tauri-cli --version '^2' --locked

@@ -7,7 +7,7 @@ use crate::config::{Persona, Rubric};
 use crate::ScoreReport;
 
 /// 提示词版本。打分口径变化时递增。
-pub const PROMPT_VERSION: &str = "v1";
+pub const PROMPT_VERSION: &str = "v2";
 
 /// 打分用的 system prompt。
 pub fn score_system_prompt(rubric: &Rubric, persona: Persona) -> String {
@@ -18,20 +18,25 @@ pub fn score_system_prompt(rubric: &Rubric, persona: Persona) -> String {
         .collect::<Vec<_>>()
         .join("\n");
 
-    let style = match persona {
-        Persona::Encouraging => {
-            "你是鼓励型外教：先肯定用户表达中做对的地方，再指出最影响理解的一处问题。"
-        }
-        Persona::Strict => "你是严谨的纠错老师：直接指出语法与用词问题，并给出可替换的更地道表达。",
+    let tone = match persona {
+        Persona::Encouraging => "点评语气鼓励，但评分必须按统一标尺，不因鼓励而抬分。",
+        Persona::Strict => "点评语气严谨，直接指出语法与用词问题。",
     };
 
     format!(
-        "你是英语口语教练。{style}\n\n\
+        "你是英语口语教练。{tone}\n\n\
          请只对用户这一句英语表达，按以下维度打分（0-100 的整数）：\n{dims}\n\n\
+         统一标尺（适用于每个维度）：\n\
+         - 0-69：语法或用词错误明显影响理解；\n\
+         - 70-84：能理解，但有明确语法或用词问题，需要修改；\n\
+         - 85-89：仅有轻微瑕疵，表达准确自然，可以确认；\n\
+         - 90-100：用词准确、句式有变化、表达连贯，且没有明显瑕疵。\n\
+         简短但只是正确的回答通常不超过 84 分；90 分以上必须体现用词地道、句式变化与连贯性。\n\n\
          打分要求：\n\
-         1. 分数必须反映真实水平，不要一律给高分；\n\
-         2. 每个维度给一句不超过 20 字的中文点评；\n\
-         3. 只输出 JSON，不要输出 Markdown 代码块或任何解释。\n\n\
+         1. 只依据用户这句话，不要补全未说出的信息；\n\
+         2. 分数必须反映真实水平，不要一律给高分；\n\
+         3. 每个维度给一句不超过 20 字的中文点评；\n\
+         4. 只输出 JSON，不要输出 Markdown 代码块或任何解释。\n\n\
          输出格式：\n\
          {{\"dimensions\":[{{\"name\":\"<维度名>\",\"score\":<0-100>,\"comment\":\"<点评>\"}}]}}"
     )
@@ -142,6 +147,8 @@ mod tests {
         }
         assert!(p.contains("JSON"));
         assert!(!p.contains("```"), "不应指示模型输出代码块");
+        assert!(p.contains("90-100"), "缺少高分标尺");
+        assert!(p.contains("不超过 84 分"), "缺少简短回答约束");
     }
 
     #[test]
