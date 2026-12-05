@@ -76,6 +76,13 @@ export interface ScoreRecord {
   created_at: number;
 }
 
+/** 错题本条目：低分轮次、最近一次打分与所属话题。 */
+export interface MistakeItem {
+  turn: TurnRecord;
+  score: ScoreRecord | null;
+  topic: string;
+}
+
 export interface SessionHistory {
   turns: TurnRecord[];
   messages: MessageRecord[];

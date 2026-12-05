@@ -37,7 +37,7 @@ opensay —— AI 表达陪练（命令行）
   -h, --help         显示帮助
 
 全屏 TUI: Enter 提交 · ↑↓/PgUp/PgDn 滚动 · Esc 退出 · 支持 /sessions 等会话命令
-轻量模式: /quit /sessions /topic /restore /pin /rename /delete /export /configure /config /help
+轻量模式: /quit /sessions /topic /restore /pin /rename /delete /export /chat /review /trail /pick /configure /config /help
 ";
 
 fn parse_args() -> Result<Args, String> {
@@ -104,17 +104,49 @@ fn print_outcome(
     outcome: &commands::Outcome,
     session_id: &mut Option<String>,
     topic: &mut String,
+    chat_history: &mut Vec<ChatMessage>,
+    free_chat: &mut bool,
 ) {
+    if outcome.toggle_chat {
+        if session_id.is_none() {
+            println!("请先使用 /topic <话题> 新建会话");
+        } else {
+            *free_chat = !*free_chat;
+            println!(
+                "{}",
+                if *free_chat {
+                    "已进入自由对话模式（/chat 退出）"
+                } else {
+                    "已退出自由对话模式，回到陪练模式"
+                }
+            );
+        }
+    }
     for line in &outcome.lines {
         println!("{line}");
     }
     if let Some(session) = &outcome.started {
         *session_id = Some(session.id.clone());
         *topic = session.topic.clone();
+        chat_history.clear();
+        *free_chat = false;
     }
     if let Some(restored) = &outcome.restored {
         *session_id = Some(restored.session.id.clone());
         *topic = restored.session.topic.clone();
+        chat_history.clear();
+        chat_history.extend(
+            restored
+                .history
+                .messages
+                .iter()
+                .filter(|m| m.role == "user" || m.role == "assistant")
+                .map(|m| ChatMessage {
+                    role: m.role.clone(),
+                    content: m.content.clone(),
+                }),
+        );
+        *free_chat = false;
         for line in commands::transcript(&restored.session, &restored.history) {
             let prefix = match line.speaker {
                 commands::Speaker::User => "你  ",
@@ -133,6 +165,8 @@ fn print_outcome(
         if session_id.as_deref() == Some(id.as_str()) {
             *session_id = None;
             topic.clear();
+            chat_history.clear();
+            *free_chat = false;
         }
     }
 }
@@ -210,6 +244,8 @@ async fn main() {
         }
     };
     let mut session_id = Some(session.id.clone());
+    let mut chat_history: Vec<ChatMessage> = Vec::new();
+    let mut free_chat = false;
 
     if use_tui {
         let tui = tui::Tui::new(
@@ -232,7 +268,9 @@ async fn main() {
                 return;
             }
         };
-        let label = if snapshot.attempts == 0 {
+        let label = if free_chat {
+            "对话> "
+        } else if snapshot.attempts == 0 {
             "作答> "
         } else {
             "修改> "
@@ -283,7 +321,50 @@ async fn main() {
                         },
                     )
                     .await;
-                    print_outcome(&outcome, &mut session_id, &mut topic);
+                    print_outcome(
+                        &outcome,
+                        &mut session_id,
+                        &mut topic,
+                        &mut chat_history,
+                        &mut free_chat,
+                    );
+                }
+            }
+            continue;
+        }
+
+        if free_chat {
+            if let Err(e) = service
+                .record_message("user".to_string(), input.clone())
+                .await
+            {
+                eprintln!("保存消息失败: {e}");
+            }
+            chat_history.push(ChatMessage::user(input.clone()));
+            let mut streamed = String::new();
+            match service
+                .chat_stream(&config, chat_history.clone(), |delta| {
+                    print!("{delta}");
+                    let _ = io::stdout().flush();
+                    streamed.push_str(delta);
+                })
+                .await
+            {
+                Ok(text) => {
+                    println!();
+                    let text = if text.trim().is_empty() { streamed } else { text };
+                    if text.trim().is_empty() {
+                        chat_history.pop();
+                    } else {
+                        let _ = service
+                            .record_message("assistant".to_string(), text.clone())
+                            .await;
+                        chat_history.push(ChatMessage::assistant(text));
+                    }
+                }
+                Err(e) => {
+                    chat_history.pop();
+                    eprintln!("\n对话失败: {e}");
                 }
             }
             continue;
@@ -325,19 +406,36 @@ async fn main() {
         }
 
         println!("── 老师反馈 ──");
-        let history = vec![ChatMessage::user(format!(
+        chat_history.push(ChatMessage::user(format!(
             "话题：{topic}\n我的回答：{input}"
-        ))];
-        if let Err(e) = service
-            .chat_stream(&config, history, |delta| {
+        )));
+        let mut streamed = String::new();
+        match service
+            .chat_stream(&config, chat_history.clone(), |delta| {
                 print!("{delta}");
                 let _ = io::stdout().flush();
+                streamed.push_str(delta);
             })
             .await
         {
-            eprintln!("\n对话失败: {e}");
+            Ok(text) => {
+                println!();
+                let text = if text.trim().is_empty() { streamed } else { text };
+                if text.trim().is_empty() {
+                    chat_history.pop();
+                } else {
+                    // 老师反馈落库，导出/恢复时才能看到完整对话。
+                    let _ = service
+                        .record_message("assistant".to_string(), text.clone())
+                        .await;
+                    chat_history.push(ChatMessage::assistant(text));
+                }
+            }
+            Err(e) => {
+                chat_history.pop();
+                eprintln!("\n对话失败: {e}");
+            }
         }
-        println!();
 
         if let Err(e) = service.next_turn().await {
             eprintln!("进入下一轮失败: {e}");

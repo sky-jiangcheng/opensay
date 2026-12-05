@@ -39,8 +39,8 @@ pub use prompt::{
 pub use scoring::{parse_report, DimensionScore, ScoreReport, ScoringError, Verdict};
 pub use tts::{TtsError, TtsRequest, TtsSynthesizer};
 pub use session::{
-    Id, MessageRecord, RepoError, ScoreRecord, Session, SessionFilter, SessionHistory, SessionRepo,
-    SessionSort, TurnRecord,
+    Id, MessageRecord, MistakeItem, RepoError, ScoreRecord, Session, SessionFilter, SessionHistory,
+    SessionRepo, SessionSort, TurnRecord,
 };
 pub use state::{
     MachineSnapshot, PracticeAction, PracticeMachine, PracticeState, StateError, Transition,

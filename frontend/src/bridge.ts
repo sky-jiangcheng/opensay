@@ -9,6 +9,7 @@ import type {
   ChatMessage,
   ErrorPayload,
   MachineSnapshot,
+  MistakeItem,
   Session,
   SessionExport,
   SessionFilter,
@@ -70,6 +71,9 @@ export const api = {
     call<SessionExport>('export_session', { sessionId, format }),
   restoreSession: (sessionId: string) =>
     call<MachineSnapshot>('restore_session', { sessionId }),
+  getSession: (sessionId: string) => call<Session>('get_session', { sessionId }),
+  listMistakes: (below: number, limit: number) =>
+    call<MistakeItem[]>('list_mistakes', { below, limit }),
 
   submit: () => call<MachineSnapshot>('submit_answer'),
   cancelSubmit: () => call<MachineSnapshot>('cancel_submit'),

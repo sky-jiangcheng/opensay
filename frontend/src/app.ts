@@ -13,6 +13,7 @@ import type {
   ChatMessage,
   MachineSnapshot,
   MessageRecord,
+  MistakeItem,
   ScoreRecord,
   ScoreReport,
   Session,
@@ -129,6 +130,7 @@ function mountShell(): void {
         <nav class="side-nav">
           <button class="nav-item active" id="nav-chat" title="对话记录" aria-label="对话记录"><span class="nav-icon">◈</span><span class="nav-label">对话记录</span></button>
           <button class="nav-item" id="nav-timeline" title="练习轨迹" aria-label="练习轨迹"><span class="nav-icon">⎔</span><span class="nav-label">练习轨迹</span></button>
+          <button class="nav-item" id="nav-mistakes" title="错题本" aria-label="错题本"><span class="nav-icon">◇</span><span class="nav-label">错题本</span></button>
           <button class="nav-item" id="nav-settings" title="模型设置" aria-label="模型设置"><span class="nav-icon">⚙</span><span class="nav-label">模型设置</span></button>
         </nav>
 
@@ -216,6 +218,19 @@ function mountShell(): void {
         <div class="modal-foot">
           <button class="ghost-btn" id="btn-cancel-settings">取消</button>
           <button class="primary-btn" id="btn-save-settings">保存</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-mask hidden" id="mistakes-mask">
+      <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="mistakes-title">
+        <div class="modal-head">
+          <h2 id="mistakes-title">错题本</h2>
+          <button class="icon-btn" id="btn-close-mistakes" aria-label="关闭错题本">✕</button>
+        </div>
+        <div class="modal-body mistakes-body" id="mistakes-list"></div>
+        <div class="modal-foot">
+          <span class="form-note" id="mistakes-note"></span>
+          <button class="ghost-btn" id="btn-refresh-mistakes">刷新</button>
         </div>
       </div>
     </div>
@@ -1218,6 +1233,68 @@ function closeSettings(): void {
   setFormError('');
 }
 
+// --- 错题本 ----------------------------------------------------------------
+
+function closeMistakes(): void {
+  byId('mistakes-mask').classList.add('hidden');
+  byId('nav-mistakes').classList.remove('active');
+}
+
+async function openMistakes(): Promise<void> {
+  byId('mistakes-mask').classList.remove('hidden');
+  byId('nav-mistakes').classList.add('active');
+  await refreshMistakes();
+}
+
+async function refreshMistakes(): Promise<void> {
+  const list = byId('mistakes-list');
+  list.replaceChildren(el('div', 'side-empty', '加载中…'));
+  const below = config?.correction?.thresholds?.confirm_score ?? 85;
+  try {
+    const items = await api.listMistakes(below, 30);
+    list.replaceChildren();
+    if (items.length === 0) {
+      list.append(el('div', 'side-empty', `暂无低于 ${below} 分的练习记录`));
+      byId('mistakes-note').textContent = '';
+      return;
+    }
+    byId('mistakes-note').textContent = `共 ${items.length} 条 · 低于 ${below} 分`;
+    for (const item of items) list.append(mistakeRow(item));
+  } catch (e) {
+    list.replaceChildren(el('div', 'side-empty', `加载失败：${errorMessage(e)}`));
+  }
+}
+
+function mistakeRow(item: MistakeItem): HTMLElement {
+  const row = el('button', 'mistake-row');
+  row.type = 'button';
+  const head = el('div', 'mistake-head');
+  head.append(el('span', 'mistake-topic', item.topic));
+  head.append(el('span', 'mistake-score', item.score ? `${item.score.total} 分` : '未打分'));
+  const verdict = item.score
+    ? (VERDICT_LABEL[item.score.verdict]?.text ?? item.score.verdict)
+    : '未打分';
+  row.append(
+    head,
+    el(
+      'div',
+      'mistake-meta',
+      `第 ${item.turn.ordinal} 轮 · ${STATE_LABEL[item.turn.state] ?? item.turn.state} · ${verdict}`,
+    ),
+  );
+  row.addEventListener('click', async () => {
+    try {
+      const s = await api.getSession(item.turn.session_id);
+      closeMistakes();
+      await openSession(s);
+      system(`来自错题本：${item.topic} · 第 ${item.turn.ordinal} 轮`);
+    } catch (e) {
+      showError('打开会话失败', errorMessage(e));
+    }
+  });
+  return row;
+}
+
 async function saveSettings(): Promise<void> {
   const provider = byId<HTMLSelectElement>('f-provider').value as ProviderId;
   const modelId = byId<HTMLInputElement>('f-model').value.trim();
@@ -1264,6 +1341,7 @@ function switchView(next: View): void {
   byId('tab-timeline').setAttribute('aria-selected', String(next === 'timeline'));
   byId('nav-chat').classList.toggle('active', next === 'chat');
   byId('nav-timeline').classList.toggle('active', next === 'timeline');
+  byId('nav-mistakes').classList.remove('active');
   if (next === 'timeline') renderTimeline();
 }
 
@@ -1362,6 +1440,12 @@ async function boot(): Promise<void> {
   });
   byId('btn-settings-foot').addEventListener('click', openSettings);
   byId('nav-settings').addEventListener('click', openSettings);
+  byId('nav-mistakes').addEventListener('click', () => void openMistakes());
+  byId('btn-close-mistakes').addEventListener('click', closeMistakes);
+  byId('btn-refresh-mistakes').addEventListener('click', () => void refreshMistakes());
+  byId('mistakes-mask').addEventListener('click', (e) => {
+    if (e.target === byId('mistakes-mask')) closeMistakes();
+  });
   byId('btn-close-settings').addEventListener('click', closeSettings);
   byId('btn-cancel-settings').addEventListener('click', closeSettings);
   byId('btn-save-settings').addEventListener('click', () => void saveSettings());
@@ -1399,6 +1483,11 @@ async function boot(): Promise<void> {
   document.addEventListener('keydown', (e) => {
     const mask = byId('settings-mask');
     const settingsOpen = !mask.classList.contains('hidden');
+    const mistakesOpen = !byId('mistakes-mask').classList.contains('hidden');
+    if (mistakesOpen && e.key === 'Escape') {
+      closeMistakes();
+      return;
+    }
     if (settingsOpen && e.key === 'Escape') {
       closeSettings();
       return;

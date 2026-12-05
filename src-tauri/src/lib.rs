@@ -69,6 +69,8 @@ pub fn run() {
             commands::delete_session,
             commands::export_session,
             commands::low_score_turns,
+            commands::list_mistakes,
+            commands::get_session,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

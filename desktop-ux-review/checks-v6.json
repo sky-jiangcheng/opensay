@@ -1,0 +1,42 @@
+{
+  "initial": [
+    "Introduce yourself",
+    "Describe your weekend",
+    "Talk about your favorite food",
+    "Old practice"
+  ],
+  "chipCount": 4,
+  "pinned": [
+    "Introduce yourself"
+  ],
+  "pinnedPressed": "true",
+  "lowScore": [
+    "Talk about your favorite food",
+    "Old practice"
+  ],
+  "recent7d": [
+    "Introduce yourself",
+    "Describe your weekend",
+    "Talk about your favorite food"
+  ],
+  "recentWithTopicSort": [
+    "Introduce yourself",
+    "Describe your weekend",
+    "Talk about your favorite food"
+  ],
+  "searchPlusFilter": [
+    "Talk about your favorite food"
+  ],
+  "emptyText": "没有匹配「old」的会话",
+  "reset": [
+    "Introduce yourself",
+    "Describe your weekend",
+    "Talk about your favorite food",
+    "Old practice"
+  ],
+  "allPressed": "true",
+  "mistakeCount": 2,
+  "mistakeNote": "共 2 条 · 低于 85 分",
+  "mistakeOpened": "Talk about your favorite food",
+  "mistakesClosed": true
+}

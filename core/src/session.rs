@@ -105,6 +105,14 @@ pub struct ScoreRecord {
     pub created_at: i64,
 }
 
+/// 错题本条目：低分轮次 + 该轮最近一次打分 + 所属话题。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MistakeItem {
+    pub turn: TurnRecord,
+    pub score: Option<ScoreRecord>,
+    pub topic: String,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum RepoError {
     #[error("记录不存在: {0}")]

@@ -1226,6 +1226,61 @@ button {
   border-top: 1px solid var(--line);
 }
 
+.modal-wide {
+  width: 640px;
+}
+
+.mistakes-body {
+  gap: 8px;
+}
+
+#mistakes-note {
+  margin-right: auto;
+}
+
+.mistake-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.mistake-row:hover {
+  border-color: var(--line-strong);
+  background: var(--bg-hover);
+}
+
+.mistake-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.mistake-topic {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mistake-score {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.mistake-meta {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
 .ghost-btn,
 .primary-btn {
   font-size: 13px;

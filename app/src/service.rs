@@ -6,10 +6,11 @@
 
 use opensay_core::{
     chat_system_prompt, parse_report, score_system_prompt, score_user_message, CoachError, Config,
-    MachineSnapshot, ModelEndpoint, ScoreReport, Secret, Session, SessionExport, SessionFilter,
-    SessionHistory, SessionSort, Thresholds, TurnRecord,
+    MachineSnapshot, MistakeItem, ModelEndpoint, ScoreReport, Secret, Session, SessionExport,
+    SessionFilter, SessionHistory, SessionSort, Thresholds, TurnRecord,
 };
 use opensay_model::{score_with_retry, ChatMessage, OpenAiClient, RetryPolicy};
+use std::collections::HashMap;
 
 use crate::{CoachHandle, PersistMeta};
 
@@ -115,6 +116,42 @@ impl CoachService {
 
     pub async fn low_score_turns(&self, below: u8, limit: usize) -> Result<Vec<TurnRecord>, CoachError> {
         self.coach.low_score_turns(below, limit).await
+    }
+
+    /// 错题本：为低分轮次补上最近一次打分与所属话题。
+    /// 同一个会话只查一次历史，避免逐轮 N+1。
+    pub async fn list_mistakes(
+        &self,
+        below: u8,
+        limit: usize,
+    ) -> Result<Vec<MistakeItem>, CoachError> {
+        let turns = self.low_score_turns(below, limit).await?;
+        let mut cache: HashMap<String, (String, SessionHistory)> = HashMap::new();
+        let mut items = Vec::with_capacity(turns.len());
+
+        for turn in turns {
+            if !cache.contains_key(&turn.session_id) {
+                let session = self.get_session(turn.session_id.clone()).await?;
+                let history = self.session_history(turn.session_id.clone()).await?;
+                cache.insert(turn.session_id.clone(), (session.topic, history));
+            }
+            let (topic, history) = cache
+                .get(&turn.session_id)
+                .expect("会话历史刚刚写入缓存");
+            let score = history
+                .scores
+                .iter()
+                .filter(|score| score.turn_id == turn.id)
+                .max_by_key(|score| score.created_at)
+                .cloned();
+            items.push(MistakeItem {
+                turn,
+                score,
+                topic: topic.clone(),
+            });
+        }
+
+        Ok(items)
     }
 
     pub async fn snapshot(&self) -> Result<MachineSnapshot, CoachError> {

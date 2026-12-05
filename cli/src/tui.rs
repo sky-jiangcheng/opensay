@@ -3,14 +3,16 @@
 //! 业务计算全部在 `CoachService`；本模块只负责输入采集与渲染，不含规则。
 
 use opensay_app::CoachService;
-use opensay_core::{Config, PracticeState, ScoreReport, Thresholds, Verdict};
+use opensay_core::{
+    Config, PracticeState, ScoreReport, Session, SessionFilter, SessionSort, Thresholds, Verdict,
+};
 use opensay_model::ChatMessage;
 use ratatui::{
     backend::CrosstermBackend,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph, Wrap},
+    widgets::{Block, Borders, Clear, Paragraph, Wrap},
     Terminal,
 };
 use std::io::{self, Stdout};
@@ -56,6 +58,10 @@ enum UiEvent {
     },
     /// 会话命令执行完成。
     Command(commands::Outcome),
+    /// 多轮对话上下文更新。
+    History(Vec<ChatMessage>),
+    /// 会话选择器数据。
+    Picker(Vec<Session>),
     Done,
 }
 
@@ -95,6 +101,7 @@ async fn run_turn(
     config: &Config,
     topic: &str,
     answer: String,
+    mut history: Vec<ChatMessage>,
     tx: mpsc::UnboundedSender<UiEvent>,
 ) {
     let send = |e: UiEvent| {
@@ -116,6 +123,7 @@ async fn run_turn(
             state: None,
             attempts: None,
         });
+        send(UiEvent::History(history));
         send(UiEvent::Done);
         return;
     }
@@ -142,16 +150,39 @@ async fn run_turn(
                     attempts: None,
                     busy: None,
                 });
-                let history = vec![ChatMessage::user(format!(
+                history.push(ChatMessage::user(format!(
                     "话题：{topic}\n我的回答：{answer}"
-                ))];
-                if let Err(e) = service
-                    .chat_stream(config, history, |delta| {
+                )));
+                let mut streamed = String::new();
+                match service
+                    .chat_stream(config, history.clone(), |delta| {
+                        streamed.push_str(delta);
                         send(UiEvent::Token(delta.to_string()));
                     })
                     .await
                 {
-                    send(UiEvent::Message(Role::System, format!("对话失败：{e}")));
+                    Ok(text) => {
+                        let text = if text.trim().is_empty() { streamed } else { text };
+                        if text.trim().is_empty() {
+                            history.pop();
+                        } else {
+                            // 老师反馈落库，保证导出/恢复时对话完整。
+                            if let Err(e) = service
+                                .record_message("assistant".to_string(), text.clone())
+                                .await
+                            {
+                                send(UiEvent::Message(
+                                    Role::System,
+                                    format!("保存老师反馈失败：{e}"),
+                                ));
+                            }
+                            history.push(ChatMessage::assistant(text));
+                        }
+                    }
+                    Err(e) => {
+                        history.pop();
+                        send(UiEvent::Message(Role::System, format!("对话失败：{e}")));
+                    }
                 }
                 if let Err(e) = service.next_turn().await {
                     send(UiEvent::Message(Role::System, format!("进入下一轮失败：{e}")));
@@ -179,7 +210,76 @@ async fn run_turn(
         state: None,
         attempts: None,
     });
+    send(UiEvent::History(history));
     send(UiEvent::Done);
+}
+
+/// 自由对话：不推进状态机，仅维护上下文并落库。
+async fn run_chat(
+    service: &CoachService,
+    config: &Config,
+    text: String,
+    mut history: Vec<ChatMessage>,
+    tx: mpsc::UnboundedSender<UiEvent>,
+) {
+    let send = |e: UiEvent| {
+        let _ = tx.send(e);
+    };
+    send(UiEvent::Status {
+        hint: Some("老师回复中…".to_string()),
+        busy: Some(true),
+        state: None,
+        attempts: None,
+    });
+
+    if let Err(e) = service.record_message("user".to_string(), text.clone()).await {
+        send(UiEvent::Message(Role::System, format!("保存消息失败：{e}")));
+    }
+    history.push(ChatMessage::user(text));
+    let mut streamed = String::new();
+    match service
+        .chat_stream(config, history.clone(), |delta| {
+            streamed.push_str(delta);
+            send(UiEvent::Token(delta.to_string()));
+        })
+        .await
+    {
+        Ok(text) => {
+            let text = if text.trim().is_empty() { streamed } else { text };
+            if text.trim().is_empty() {
+                history.pop();
+            } else {
+                if let Err(e) = service
+                    .record_message("assistant".to_string(), text.clone())
+                    .await
+                {
+                    send(UiEvent::Message(
+                        Role::System,
+                        format!("保存老师回复失败：{e}"),
+                    ));
+                }
+                history.push(ChatMessage::assistant(text));
+            }
+        }
+        Err(e) => {
+            history.pop();
+            send(UiEvent::Message(Role::System, format!("对话失败：{e}")));
+        }
+    }
+
+    send(UiEvent::Status {
+        hint: Some("自由对话".to_string()),
+        busy: Some(false),
+        state: None,
+        attempts: None,
+    });
+    send(UiEvent::History(history));
+    send(UiEvent::Done);
+}
+
+struct Picker {
+    sessions: Vec<Session>,
+    selected: usize,
 }
 
 struct Status {
@@ -188,6 +288,25 @@ struct Status {
     state: String,
     attempts: String,
     hint: String,
+}
+
+fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
+    let vertical = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(percent_y),
+            Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(area);
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(vertical[1])[1]
 }
 
 pub struct Tui {
@@ -200,6 +319,9 @@ pub struct Tui {
     status: Status,
     scroll: usize,
     busy: bool,
+    chat_history: Vec<ChatMessage>,
+    free_chat: bool,
+    picker: Option<Picker>,
 }
 
 impl Tui {
@@ -234,6 +356,9 @@ impl Tui {
             },
             scroll: 0,
             busy: false,
+            chat_history: Vec::new(),
+            free_chat: false,
+            picker: None,
         }
     }
 
@@ -272,6 +397,21 @@ impl Tui {
                 }
             }
             UiEvent::Command(outcome) => self.apply_command(outcome),
+            UiEvent::History(history) => self.chat_history = history,
+            UiEvent::Picker(sessions) => {
+                self.busy = false;
+                if sessions.is_empty() {
+                    self.push(Role::System, "没有符合条件的会话");
+                    self.picker = None;
+                    self.status.hint = "输入回答".to_string();
+                } else {
+                    self.picker = Some(Picker {
+                        sessions,
+                        selected: 0,
+                    });
+                    self.status.hint = "↑↓ 选择 · Enter 打开 · Esc 关闭".to_string();
+                }
+            }
             UiEvent::Done => {}
         }
     }
@@ -281,22 +421,58 @@ impl Tui {
         self.status.hint = "输入回答".to_string();
         let mut reset_status = false;
 
+        if outcome.toggle_chat {
+            if self.session_id.is_none() {
+                self.push(Role::System, "请先使用 /topic <话题> 新建会话");
+            } else {
+                self.free_chat = !self.free_chat;
+                self.status.hint = if self.free_chat {
+                    "自由对话".to_string()
+                } else {
+                    "输入回答".to_string()
+                };
+                self.push(
+                    Role::System,
+                    if self.free_chat {
+                        "已进入自由对话模式（/chat 退出）"
+                    } else {
+                        "已退出自由对话模式，回到陪练模式"
+                    },
+                );
+            }
+        }
+
         if let Some(session) = &outcome.started {
             self.session_id = Some(session.id.clone());
             self.topic = session.topic.clone();
             self.messages.clear();
+            self.chat_history.clear();
+            self.free_chat = false;
             reset_status = true;
         }
         if let Some(restored) = &outcome.restored {
             self.session_id = Some(restored.session.id.clone());
             self.topic = restored.session.topic.clone();
             self.messages.clear();
+            self.chat_history = restored
+                .history
+                .messages
+                .iter()
+                .filter(|m| m.role == "user" || m.role == "assistant")
+                .map(|m| ChatMessage {
+                    role: m.role.clone(),
+                    content: m.content.clone(),
+                })
+                .collect();
+            self.free_chat = false;
         }
         if let Some(id) = &outcome.deleted {
             if self.session_id.as_deref() == Some(id.as_str()) {
                 self.session_id = None;
                 self.topic.clear();
                 self.messages.clear();
+                self.chat_history.clear();
+                self.free_chat = false;
                 reset_status = true;
             }
         }
@@ -409,6 +585,55 @@ impl Tui {
         .style(Style::default().fg(Color::DarkGray))
         .block(Block::default().borders(Borders::TOP));
         terminal.draw(|f| f.render_widget(status, chunks[3]))?;
+
+        if let Some(picker) = &self.picker {
+            let picker_area = centered_rect(72, 60, area);
+            let lines: Vec<Line> = picker
+                .sessions
+                .iter()
+                .enumerate()
+                .map(|(index, session)| {
+                    let selected = index == picker.selected;
+                    Line::from(vec![
+                        Span::styled(
+                            if selected { "▸ " } else { "  " },
+                            Style::default()
+                                .fg(Color::Cyan)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(
+                            format!(
+                                "{}{} · {}",
+                                if session.pinned { "[置顶] " } else { "" },
+                                session.topic,
+                                commands::relative_time(
+                                    session.started_at,
+                                    std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_millis() as i64)
+                                        .unwrap_or(0)
+                                )
+                            ),
+                            Style::default().fg(if selected {
+                                Color::White
+                            } else {
+                                Color::Gray
+                            }),
+                        ),
+                    ])
+                })
+                .collect();
+            let widget = Paragraph::new(lines).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" 选择会话 · ↑↓ 移动 · Enter 打开 · Esc 关闭 "),
+            );
+            terminal.draw(|f| {
+                f.render_widget(Clear, picker_area);
+                f.render_widget(widget, picker_area);
+            })?;
+        }
+
         Ok(())
     }
 
@@ -456,6 +681,53 @@ impl Tui {
                             if key.kind != KeyEventKind::Press {
                                 continue;
                             }
+
+                            if self.picker.is_some() {
+                                match key.code {
+                                    KeyCode::Esc => {
+                                        self.picker = None;
+                                        self.status.hint = "输入回答".to_string();
+                                    }
+                                    KeyCode::Up => {
+                                        if let Some(picker) = &mut self.picker {
+                                            picker.selected = picker.selected.saturating_sub(1);
+                                        }
+                                    }
+                                    KeyCode::Down => {
+                                        if let Some(picker) = &mut self.picker {
+                                            picker.selected = (picker.selected + 1)
+                                                .min(picker.sessions.len().saturating_sub(1));
+                                        }
+                                    }
+                                    KeyCode::Enter => {
+                                        let id = self.picker.as_ref().and_then(|picker| {
+                                            picker.sessions.get(picker.selected).map(|s| s.id.clone())
+                                        });
+                                        self.picker = None;
+                                        if let Some(id) = id {
+                                            self.busy = true;
+                                            self.status.hint = "恢复会话中…".to_string();
+                                            let tx = tx.clone();
+                                            let service = Arc::clone(&self.service);
+                                            let config = Arc::clone(&self.config);
+                                            tokio::spawn(async move {
+                                                let outcome = commands::execute(
+                                                    commands::Command::Restore(id),
+                                                    &service,
+                                                    &config,
+                                                    &commands::CurrentSession::default(),
+                                                )
+                                                .await;
+                                                let _ = tx.send(UiEvent::Command(outcome));
+                                            });
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                                self.draw(terminal)?;
+                                continue;
+                            }
+
                             match key.code {
                                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
                                 KeyCode::Esc => break,
@@ -487,6 +759,79 @@ impl Tui {
                                                     "TUI 中不支持配置向导；请退出后使用 opensay --no-tui。"
                                                         .to_string(),
                                                 );
+                                            }
+                                            Ok(Some(commands::Command::Chat)) => {
+                                                if self.session_id.is_none() {
+                                                    self.push(
+                                                        Role::System,
+                                                        "请先使用 /topic <话题> 新建会话"
+                                                            .to_string(),
+                                                    );
+                                                } else {
+                                                    self.free_chat = !self.free_chat;
+                                                    self.status.hint = if self.free_chat {
+                                                        "自由对话".to_string()
+                                                    } else {
+                                                        "输入回答".to_string()
+                                                    };
+                                                    self.push(
+                                                        Role::System,
+                                                        if self.free_chat {
+                                                            "已进入自由对话模式（/chat 退出）"
+                                                        } else {
+                                                            "已退出自由对话模式，回到陪练模式"
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                            Ok(Some(commands::Command::Pick { query, limit })) => {
+                                                self.busy = true;
+                                                self.status.hint = "加载会话…".to_string();
+                                                let tx = tx.clone();
+                                                let service = Arc::clone(&self.service);
+                                                tokio::spawn(async move {
+                                                    let result = match query {
+                                                        Some(keyword) => {
+                                                            service
+                                                                .search_sessions(
+                                                                    keyword,
+                                                                    limit,
+                                                                    SessionSort::Recent,
+                                                                    SessionFilter::All,
+                                                                )
+                                                                .await
+                                                        }
+                                                        None => {
+                                                            service
+                                                                .list_sessions(
+                                                                    limit,
+                                                                    SessionSort::Recent,
+                                                                    SessionFilter::All,
+                                                                )
+                                                                .await
+                                                        }
+                                                    };
+                                                    match result {
+                                                        Ok(sessions) => {
+                                                            let _ =
+                                                                tx.send(UiEvent::Picker(sessions));
+                                                        }
+                                                        Err(e) => {
+                                                            let _ = tx.send(UiEvent::Message(
+                                                                Role::System,
+                                                                format!("加载会话失败：{e}"),
+                                                            ));
+                                                            let _ = tx.send(UiEvent::Status {
+                                                                hint: Some(
+                                                                    "输入回答".to_string(),
+                                                                ),
+                                                                busy: Some(false),
+                                                                state: None,
+                                                                attempts: None,
+                                                            });
+                                                        }
+                                                    }
+                                                });
                                             }
                                             Ok(Some(command)) => {
                                                 self.busy = true;
@@ -524,10 +869,21 @@ impl Tui {
                                     let tx = tx.clone();
                                     let service = Arc::clone(&self.service);
                                     let config = Arc::clone(&self.config);
-                                    let topic = self.topic.clone();
-                                    tokio::spawn(async move {
-                                        run_turn(&service, &config, &topic, answer, tx).await;
-                                    });
+                                    if self.free_chat {
+                                        let history = self.chat_history.clone();
+                                        tokio::spawn(async move {
+                                            run_chat(&service, &config, answer, history, tx).await;
+                                        });
+                                    } else {
+                                        let topic = self.topic.clone();
+                                        let history = self.chat_history.clone();
+                                        tokio::spawn(async move {
+                                            run_turn(
+                                                &service, &config, &topic, answer, history, tx,
+                                            )
+                                            .await;
+                                        });
+                                    }
                                 }
                                 _ => {}
                             }

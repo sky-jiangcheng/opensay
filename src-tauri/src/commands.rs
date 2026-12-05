@@ -5,8 +5,8 @@
 use opensay_app::CoachService;
 use opensay_core::{
     build_provider_config, ensure_master_key, expand_tilde, ChatOverride, CoachError, Config,
-    ErrorPayload, MachineSnapshot, ProviderId, ScoreReport, Session, SessionExport, SessionFilter,
-    SessionHistory, SessionSort, TtsEngine, TtsRequest, TtsSynthesizer, TurnRecord,
+    ErrorPayload, MachineSnapshot, MistakeItem, ProviderId, ScoreReport, Session, SessionExport,
+    SessionFilter, SessionHistory, SessionSort, TtsEngine, TtsRequest, TtsSynthesizer, TurnRecord,
 };
 use opensay_model::{ChatMessage, HttpTtsEngine};
 use tauri::State;
@@ -314,6 +314,24 @@ pub async fn low_score_turns(
     limit: usize,
 ) -> Result<Vec<TurnRecord>, ErrorPayload> {
     Ok(state.service.low_score_turns(below, limit).await?)
+}
+
+/// 错题本条目：低分轮次 + 最近一次打分 + 话题。
+#[tauri::command]
+pub async fn list_mistakes(
+    state: State<'_, AppState>,
+    below: u8,
+    limit: usize,
+) -> Result<Vec<MistakeItem>, ErrorPayload> {
+    Ok(state.service.list_mistakes(below, limit).await?)
+}
+
+#[tauri::command]
+pub async fn get_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<Session, ErrorPayload> {
+    Ok(state.service.get_session(session_id).await?)
 }
 
 /// 按话题搜索会话（空串等价于最近列表）。

@@ -4,8 +4,8 @@
 
 use opensay_app::CoachService;
 use opensay_core::{
-    Config, MachineSnapshot, MessageRecord, PracticeState, Session, SessionFilter, SessionHistory,
-    SessionSort, TurnRecord, Verdict,
+    Config, MachineSnapshot, MessageRecord, MistakeItem, PracticeState, Session, SessionFilter,
+    SessionHistory, SessionSort, TurnRecord, Verdict,
 };
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,6 +20,10 @@ pub const HELP: &str = "\
   /rename <会话 id> <新话题>
   /delete <会话 id> [--yes] 删除会话（需 --yes 确认）
   /export [会话 id] [md|json] [路径]
+  /review [--below N] [--limit N]  列出低分轮次（错题本）
+  /trail [会话 id]          查看轮次得分轨迹
+  /pick [关键词]            选择并恢复会话（TUI 支持 ↑↓）
+  /chat                     切换自由对话模式
   /config                   查看当前配置（仅行模式）
   /configure                重新配置（仅行模式）
   /help                     显示帮助
@@ -101,6 +105,16 @@ pub enum Command {
     },
     Configure,
     Config,
+    Chat,
+    Review {
+        below: Option<u8>,
+        limit: usize,
+    },
+    Trail(Option<String>),
+    Pick {
+        query: Option<String>,
+        limit: usize,
+    },
     Unknown(String),
 }
 
@@ -125,6 +139,10 @@ pub fn parse(input: &str) -> Result<Option<Command>, String> {
             Command::NewTopic(rest.to_string())
         }
         "/sessions" => parse_sessions(rest)?,
+        "/chat" => Command::Chat,
+        "/review" => parse_review(rest)?,
+        "/trail" => Command::Trail((!rest.is_empty()).then(|| rest.to_string())),
+        "/pick" => parse_pick(rest)?,
         "/restore" => {
             if rest.is_empty() {
                 return Err("用法: /restore <会话 id>".to_string());
@@ -222,6 +240,58 @@ fn parse_delete(rest: &str) -> Result<Command, String> {
     })
 }
 
+fn parse_review(rest: &str) -> Result<Command, String> {
+    let mut below = None;
+    let mut limit = 20usize;
+    let mut it = rest.split_whitespace();
+    while let Some(token) = it.next() {
+        match token {
+            "--below" => {
+                let value = it.next().ok_or("--below 缺少取值")?;
+                let parsed: u8 = value
+                    .parse()
+                    .map_err(|_| format!("无效 --below: {value}"))?;
+                if parsed > 100 {
+                    return Err("--below 必须在 0-100 之间".to_string());
+                }
+                below = Some(parsed);
+            }
+            "--limit" => {
+                let value = it.next().ok_or("--limit 缺少取值")?;
+                limit = value.parse().map_err(|_| format!("无效 limit: {value}"))?;
+            }
+            other => return Err(format!("未知参数: {other}")),
+        }
+    }
+    if limit == 0 {
+        return Err("limit 必须大于 0".to_string());
+    }
+    Ok(Command::Review { below, limit })
+}
+
+fn parse_pick(rest: &str) -> Result<Command, String> {
+    let mut words = Vec::new();
+    let mut limit = 20usize;
+    let mut it = rest.split_whitespace();
+    while let Some(token) = it.next() {
+        match token {
+            "--limit" => {
+                let value = it.next().ok_or("--limit 缺少取值")?;
+                limit = value.parse().map_err(|_| format!("无效 limit: {value}"))?;
+            }
+            other if other.starts_with("--") => return Err(format!("未知参数: {other}")),
+            word => words.push(word),
+        }
+    }
+    if limit == 0 {
+        return Err("limit 必须大于 0".to_string());
+    }
+    Ok(Command::Pick {
+        query: (!words.is_empty()).then(|| words.join(" ")),
+        limit,
+    })
+}
+
 fn parse_export(rest: &str) -> Result<Command, String> {
     let mut tokens = rest.split_whitespace().peekable();
     let mut id = None;
@@ -291,6 +361,7 @@ pub struct Outcome {
     pub deleted: Option<String>,
     pub snapshot: Option<MachineSnapshot>,
     pub quit: bool,
+    pub toggle_chat: bool,
 }
 
 pub async fn execute(
@@ -421,6 +492,57 @@ pub async fn execute(
             "TUI 中不支持配置向导；请退出后使用 opensay --no-tui 执行 /configure 或 /config。"
                 .to_string(),
         ),
+        Command::Chat => out.toggle_chat = true,
+        Command::Review { below, limit } => {
+            let below = below.unwrap_or(config.correction.thresholds.confirm_score);
+            match service.list_mistakes(below, limit).await {
+                Ok(items) if items.is_empty() => {
+                    out.lines.push(format!("没有低于 {below} 分的练习记录"));
+                }
+                Ok(items) => out.lines.extend(format_mistakes(&items)),
+                Err(e) => out.lines.push(format!("读取错题本失败: {e}")),
+            }
+        }
+        Command::Trail(id) => {
+            let session_id = id.or_else(|| current.id.clone());
+            let Some(session_id) = session_id else {
+                out.lines
+                    .push("当前没有会话可查看，请指定会话 id".to_string());
+                return out;
+            };
+            match service.get_session(session_id.clone()).await {
+                Ok(session) => match service.session_history(session_id).await {
+                    Ok(history) => out.lines.extend(format_trail(&session, &history)),
+                    Err(e) => out.lines.push(format!("读取轨迹失败: {e}")),
+                },
+                Err(e) => out.lines.push(format!("读取会话失败: {e}")),
+            }
+        }
+        Command::Pick { query, limit } => {
+            let result = match query {
+                Some(keyword) => {
+                    service
+                        .search_sessions(keyword, limit, SessionSort::Recent, SessionFilter::All)
+                        .await
+                }
+                None => {
+                    service
+                        .list_sessions(limit, SessionSort::Recent, SessionFilter::All)
+                        .await
+                }
+            };
+            match result {
+                Ok(sessions) if sessions.is_empty() => {
+                    out.lines.push("没有符合条件的会话".to_string());
+                }
+                Ok(sessions) => {
+                    out.lines.extend(format_sessions(&sessions, now_millis()));
+                    out.lines
+                        .push("使用 /restore <id> 打开；TUI 下可用 ↑↓ 选择后回车".to_string());
+                }
+                Err(e) => out.lines.push(format!("查询会话失败: {e}")),
+            }
+        }
         Command::Unknown(name) => out
             .lines
             .push(format!("未知命令: {name}（输入 /help 查看帮助）")),
@@ -446,6 +568,63 @@ async fn restore(
         .await
         .map_err(|e| e.to_string())?;
     Ok((session, history, snapshot))
+}
+
+pub fn format_mistakes(items: &[MistakeItem]) -> Vec<String> {
+    items
+        .iter()
+        .map(|item| {
+            let score = item
+                .score
+                .as_ref()
+                .map(|score| format!("{} 分 · {}", score.total, verdict_text(score.verdict)))
+                .unwrap_or_else(|| "未打分".to_string());
+            format!(
+                "{} · 第 {} 轮 · {} · {}",
+                item.topic, item.turn.ordinal, score, item.turn.session_id
+            )
+        })
+        .collect()
+}
+
+pub fn format_trail(session: &Session, history: &SessionHistory) -> Vec<String> {
+    let mut lines = vec![format!(
+        "会话「{}」 · {} 轮 · {} 次打分",
+        session.topic,
+        history.turns.len(),
+        history.scores.len()
+    )];
+    if history.turns.is_empty() {
+        lines.push("还没有练习记录。".to_string());
+        return lines;
+    }
+    for turn in &history.turns {
+        lines.push(format!(
+            "第 {} 轮 · {} · 尝试 {}",
+            turn.ordinal,
+            state_text(turn),
+            turn.attempts
+        ));
+        let mut scores: Vec<_> = history
+            .scores
+            .iter()
+            .filter(|score| score.turn_id == turn.id)
+            .collect();
+        if scores.is_empty() {
+            lines.push("  暂无打分".to_string());
+        } else {
+            scores.sort_by_key(|score| (score.created_at, score.attempt));
+            for score in scores {
+                lines.push(format!(
+                    "  第 {} 次 · {} 分 · {}",
+                    score.attempt,
+                    score.total,
+                    verdict_text(score.verdict)
+                ));
+            }
+        }
+    }
+    lines
 }
 
 pub fn format_sessions(sessions: &[Session], now: i64) -> Vec<String> {
@@ -734,5 +913,106 @@ mod tests {
         assert_eq!(lines[3].text, "评分 92 · 通过");
         assert_eq!(lines[4].speaker, Speaker::Coach);
         assert_eq!(lines[4].text, "good");
+    }
+
+    #[test]
+    fn parse_chat_review_trail_and_pick() {
+        assert_eq!(parse("/chat").unwrap().unwrap(), Command::Chat);
+        assert_eq!(
+            parse("/review --below 70 --limit 5").unwrap().unwrap(),
+            Command::Review {
+                below: Some(70),
+                limit: 5,
+            }
+        );
+        assert_eq!(
+            parse("/trail ses_1").unwrap().unwrap(),
+            Command::Trail(Some("ses_1".to_string()))
+        );
+        assert_eq!(
+            parse("/pick favorite food --limit 3").unwrap().unwrap(),
+            Command::Pick {
+                query: Some("favorite food".to_string()),
+                limit: 3,
+            }
+        );
+        assert!(parse("/review --below 101").is_err());
+    }
+
+    #[test]
+    fn format_mistakes_shows_score_and_topic() {
+        let turn = TurnRecord {
+            id: "turn_1".to_string(),
+            session_id: "ses_1".to_string(),
+            ordinal: 2,
+            prompt: String::new(),
+            state: PracticeState::NeedsCorrection,
+            attempts: 1,
+            created_at: 10,
+        };
+        let score = ScoreRecord {
+            id: "s1".to_string(),
+            turn_id: "turn_1".to_string(),
+            attempt: 1,
+            total: 61,
+            verdict: Verdict::NeedsCorrection,
+            dimensions: vec![],
+            model_id: "test".to_string(),
+            created_at: 20,
+        };
+        let rows = format_mistakes(&[MistakeItem {
+            turn,
+            score: Some(score),
+            topic: "Demo".to_string(),
+        }]);
+        assert_eq!(rows, vec!["Demo · 第 2 轮 · 61 分 · 需修改 · ses_1"]);
+    }
+
+    #[test]
+    fn format_trail_lists_attempt_scores() {
+        let session = session("ses_1", "Demo", false, 0);
+        let turn = TurnRecord {
+            id: "turn_1".to_string(),
+            session_id: "ses_1".to_string(),
+            ordinal: 1,
+            prompt: String::new(),
+            state: PracticeState::NeedsCorrection,
+            attempts: 2,
+            created_at: 10,
+        };
+        let scores = vec![
+            ScoreRecord {
+                id: "s1".to_string(),
+                turn_id: "turn_1".to_string(),
+                attempt: 1,
+                total: 70,
+                verdict: Verdict::NeedsCorrection,
+                dimensions: vec![],
+                model_id: "test".to_string(),
+                created_at: 20,
+            },
+            ScoreRecord {
+                id: "s2".to_string(),
+                turn_id: "turn_1".to_string(),
+                attempt: 2,
+                total: 88,
+                verdict: Verdict::Confirmed,
+                dimensions: vec![],
+                model_id: "test".to_string(),
+                created_at: 30,
+            },
+        ];
+        let lines = format_trail(
+            &session,
+            &SessionHistory {
+                turns: vec![turn],
+                messages: vec![],
+                scores,
+            },
+        );
+        assert_eq!(lines[0], "会话「Demo」 · 1 轮 · 2 次打分");
+        assert_eq!(lines[1], "第 1 轮 · 需修改 · 尝试 2");
+        assert_eq!(lines[2], "  第 1 次 · 70 分 · 需修改");
+        assert_eq!(lines[3], "  第 2 次 · 88 分 · 通过");
     }
 }
