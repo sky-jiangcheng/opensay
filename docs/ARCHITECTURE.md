@@ -1,15 +1,15 @@
 # 架构设计 · 开口 OpenSay
 
-> 状态：Phase 1 基线（as-built）+ 目标架构（to-be）。
-> 本文描述**为什么这样分层**、**现在缺什么**、**按什么顺序补**。实现细节见 `README.md`。
+> 状态：v0.2.0 as-built（Phase 0–3 已落地）+ 目标架构（to-be）。
+> 本文描述**为什么这样分层**、**关键决策**与**迁移过程**。实现细节见 [`README.md`](../README.md) / [`FEATURES.md`](FEATURES.md)。
 
 ---
 
 ## 0. 摘要
 
-当前代码是一个干净的三层结构：**UI → Tauri 命令 → opensay-core**。依赖方向单一，核心逻辑零 GUI 依赖、27 个测试可秒级验证。
+当前代码是**六边形 + Actor**：UI / CLI → `opensay-app`（`CoachService` + `CoachActor`）→ `opensay-core`，`model` 与 `store` 作为适配器挂在 app 外侧。核心逻辑零 GUI 依赖，`core` 的 73 个测试可秒级验证。
 
-但它只是**闭环的一半**：没有模型客户端、没有持久化、没有并发模型设计。本文的核心结论是——**先补 P0 的两块（ModelClient + Session/Turn 持久化），再用 Actor 替换 Mutex，最后收口错误域与观测性**。
+Phase 0–3 已全部落地：模型客户端、SQLite 持久化、Actor 串行、统一错误域、评测 CLI、TTS / ASR 与局域网只读同步。下面保留原迁移计划作为设计依据；与实现不一致处，以代码为准。
 
 ---
 
@@ -17,37 +17,32 @@
 
 ### 1.1 分层
 
-```
-┌──────────────────────────────────────────┐
-│ 前端（React/Vue + TS）                    │
-│ types/config.ts · config/schema.ts        │
-│ state/scoring.ts · state/machine.ts       │  ← 与 Rust 平行的镜像
-└──────────────────┬───────────────────────┘
-                   │ invoke（11 个命令）
-┌──────────────────▼───────────────────────┐
-│ src-tauri/commands.rs（薄壳）              │
-│ AppState { Mutex<Config>, Mutex<Machine> }│
-└──────────────────┬───────────────────────┘
-                   │ 直接函数调用
-┌──────────────────▼───────────────────────┐
-│ opensay-core（纯 Rust，零 GUI 依赖）       │
-│ config.rs · scoring.rs · state.rs         │
-└──────────────────────────────────────────┘
+```text
+桌面 App（Tauri + TS） / CLI（TUI / 行模式）
+        │ invoke / 斜杠命令
+src-tauri/commands.rs（薄壳） · cli/commands.rs
+        │
+opensay-app：CoachService + CoachActor（mpsc 串行）
+        ├── opensay-model：OpenAI 兼容 + SSE + 重试
+        ├── opensay-store：SQLite
+        └── opensay-core：配置 / 打分 / 状态机 / 端口
 ```
 
 ### 1.2 模块职责
 
 | 模块 | 职责 | 不应承担 |
 |---|---|---|
-| `core/config.rs` | 配置契约、字段级校验、密钥混淆 | 读写磁盘以外的 IO |
-| `core/scoring.rs` | 解析模型打分、按 rubric 重算总分、判定 | 发请求 |
-| `core/state.rs` | 练习状态机、阈值与次数控制 | 持久化、UI 文案 |
-| `src-tauri/commands.rs` | 命令转发、锁管理 | 业务规则 |
-| `frontend/*` | 渲染、输入、调用命令 | 判定业务状态 |
+| `core/` | 配置契约、打分解析、状态机、ASR / TTS 端口、导出 | GUI、网络、持久化细节 |
+| `model/` | OpenAI 兼容客户端、SSE、重试、TTS / ASR 引擎 | 业务判定 |
+| `store/` | SQLite 仓储：sessions / turns / messages / scores | 状态推进 |
+| `app/` | `CoachService` 编排、`CoachActor` 独占状态、落库回滚 | UI 文案、命令解析 |
+| `src-tauri/` | 命令转发、事件推送、局域网只读服务 | 业务规则 |
+| `cli/` | 斜杠命令、TUI / 行模式渲染 | 业务规则 |
+| `frontend/` | 渲染、输入、调用命令、类型镜像 | 判定业务状态 |
 
 ### 1.3 依赖方向
 
-`frontend → src-tauri → core`，**core 不反向依赖任何东西**。这是当前架构最重要的约束，必须继续保持。
+`frontend → src-tauri → app`；`cli → app`；`app → model / store / core`；`model` / `store` 只依赖 `core` 的端口与类型。**core 不反向依赖任何上层**，这是当前架构最重要的约束。
 
 ---
 
@@ -81,20 +76,22 @@
 
 **理由**：状态机不关心输入来自键盘还是麦克风。这个抽象如果现在不守住，后期接 ASR 要重写时序。
 
+**现状（v0.2.0）**：已按此落地——浏览器识别与 `asr_transcribe` 只产出文本并回填输入框，`submit_answer` 仍是唯一入口。
+
 ---
 
-## 3. 缺口分析
+## 3. 缺口 → 落地情况
 
-| 级别 | 缺口 | 后果 | 归属 |
+| 级别 | 原缺口 | 现状 | 落点 |
 |---|---|---|---|
-| **P0** | 无 ModelClient | 闭环跑不起来，UI 是空壳 | 本阶段 |
-| **P0** | 无 Session/Turn 持久化 | 崩溃丢数据；错题本/打卡/回归无从谈起 | 本阶段 |
-| **P1** | Mutex + 未来长 IO | 接入 LLM 后易在锁内 await，阻塞所有命令 | 下一步 |
-| **P1** | 前端双实现 | 规则改动漂移 | 持续 |
-| **P1** | 密钥仅混淆 | 无完整性保护；主密钥硬编码即失效 | 发布前 |
-| **P2** | 无统一错误域与重试 | 网络/超时/解析/越界混在 String | 收口阶段 |
-| **P2** | 无观测性 | 线上问题不可定位 | 收口阶段 |
-| **P2** | 无 CLI 评测入口 | 金标集只能写成测试 | 收口阶段 |
+| **P0** | 无 ModelClient | ✅ 已落地 | `model/`：score 非流式、chat_stream 流式 |
+| **P0** | 无 Session/Turn 持久化 | ✅ 已落地 | `store/`：SQLite 四表 |
+| **P1** | Mutex + 长 IO | ✅ 已替换 | `app/`：Actor + mpsc 串行 |
+| **P1** | 前端双实现 | ⚠️ 持续约束 | 前端不参与判定，只渲染 snapshot |
+| **P1** | 密钥仅混淆 | ⏳ 待接系统钥匙串 | 当前 `master.key` 0600 + OS 熵源 |
+| **P2** | 无统一错误域与重试 | ✅ 已落地 | `CoachError` + `score_with_retry` |
+| **P2** | 无观测性 | ✅ 已落地 | `tracing` + `RUST_LOG` |
+| **P2** | 无 CLI 评测入口 | ✅ 已落地 | `eval/`：金标集、方差、退出码 |
 
 ### 两个容易被忽略的架构事实
 
@@ -103,7 +100,7 @@
 - 打分调用：**非流式**、低温、必须返回严格 JSON；
 - 回复调用：**流式**、按 Persona、可宽松。
 
-因此 `ModelClient` 必须同时支持两种模式；配置也应拆成 `model.scoring` 与 `model.chat`。
+因此模型客户端必须同时支持两种模式；配置里 `model` 负责打分、`model.chat` 负责对话覆盖。
 
 **② 打分质量决定产品生死，本地 7B 模型可能不达标。**
 
@@ -111,7 +108,9 @@
 
 ---
 
-## 4. 目标架构（to-be）
+## 4. 目标架构（v0.2.0 已落地）
+
+> 以下为设计蓝图，v0.2.0 已按此实现；保留用于解释「为什么这样分层」。与代码不一致处，以代码为准。
 
 ### 4.1 六边形 + Actor
 
@@ -369,15 +368,15 @@ SSE 必须在 **Rust 侧**消费，再通过 Tauri event 推给前端。不要�
 
 ---
 
-## 9. 迁移计划
+## 9. 迁移记录（已完成）
 
 | 步骤 | 内容 | 验收 | 状态 |
 |---|---|---|---|
-| 1 | `ModelClient` trait + OpenAI 兼容实现（打分非流式 / 对话流式） | 一条真实调用链路跑通，金标集可打分 | ✅ 已落地（`model/` crate，16 测试） |
-| 2 | `SessionRepo` + SQLite，状态机从 DB 恢复 | 重启后状态不丢 | ✅ 已落地（`store/` crate，6 测试） |
-| 3 | Mutex → Actor | 长 IO 期间其他命令不阻塞 | ✅ 已落地（`app/` crate，5 测试） |
+| 1 | `ModelClient` trait + OpenAI 兼容实现（打分非流式 / 对话流式） | 一条真实调用链路跑通，金标集可打分 | ✅ 已落地（`model/` crate，34 测试） |
+| 2 | `SessionRepo` + SQLite，状态机从 DB 恢复 | 重启后状态不丢 | ✅ 已落地（`store/` crate，21 测试） |
+| 3 | Mutex → Actor | 长 IO 期间其他命令不阻塞 | ✅ 已落地（`app/` crate，22 测试） |
 | 4 | 统一 `CoachError` + 重试 + tracing | 错误可分类、可观测 | ✅ 已落地（`ErrorPayload` 线格式 + 退避重试 + tracing） |
-| 5 | `opensay-eval` CLI | 金标集一键回归 | ✅ 已落地（`eval/` crate，8 测试） |
+| 5 | `opensay-eval` CLI | 金标集一键回归 | ✅ 已落地（`eval/` crate，9 测试） |
 
 **顺序不可颠倒**：没有 1，UI 是空壳；没有 2，状态是幻觉；先做 1、2，3 的改动才最小。
 
@@ -388,4 +387,4 @@ SSE 必须在 **Rust 侧**消费，再通过 Tauri event 推给前端。不要�
 - 不做云同步 / 多端实时协作——PC 是唯一写端。
 - 不做课程体系与题库——只做"说—评—改—再说"的循环。
 - 不做账号系统——本地优先，配置即身份。
-- 不在 Phase 1 做语音输入——接口预留，不实现。
+- 不让语音绕过状态机——ASR 只产出文本，`submit_answer` 仍是唯一入口。
