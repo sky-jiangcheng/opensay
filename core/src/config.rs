@@ -142,7 +142,10 @@ pub fn save_config_file(config: &Config) -> Result<PathBuf, ConfigError> {
 }
 
 /// 在 `base` 之上更换模型供应商，其余配置（语音、纠正策略、持久化）原样保留。
-/// 明文 Key 只在此处加密一次；`api_key` 留空表示不修改，沿用 `base` 里已有的密文。
+/// 明文 Key 只在此处加密一次。
+///
+/// 同一供应商下 `api_key` 留空表示不修改；**切换供应商时旧 Key 与旧端点一律丢弃**，
+/// 避免把上一家的密钥/地址误发给新供应商。
 pub fn build_provider_config(
     base: &Config,
     provider: ProviderId,
@@ -155,6 +158,12 @@ pub fn build_provider_config(
 ) -> Result<Config, ConfigError> {
     let spec = providers::lookup(provider)
         .ok_or_else(|| ConfigError::invalid("provider", "未知供应商"))?;
+    let switched = base.model.provider != Some(provider);
+    // 前端禁用供应商下拉后仍可能把旧端点带回；切换供应商时视同未提供。
+    let explicit_url = base_url
+        .map(|url| url.trim().to_string())
+        .filter(|url| !url.is_empty())
+        .filter(|url| !(switched && base.model.base_url.as_deref() == Some(url.as_str())));
     let mut config = base.clone();
     config.model = ModelConfig {
         source: if provider == ProviderId::Ollama {
@@ -163,10 +172,13 @@ pub fn build_provider_config(
             ModelSource::ThirdParty
         },
         provider: Some(provider),
-        base_url: Some(base_url.unwrap_or_else(|| spec.base_url.unwrap_or_default().to_string())),
+        base_url: Some(
+            explicit_url.unwrap_or_else(|| spec.base_url.unwrap_or_default().to_string()),
+        ),
         model_id: model_id.to_string(),
         api_key: match api_key.map(str::trim).filter(|k| !k.is_empty()) {
             Some(plain) => Some(Secret::from_plaintext(plain, master_key)),
+            None if switched => None,
             None => base.model.api_key.clone(),
         },
         temperature,
@@ -1038,6 +1050,8 @@ mod tests {
     #[test]
     fn provider_config_blank_key_keeps_existing_ciphertext() {
         let mut base = sample();
+        base.model.provider = Some(ProviderId::Deepseek);
+        base.model.base_url = Some("https://api.deepseek.com/v1".to_string());
         base.model.api_key = Some(Secret::from_plaintext("sk-old", "master-key"));
 
         let cfg = build_provider_config(
@@ -1055,7 +1069,35 @@ mod tests {
         assert_eq!(
             cfg.model.api_key,
             base.model.api_key,
-            "留空表示不修改，应沿用原密文"
+            "同一供应商下留空表示不修改，应沿用原密文"
+        );
+    }
+
+    #[test]
+    fn switching_provider_drops_old_key_and_stale_url() {
+        let mut base = sample();
+        base.model.provider = Some(ProviderId::Deepseek);
+        base.model.base_url = Some("https://api.deepseek.com/v1".to_string());
+        base.model.api_key = Some(Secret::from_plaintext("sk-old", "master-key"));
+
+        // 切到 Ollama，同时把上一家的端点原样带回：两者都不应被沿用。
+        let cfg = build_provider_config(
+            &base,
+            ProviderId::Ollama,
+            "qwen2.5:7b",
+            None,
+            Some("https://api.deepseek.com/v1".to_string()),
+            0.3,
+            None,
+            "master-key",
+        )
+        .unwrap();
+
+        assert!(cfg.model.api_key.is_none(), "切换供应商必须清空旧密钥");
+        assert_eq!(
+            cfg.model.base_url.as_deref(),
+            Some("http://127.0.0.1:11434/v1"),
+            "切换供应商应使用新预设端点，而不是旧端点"
         );
     }
 

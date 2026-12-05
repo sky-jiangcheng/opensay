@@ -66,6 +66,8 @@ pub fn run() {
             commands::get_config,
             commands::startup_warnings,
             commands::save_config,
+            commands::save_preferences,
+            commands::progress_overview,
             commands::validate_config,
             commands::save_config_file,
             commands::load_config_file,

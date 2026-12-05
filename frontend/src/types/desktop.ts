@@ -85,6 +85,20 @@ export interface MistakeItem {
   topic: string;
 }
 
+/** 长期进步视图里的单次打分。 */
+export interface ProgressScore {
+  at: number;
+  total: number;
+  dimensions: DimensionScore[];
+}
+
+/** 跨会话的长期进步数据；scores 按时间升序。 */
+export interface ProgressOverview {
+  sessions: number;
+  turns: number;
+  scores: ProgressScore[];
+}
+
 export interface SessionHistory {
   turns: TurnRecord[];
   messages: MessageRecord[];

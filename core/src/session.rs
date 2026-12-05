@@ -90,6 +90,23 @@ pub struct SessionHistory {
     pub scores: Vec<ScoreRecord>,
 }
 
+/// 长期进步视图里的单次打分；只带展示需要的字段，避免把整份历史推给前端。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgressScore {
+    /// 打分时间（Unix 毫秒），由前端按本地时区分日聚合。
+    pub at: i64,
+    pub total: u8,
+    pub dimensions: Vec<DimensionScore>,
+}
+
+/// 跨会话的长期进步数据。`scores` 按时间升序。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgressOverview {
+    pub sessions: usize,
+    pub turns: usize,
+    pub scores: Vec<ProgressScore>,
+}
+
 /// 一次打分。**不可变**：只追加，不覆盖。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScoreRecord {

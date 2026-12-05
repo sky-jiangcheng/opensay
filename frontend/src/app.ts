@@ -10,13 +10,14 @@ import { blobToBase64, startRecording, type Recorder } from './asr/recorder';
 import { ApiError, api, desktopReady, onToken, onTts } from './bridge';
 import { verdictOf } from './state/scoring';
 import { createBrowserTts } from './tts/browser';
-import type { Config, ProviderId } from './types/config';
+import type { AsrEngine, Config, Persona, ProviderId, TtsEngine } from './types/config';
 import type {
   ChatMessage,
   LanStatus,
   MachineSnapshot,
   MessageRecord,
   MistakeItem,
+  ProgressScore,
   ScoreRecord,
   ScoreReport,
   Session,
@@ -31,15 +32,25 @@ type View = 'chat' | 'timeline';
 type Mode = 'coach' | 'free';
 type Theme = 'system' | 'light' | 'dark';
 
-const PROVIDERS: Array<{ id: ProviderId; label: string }> = [
-  { id: 'ollama', label: 'Ollama（本地）' },
-  { id: 'deepseek', label: 'DeepSeek' },
-  { id: 'openai', label: 'OpenAI' },
-  { id: 'azure', label: 'Azure OpenAI' },
-  { id: 'moonshot', label: 'Moonshot' },
-  { id: 'zhipu', label: '智谱' },
-  { id: 'dashscope', label: 'DashScope' },
-  { id: 'custom', label: '自定义端点' },
+const PROVIDERS: Array<{
+  id: ProviderId;
+  label: string;
+  baseUrl?: string;
+  needsKey: boolean;
+}> = [
+  { id: 'ollama', label: 'Ollama（本地）', baseUrl: 'http://127.0.0.1:11434/v1', needsKey: false },
+  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', needsKey: true },
+  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', needsKey: true },
+  { id: 'azure', label: 'Azure OpenAI', needsKey: true },
+  { id: 'moonshot', label: 'Moonshot（Kimi）', baseUrl: 'https://api.moonshot.cn/v1', needsKey: true },
+  { id: 'zhipu', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', needsKey: true },
+  {
+    id: 'dashscope',
+    label: '百炼（Qwen）',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    needsKey: true,
+  },
+  { id: 'custom', label: '自定义端点', needsKey: false },
 ];
 
 const STATE_LABEL: Record<string, string> = {
@@ -94,6 +105,8 @@ let collapsed = false;
 let searchTimer: number | undefined;
 let sortMode: SessionSort = 'recent';
 let sessionFilter: SessionFilter = 'all';
+let sessionLimit = 50;
+let mistakeLimit = 30;
 let theme: Theme = 'system';
 /** 最近一次提交的回答行：评分失败重试时复用它，避免重复气泡。 */
 let lastAnswerRow: HTMLElement | null = null;
@@ -152,7 +165,8 @@ function mountShell(): void {
           <button class="nav-item active" id="nav-chat" title="对话记录" aria-label="对话记录"><span class="nav-icon">◈</span><span class="nav-label">对话记录</span></button>
           <button class="nav-item" id="nav-timeline" title="练习轨迹" aria-label="练习轨迹"><span class="nav-icon">⎔</span><span class="nav-label">练习轨迹</span></button>
           <button class="nav-item" id="nav-mistakes" title="错题本" aria-label="错题本"><span class="nav-icon">◇</span><span class="nav-label">错题本</span></button>
-          <button class="nav-item" id="nav-settings" title="模型设置" aria-label="模型设置"><span class="nav-icon">⚙</span><span class="nav-label">模型设置</span></button>
+          <button class="nav-item" id="nav-progress" title="长期进步" aria-label="长期进步"><span class="nav-icon">↗</span><span class="nav-label">长期进步</span></button>
+          <button class="nav-item" id="nav-settings" title="设置" aria-label="设置"><span class="nav-icon">⚙</span><span class="nav-label">设置</span></button>
         </nav>
 
         <div class="side-tools">
@@ -227,7 +241,7 @@ function mountShell(): void {
     <div class="modal-mask hidden" id="settings-mask">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="modal-head">
-          <h2 id="settings-title">模型设置</h2>
+          <h2 id="settings-title">设置</h2>
           <button class="icon-btn" id="btn-close-settings" aria-label="关闭设置">✕</button>
         </div>
         <div class="modal-body">
@@ -243,13 +257,49 @@ function mountShell(): void {
           <div class="form-note">主题只影响本机桌面界面，不写入共享配置。</div>
           <div class="modal-divider">模型</div>
           <label>供应商<select id="f-provider"></select></label>
+          <div class="form-note">切换供应商会清空端点与 API Key，避免把上一家的密钥带到新供应商。</div>
           <label>打分模型 ID<input id="f-model" placeholder="deepseek-chat" /></label>
-          <label>API Key（留空表示不修改）<input id="f-key" type="password" placeholder="sk-…" /></label>
+          <label>API Key（同一供应商留空不修改）<input id="f-key" type="password" placeholder="sk-…" /></label>
           <label>base_url（custom / azure 必填）<input id="f-url" placeholder="http://127.0.0.1:11434/v1" /></label>
           <label>打分温度<input id="f-temp" type="number" step="0.1" min="0" max="2" placeholder="0.3" /></label>
           <div class="modal-divider">对话模型（可选，留空则沿用打分模型）</div>
           <label>对话模型 ID<input id="f-chat-model" placeholder="gpt-4o-mini" /></label>
           <label>对话温度<input id="f-chat-temp" type="number" step="0.1" min="0" max="2" placeholder="0.7" /></label>
+          <div class="modal-divider">练习与语音</div>
+          <label>老师风格
+            <select id="f-persona">
+              <option value="encouraging">鼓励型</option>
+              <option value="strict">严谨型</option>
+            </select>
+          </label>
+          <label>达标线（0-100）<input id="f-confirm" type="number" min="0" max="100" step="1" /></label>
+          <label>自动放行线（0-100）<input id="f-auto" type="number" min="0" max="100" step="1" /></label>
+          <label>每轮最多提交次数<input id="f-max" type="number" min="1" max="10" step="1" /></label>
+          <label class="check-row"><input id="f-tts-enabled" type="checkbox" /> 启用语音朗读（关闭后隐藏朗读入口）</label>
+          <label>朗读引擎
+            <select id="f-tts-engine">
+              <option value="browser">浏览器 / 系统语音</option>
+              <option value="openai">OpenAI TTS</option>
+              <option value="azure">Azure TTS</option>
+            </select>
+          </label>
+          <label class="check-row"><input id="f-asr-enabled" type="checkbox" /> 启用语音输入</label>
+          <label>识别引擎
+            <select id="f-asr-engine">
+              <option value="browser">浏览器识别</option>
+              <option value="http">HTTP 端点</option>
+              <option value="custom">自定义</option>
+            </select>
+          </label>
+          <label>识别语言
+            <select id="f-asr-lang">
+              <option value="">跟随应用</option>
+              <option value="en-US">en-US</option>
+              <option value="en-GB">en-GB</option>
+              <option value="en">en</option>
+            </select>
+          </label>
+          <div class="form-note">阈值与语音会写入共享配置，CLI 立即生效；语音服务地址仍在配置文件中维护。</div>
           <div class="modal-divider">局域网同步（只读，默认关闭）</div>
           <div class="lan-box" id="lan-box">
             <div class="lan-head">
@@ -285,6 +335,20 @@ function mountShell(): void {
         <div class="modal-foot">
           <span class="form-note" id="mistakes-note"></span>
           <button class="ghost-btn" id="btn-refresh-mistakes">刷新</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-mask hidden" id="progress-mask">
+      <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="progress-title">
+        <div class="modal-head">
+          <h2 id="progress-title">长期进步</h2>
+          <button class="icon-btn" id="btn-close-progress" aria-label="关闭长期进步">✕</button>
+        </div>
+        <div class="modal-body progress-body" id="progress-body"></div>
+        <div class="modal-foot">
+          <span class="form-note" id="progress-note"></span>
+          <button class="ghost-btn" id="btn-backup" type="button">备份全部会话</button>
+          <button class="ghost-btn" id="btn-refresh-progress" type="button">刷新</button>
         </div>
       </div>
     </div>
@@ -349,6 +413,16 @@ function renderSessions(): void {
       list.append(head);
     }
     list.append(sessionRow(s));
+  }
+
+  if (sessions.length >= sessionLimit) {
+    const more = el('button', 'side-more', `加载更多（已显示 ${sessions.length} 条）`);
+    more.type = 'button';
+    more.addEventListener('click', () => {
+      sessionLimit += 50;
+      void refreshSessions();
+    });
+    list.append(more);
   }
 }
 
@@ -421,8 +495,8 @@ async function refreshSessions(): Promise<void> {
   const query = input?.value.trim() ?? '';
   try {
     sessions = query
-      ? await api.searchSessions(query, 50, sortMode, sessionFilter)
-      : await api.listSessions(50, sortMode, sessionFilter);
+      ? await api.searchSessions(query, sessionLimit, sortMode, sessionFilter)
+      : await api.listSessions(sessionLimit, sortMode, sessionFilter);
     renderSessions();
   } catch (e) {
     system(`会话列表加载失败：${errorMessage(e)}`);
@@ -594,7 +668,11 @@ function renderHeader(): void {
   pill.classList.toggle('good', !busy && snapshot?.state === 'turn_complete');
 
   const input = byId<HTMLTextAreaElement>('input');
-  input.placeholder = session ? '用英文写出你的回答…' : '输入练习话题，例如 Describe your weekend';
+  input.placeholder = session
+    ? '用英文写出你的回答…'
+    : mode === 'free'
+      ? '输入任意英文，开始自由对话…'
+      : '输入练习话题，例如 Describe your weekend';
   input.disabled = busy;
   updateSendState();
 }
@@ -645,6 +723,14 @@ function renderModel(): void {
   const provider = config.model.provider ?? 'custom';
   chip.textContent = `${provider} · ${config.model.model_id}`;
   chip.title = chip.textContent;
+  const ttsOff = config.tts.enabled === false;
+  byId('btn-speak').classList.toggle('hidden', ttsOff);
+  if (ttsOff && autoSpeak) {
+    autoSpeak = false;
+    byId('btn-speak').classList.remove('on');
+    byId('btn-speak').setAttribute('aria-pressed', 'false');
+    localStorage.setItem('opensay.autoSpeak', '0');
+  }
   renderPrivacy();
 }
 
@@ -1111,7 +1197,7 @@ async function streamCoachReply(
     // 先落库再返回，保证下一轮创建前回复已经归属当前轮次。
     await api.recordMessage('assistant', text).catch(() => undefined);
   }
-  if (autoSpeak && text.trim()) {
+  if (autoSpeak && config?.tts?.enabled !== false && text.trim()) {
     void api.speak(text).catch(() => undefined);
   }
   if (text.trim()) announce(text);
@@ -1327,6 +1413,11 @@ async function send(): Promise<void> {
   input.style.height = 'auto';
   updateSendState();
 
+  if (!session && mode === 'free') {
+    await startFreeSession(text);
+    return;
+  }
+
   if (!session) {
     busy = true;
     renderHeader();
@@ -1367,6 +1458,36 @@ async function send(): Promise<void> {
   await runScore(text);
 }
 
+/**
+ * 自由对话没有会话时，先建一个「自由对话」会话再发送；
+ * 不能把用户的第一句话当成话题，否则侧栏会出现一句被误命名为话题的聊天。
+ */
+async function startFreeSession(first: string): Promise<void> {
+  busy = true;
+  renderHeader();
+  try {
+    const created = await api.startSession('自由对话');
+    session = created;
+    lastAnswerRow = null;
+    localStorage.setItem(ACTIVE_KEY, created.id);
+    snapshot = await api.snapshot();
+    chatHistory = [];
+    system('已开始自由对话；这里不打分，切回「陪练」才会进入评分流程。');
+    await refreshSessions();
+    renderHeader();
+    renderGoal();
+  } catch (e) {
+    byId<HTMLTextAreaElement>('input').value = first;
+    showError('创建自由对话失败', errorMessage(e), [{ label: '打开设置', onClick: openSettings }]);
+    busy = false;
+    renderHeader();
+    updateSendState();
+    return;
+  }
+  busy = false;
+  await runFreeChat(first);
+}
+
 // --- settings --------------------------------------------------------------
 
 function setFormError(text: string): void {
@@ -1383,11 +1504,31 @@ function openSettings(): void {
   byId<HTMLInputElement>('f-temp').value = String(config?.model.temperature ?? 0.3);
   byId<HTMLInputElement>('f-chat-model').value = config?.model.chat?.model_id ?? '';
   byId<HTMLInputElement>('f-chat-temp').value = '';
+
+  const thresholds = config?.correction?.thresholds;
+  byId<HTMLSelectElement>('f-persona').value =
+    config?.correction?.persona ?? config?.app.persona ?? 'encouraging';
+  byId<HTMLInputElement>('f-confirm').value = String(thresholds?.confirm_score ?? 85);
+  byId<HTMLInputElement>('f-auto').value = String(thresholds?.auto_pass_score ?? 90);
+  byId<HTMLInputElement>('f-max').value = String(thresholds?.max_attempts ?? 3);
+  byId<HTMLInputElement>('f-tts-enabled').checked = config?.tts?.enabled !== false;
+  setSelect('f-tts-engine', config?.tts?.engine ?? 'browser', 'browser');
+  byId<HTMLInputElement>('f-asr-enabled').checked = config?.asr?.enabled !== false;
+  setSelect('f-asr-engine', config?.asr?.engine ?? 'browser', 'browser');
+  setSelect('f-asr-lang', config?.asr?.language ?? '', '');
+
   byId<HTMLSelectElement>('f-theme').value = theme;
   setFormError('');
   byId('settings-mask').classList.remove('hidden');
   void refreshLan();
   byId<HTMLInputElement>('f-model').focus();
+}
+
+/** 下拉兜底：配置里出现当前 UI 未提供的引擎时，回退到可用项。 */
+function setSelect(id: string, value: string, fallback: string): void {
+  const select = byId<HTMLSelectElement>(id);
+  const exists = Array.from(select.options).some((opt) => opt.value === value);
+  select.value = exists ? value : fallback;
 }
 
 function closeSettings(): void {
@@ -1403,6 +1544,7 @@ function closeMistakes(): void {
 }
 
 async function openMistakes(): Promise<void> {
+  mistakeLimit = 30;
   byId('mistakes-mask').classList.remove('hidden');
   byId('nav-mistakes').classList.add('active');
   await refreshMistakes();
@@ -1413,15 +1555,24 @@ async function refreshMistakes(): Promise<void> {
   list.replaceChildren(el('div', 'side-empty', '加载中…'));
   const below = config?.correction?.thresholds?.confirm_score ?? 85;
   try {
-    const items = await api.listMistakes(below, 30);
+    const items = await api.listMistakes(below, mistakeLimit);
     list.replaceChildren();
     if (items.length === 0) {
       list.append(el('div', 'side-empty', `暂无低于 ${below} 分的练习记录`));
       byId('mistakes-note').textContent = '';
       return;
     }
-    byId('mistakes-note').textContent = `共 ${items.length} 条 · 低于 ${below} 分`;
+    byId('mistakes-note').textContent = `已显示 ${items.length} 条 · 低于 ${below} 分`;
     for (const item of items) list.append(mistakeRow(item));
+    if (items.length >= mistakeLimit) {
+      const more = el('button', 'ghost-btn mistakes-more', '加载更多');
+      more.type = 'button';
+      more.addEventListener('click', () => {
+        mistakeLimit += 30;
+        void refreshMistakes();
+      });
+      list.append(more);
+    }
   } catch (e) {
     list.replaceChildren(el('div', 'side-empty', `加载失败：${errorMessage(e)}`));
   }
@@ -1457,6 +1608,179 @@ function mistakeRow(item: MistakeItem): HTMLElement {
   return row;
 }
 
+// --- 长期进步 --------------------------------------------------------------
+
+function closeProgress(): void {
+  byId('progress-mask').classList.add('hidden');
+  byId('nav-progress').classList.remove('active');
+}
+
+async function openProgress(): Promise<void> {
+  byId('progress-mask').classList.remove('hidden');
+  byId('nav-progress').classList.add('active');
+  await refreshProgress();
+}
+
+/** 按本地时区分日聚合；只取最近 14 个有数据的日子。 */
+function dailyAverages(
+  scores: ProgressScore[],
+): Array<{ label: string; short: string; avg: number; count: number }> {
+  const buckets = new Map<
+    string,
+    { at: number; label: string; short: string; sum: number; count: number }
+  >();
+  for (const score of scores) {
+    const date = new Date(score.at);
+    const key = `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+    const bucket = buckets.get(key) ?? {
+      at: score.at,
+      label: `${date.getMonth() + 1}月${date.getDate()}日`,
+      short: `${date.getMonth() + 1}/${date.getDate()}`,
+      sum: 0,
+      count: 0,
+    };
+    bucket.sum += score.total;
+    bucket.count += 1;
+    bucket.at = Math.min(bucket.at, score.at);
+    buckets.set(key, bucket);
+  }
+  return Array.from(buckets.values())
+    .sort((a, b) => a.at - b.at)
+    .slice(-14)
+    .map((b) => ({ label: b.label, short: b.short, avg: b.sum / b.count, count: b.count }));
+}
+
+function dimensionAverages(scores: ProgressScore[]): Array<{ name: string; avg: number }> {
+  const map = new Map<string, { sum: number; count: number }>();
+  for (const score of scores) {
+    for (const dimension of score.dimensions) {
+      const cur = map.get(dimension.name) ?? { sum: 0, count: 0 };
+      cur.sum += dimension.score;
+      cur.count += 1;
+      map.set(dimension.name, cur);
+    }
+  }
+  return Array.from(map.entries()).map(([name, v]) => ({ name, avg: v.sum / v.count }));
+}
+
+function progressStat(label: string, value: string, hint?: string): HTMLElement {
+  const card = el('div', 'progress-stat');
+  card.append(el('span', 'progress-stat-label', label), el('b', 'progress-stat-value', value));
+  if (hint) card.append(el('span', 'progress-stat-hint', hint));
+  return card;
+}
+
+async function refreshProgress(): Promise<void> {
+  const body = byId('progress-body');
+  body.replaceChildren(el('div', 'side-empty', '加载中…'));
+  try {
+    const data = await api.progressOverview(200);
+    body.replaceChildren();
+    if (data.scores.length === 0) {
+      body.append(el('div', 'side-empty', '还没有可用于统计的打分记录'));
+      byId('progress-note').textContent = '';
+      return;
+    }
+
+    const confirm = config?.correction?.thresholds?.confirm_score ?? 85;
+    const average = data.scores.reduce((sum, s) => sum + s.total, 0) / data.scores.length;
+    const best = Math.max(...data.scores.map((s) => s.total));
+    const passed = data.scores.filter((s) => s.total >= confirm).length;
+
+    const stats = el('div', 'progress-stats');
+    stats.append(
+      progressStat('练习会话', String(data.sessions)),
+      progressStat('打分次数', String(data.scores.length)),
+      progressStat('平均分', average.toFixed(1)),
+      progressStat('最高分', String(best)),
+      progressStat('达标率', `${Math.round((passed / data.scores.length) * 100)}%`, `≥ ${confirm} 分`),
+    );
+    body.append(stats);
+
+    const recent = data.scores.slice(-10);
+    const previous = data.scores.slice(-20, -10);
+    if (previous.length > 0) {
+      const avgOf = (list: ProgressScore[]): number =>
+        list.reduce((sum, s) => sum + s.total, 0) / list.length;
+      const delta = avgOf(recent) - avgOf(previous);
+      const sign = delta >= 0 ? '+' : '';
+      body.append(
+        el(
+          'h3',
+          'progress-h',
+          `近 10 次较前 10 次 ${sign}${delta.toFixed(1)} 分`,
+        ),
+      );
+    }
+
+    const days = dailyAverages(data.scores);
+    body.append(el('h3', 'progress-h', '最近 14 天'));
+    const bars = el('div', 'progress-bars');
+    for (const day of days) {
+      const col = el('div', 'progress-bar-col');
+      col.title = `${day.label}：${day.avg.toFixed(1)} 分（${day.count} 次）`;
+      const bar = el('div', 'progress-bar');
+      bar.style.height = `${Math.max(4, Math.round(day.avg))}%`;
+      bar.classList.toggle('low', day.avg < confirm);
+      col.append(bar, el('span', 'progress-bar-label', day.short));
+      bars.append(col);
+    }
+    body.append(bars);
+
+    const dims = dimensionAverages(data.scores);
+    body.append(el('h3', 'progress-h', '维度平均'));
+    const dimBox = el('div', 'progress-dims');
+    for (const dim of dims) {
+      const row = el('div', 'progress-dim');
+      const head = el('div', 'progress-dim-head');
+      head.append(el('span', undefined, dim.name), el('b', undefined, dim.avg.toFixed(1)));
+      const track = el('div', 'progress-track');
+      const fill = el('div', 'progress-fill');
+      fill.style.width = `${Math.round(dim.avg)}%`;
+      track.append(fill);
+      row.append(head, track);
+      dimBox.append(row);
+    }
+    body.append(dimBox);
+
+    byId('progress-note').textContent = `基于最近 ${data.sessions} 个会话 · 共 ${data.turns} 轮`;
+  } catch (e) {
+    body.replaceChildren(el('div', 'side-empty', `加载失败：${errorMessage(e)}`));
+  }
+}
+
+/** 备份全部会话为单个 JSON；会话内容仍由后端导出，避免前端重建格式。 */
+async function backupAllSessions(): Promise<void> {
+  const note = byId('progress-note');
+  note.textContent = '正在打包会话…';
+  try {
+    const all = await api.listSessions(1000, 'recent', 'all');
+    const sessions: unknown[] = [];
+    for (const s of all) {
+      const data = await api.exportSession(s.id, 'json');
+      try {
+        sessions.push(JSON.parse(data.content));
+      } catch {
+        sessions.push({ topic: s.topic, content: data.content });
+      }
+    }
+    const payload = {
+      app: 'opensay',
+      exported_at: new Date().toISOString(),
+      sessions,
+    };
+    downloadFile(
+      `opensay-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json;charset=utf-8',
+    );
+    note.textContent = `已导出 ${sessions.length} 个会话`;
+    announce(`已备份 ${sessions.length} 个会话`);
+  } catch (e) {
+    note.textContent = `备份失败：${errorMessage(e)}`;
+  }
+}
+
 async function saveSettings(): Promise<void> {
   const provider = byId<HTMLSelectElement>('f-provider').value as ProviderId;
   const modelId = byId<HTMLInputElement>('f-model').value.trim();
@@ -1471,6 +1795,27 @@ async function saveSettings(): Promise<void> {
     return Number.isFinite(v) ? v : null;
   };
   const str = (id: string): string | null => byId<HTMLInputElement>(id).value.trim() || null;
+  const int = (id: string, fallback: number): number => {
+    const raw = byId<HTMLInputElement>(id).value.trim();
+    const value = Number(raw);
+    return raw && Number.isFinite(value) ? Math.trunc(value) : fallback;
+  };
+
+  const confirmScore = int('f-confirm', 85);
+  const autoPassScore = int('f-auto', 90);
+  const maxAttempts = int('f-max', 3);
+  if (confirmScore < 0 || confirmScore > 100 || autoPassScore < 0 || autoPassScore > 100) {
+    setFormError('分数阈值必须在 0-100 之间');
+    return;
+  }
+  if (confirmScore > autoPassScore) {
+    setFormError('达标线不能高于自动放行线');
+    return;
+  }
+  if (maxAttempts < 1) {
+    setFormError('每轮最多提交次数至少为 1');
+    return;
+  }
 
   try {
     config = await api.configure({
@@ -1482,12 +1827,27 @@ async function saveSettings(): Promise<void> {
       chatModelId: str('f-chat-model'),
       chatTemperature: num('f-chat-temp'),
     });
+    config = await api.savePreferences({
+      persona: byId<HTMLSelectElement>('f-persona').value as Persona,
+      confirmScore,
+      autoPassScore,
+      maxAttempts,
+      ttsEnabled: byId<HTMLInputElement>('f-tts-enabled').checked,
+      ttsEngine: byId<HTMLSelectElement>('f-tts-engine').value as TtsEngine,
+      asrEnabled: byId<HTMLInputElement>('f-asr-enabled').checked,
+      asrEngine: byId<HTMLSelectElement>('f-asr-engine').value as AsrEngine,
+      asrLanguage: str('f-asr-lang'),
+    });
+    if (!config.tts.enabled) {
+      autoSpeak = false;
+      localStorage.setItem('opensay.autoSpeak', '0');
+    }
     closeSettings();
     renderModel();
     renderGoal();
     renderHeader();
     renderMic();
-    system('模型配置已更新并保存');
+    system('设置已更新并保存');
   } catch (e) {
     setFormError(errorMessage(e));
   }
@@ -1680,6 +2040,7 @@ function switchView(next: View): void {
   byId('nav-chat').classList.toggle('active', next === 'chat');
   byId('nav-timeline').classList.toggle('active', next === 'timeline');
   byId('nav-mistakes').classList.remove('active');
+  byId('nav-progress').classList.remove('active');
   if (next === 'timeline') renderTimeline();
 }
 
@@ -1802,6 +2163,7 @@ async function boot(): Promise<void> {
 
   byId<HTMLInputElement>('session-search').addEventListener('input', () => {
     window.clearTimeout(searchTimer);
+    sessionLimit = 50;
     searchTimer = window.setTimeout(() => void refreshSessions(), 180);
   });
   const sortSelect = byId<HTMLSelectElement>('session-sort');
@@ -1811,6 +2173,7 @@ async function boot(): Promise<void> {
         ? sortSelect.value
         : 'recent';
     localStorage.setItem(SORT_KEY, sortMode);
+    sessionLimit = 50;
     void refreshSessions();
   });
 
@@ -1827,6 +2190,7 @@ async function boot(): Promise<void> {
         c.classList.toggle('active', active);
         c.setAttribute('aria-pressed', String(active));
       }
+      sessionLimit = 50;
       void refreshSessions();
     });
   }
@@ -1843,6 +2207,25 @@ async function boot(): Promise<void> {
   byId('btn-refresh-mistakes').addEventListener('click', () => void refreshMistakes());
   byId('mistakes-mask').addEventListener('click', (e) => {
     if (e.target === byId('mistakes-mask')) closeMistakes();
+  });
+  byId('nav-progress').addEventListener('click', () => void openProgress());
+  byId('btn-close-progress').addEventListener('click', closeProgress);
+  byId('btn-refresh-progress').addEventListener('click', () => void refreshProgress());
+  byId('btn-backup').addEventListener('click', () => void backupAllSessions());
+  byId('progress-mask').addEventListener('click', (e) => {
+    if (e.target === byId('progress-mask')) closeProgress();
+  });
+  // 切换供应商时清空端点与密钥输入，避免旧值被误当成新供应商的配置。
+  byId<HTMLSelectElement>('f-provider').addEventListener('change', (e) => {
+    const id = (e.target as HTMLSelectElement).value as ProviderId;
+    const spec = PROVIDERS.find((p) => p.id === id);
+    const url = byId<HTMLInputElement>('f-url');
+    const key = byId<HTMLInputElement>('f-key');
+    url.value = spec?.baseUrl ?? '';
+    url.placeholder = spec?.baseUrl ?? 'https://…/v1';
+    key.value = '';
+    key.placeholder = spec?.needsKey === false ? '该供应商无需 Key' : 'sk-…';
+    setFormError('');
   });
   byId('btn-close-settings').addEventListener('click', closeSettings);
   byId('btn-cancel-settings').addEventListener('click', closeSettings);
@@ -1886,6 +2269,11 @@ async function boot(): Promise<void> {
     const mask = byId('settings-mask');
     const settingsOpen = !mask.classList.contains('hidden');
     const mistakesOpen = !byId('mistakes-mask').classList.contains('hidden');
+    const progressOpen = !byId('progress-mask').classList.contains('hidden');
+    if (progressOpen && e.key === 'Escape') {
+      closeProgress();
+      return;
+    }
     if (mistakesOpen && e.key === 'Escape') {
       closeMistakes();
       return;

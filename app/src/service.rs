@@ -6,8 +6,9 @@
 
 use opensay_core::{
     chat_system_prompt, parse_report, score_system_prompt, score_user_message, CoachError, Config,
-    MachineSnapshot, MistakeItem, ModelEndpoint, ScoreReport, Secret, Session, SessionExport,
-    SessionFilter, SessionHistory, SessionSort, Thresholds, TurnRecord,
+    MachineSnapshot, MistakeItem, ModelEndpoint, ProgressOverview, ProgressScore, ScoreReport,
+    Secret, Session, SessionExport, SessionFilter, SessionHistory, SessionSort, Thresholds,
+    TurnRecord,
 };
 use opensay_model::{score_with_retry, ChatMessage, OpenAiClient, RetryPolicy};
 use std::collections::HashMap;
@@ -160,6 +161,41 @@ impl CoachService {
         }
 
         Ok(items)
+    }
+
+    /// 跨会话的长期进步数据：按最近会话汇总打分，供进度视图做趋势与维度统计。
+    ///
+    /// 只返回展示必需字段，避免把全部消息/轮次推给前端；`limit_sessions` 限制扫描范围。
+    pub async fn progress_overview(
+        &self,
+        limit_sessions: usize,
+    ) -> Result<ProgressOverview, CoachError> {
+        let sessions = self
+            .coach
+            .list_sessions(
+                limit_sessions.max(1),
+                SessionSort::Recent,
+                SessionFilter::All,
+            )
+            .await?;
+        let mut overview = ProgressOverview {
+            sessions: sessions.len(),
+            turns: 0,
+            scores: Vec::new(),
+        };
+        for session in &sessions {
+            let history = self.coach.session_history(session.id.clone()).await?;
+            overview.turns += history.turns.len();
+            overview
+                .scores
+                .extend(history.scores.into_iter().map(|score| ProgressScore {
+                    at: score.created_at,
+                    total: score.total,
+                    dimensions: score.dimensions,
+                }));
+        }
+        overview.scores.sort_by_key(|score| score.at);
+        Ok(overview)
     }
 
     pub async fn snapshot(&self) -> Result<MachineSnapshot, CoachError> {
