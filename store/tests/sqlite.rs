@@ -454,3 +454,65 @@ fn pinned_state_survives_reopen() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn search_combines_with_pinned_filter() {
+    let mut r = repo();
+    let pinned = r.create_session("Alpha pinned", "1.0.0", 300).unwrap();
+    let plain = r.create_session("Alpha plain", "1.0.0", 200).unwrap();
+    r.create_session("Beta other", "1.0.0", 100).unwrap();
+    r.set_session_pinned(&pinned.id, true).unwrap();
+
+    let hits = r
+        .search_sessions("alpha", 10, SessionSort::Recent, SessionFilter::Pinned)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, pinned.id);
+    assert!(hits.iter().all(|s| s.id != plain.id));
+
+    let none = r
+        .search_sessions("missing", 10, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
+    assert!(none.is_empty());
+}
+
+#[test]
+fn recent_filter_includes_exact_boundary() {
+    let mut r = repo();
+    let boundary = r.create_session("boundary", "1.0.0", 1_000).unwrap();
+    r.create_session("before", "1.0.0", 999).unwrap();
+
+    // `Since` 是闭区间：时间戳恰好等于边界也要包含。
+    let hits = r
+        .list_sessions(10, SessionSort::Oldest, SessionFilter::Since(1_000))
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, boundary.id);
+}
+
+#[test]
+fn filter_sort_and_limit_combine() {
+    let mut r = repo();
+    let s1 = r.create_session("low one", "1.0.0", 100).unwrap();
+    let s2 = r.create_session("low two", "1.0.0", 200).unwrap();
+    let s3 = r.create_session("low three", "1.0.0", 300).unwrap();
+    let good = r.create_session("good", "1.0.0", 400).unwrap();
+
+    let t1 = r.create_turn(&s1.id, 1, "p", 101).unwrap();
+    r.append_score(&make_score(&t1.id, 1, 60, 102)).unwrap();
+    let t2 = r.create_turn(&s2.id, 1, "p", 201).unwrap();
+    r.append_score(&make_score(&t2.id, 1, 70, 202)).unwrap();
+    let t3 = r.create_turn(&s3.id, 1, "p", 301).unwrap();
+    r.append_score(&make_score(&t3.id, 1, 80, 302)).unwrap();
+    let tg = r.create_turn(&good.id, 1, "p", 401).unwrap();
+    r.append_score(&make_score(&tg.id, 1, 95, 402)).unwrap();
+
+    // 低分 + 最早 + limit 2：只取时间最早的 s1、s2。
+    let hits = r
+        .list_sessions(2, SessionSort::Oldest, SessionFilter::LowScore(85))
+        .unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].id, s1.id);
+    assert_eq!(hits[1].id, s2.id);
+    assert!(hits.iter().all(|s| s.id != good.id));
+}

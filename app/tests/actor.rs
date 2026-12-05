@@ -520,3 +520,46 @@ async fn pinned_filter_via_actor() {
     assert!(all.iter().any(|s| s.id == pinned.id));
     assert!(all.iter().any(|s| s.id == plain.id));
 }
+
+#[tokio::test]
+async fn filter_combines_with_search_and_sort() {
+    let coach = handle();
+    for (topic, total) in [("low alpha", 60u8), ("low beta", 70), ("high alpha", 95)] {
+        coach
+            .start_session(topic.to_string(), "1.0.0".to_string())
+            .await
+            .unwrap();
+        coach.submit().await.unwrap();
+        coach.apply_score(report(total), meta()).await.unwrap();
+    }
+
+    // 关键词 + 低分筛选。
+    let searched = coach
+        .search_sessions(
+            "alpha".to_string(),
+            10,
+            SessionSort::Recent,
+            SessionFilter::LowScore(85),
+        )
+        .await
+        .unwrap();
+    assert_eq!(searched.len(), 1);
+    assert_eq!(searched[0].topic, "low alpha");
+
+    // 低分筛选 + 名称排序。
+    let by_topic = coach
+        .list_sessions(10, SessionSort::Topic, SessionFilter::LowScore(85))
+        .await
+        .unwrap();
+    assert_eq!(by_topic.len(), 2);
+    assert_eq!(by_topic[0].topic, "low alpha");
+    assert_eq!(by_topic[1].topic, "low beta");
+
+    // 低分筛选 + 最早排序 + limit。
+    let limited = coach
+        .list_sessions(1, SessionSort::Oldest, SessionFilter::LowScore(85))
+        .await
+        .unwrap();
+    assert_eq!(limited.len(), 1);
+    assert_eq!(limited[0].topic, "low alpha");
+}
