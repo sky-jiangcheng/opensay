@@ -37,6 +37,8 @@ pub struct CurrentContext {
     pub session_id: Option<String>,
     pub turn_id: Option<String>,
     pub ordinal: u32,
+    /// 当前轮问题，与 turns.prompt 同步。
+    pub prompt: String,
 }
 
 pub enum CoachCommand {
@@ -65,6 +67,7 @@ pub enum CoachCommand {
         reply: Reply<MachineSnapshot>,
     },
     NextTurn {
+        prompt: Option<String>,
         reply: Reply<MachineSnapshot>,
     },
     Reset {
@@ -183,8 +186,8 @@ impl CoachActor {
             } => {
                 let _ = reply.send(self.apply_score(report, meta));
             }
-            CoachCommand::NextTurn { reply } => {
-                let _ = reply.send(self.next_turn());
+            CoachCommand::NextTurn { prompt, reply } => {
+                let _ = reply.send(self.next_turn(prompt));
             }
             CoachCommand::Reset { reply } => {
                 let _ = reply.send(Ok(self.reset()));
@@ -199,10 +202,7 @@ impl CoachActor {
             } => {
                 let _ = reply.send(self.start_session(&topic, &config_version));
             }
-            CoachCommand::Restore {
-                session_id,
-                reply,
-            } => {
+            CoachCommand::Restore { session_id, reply } => {
                 let _ = reply.send(self.restore(&session_id));
             }
             CoachCommand::ListSessions {
@@ -269,10 +269,7 @@ impl CoachActor {
                         .map_err(CoachError::from),
                 );
             }
-            CoachCommand::SetThresholds {
-                thresholds,
-                reply,
-            } => {
+            CoachCommand::SetThresholds { thresholds, reply } => {
                 self.thresholds = thresholds;
                 // 状态机内部也持有阈值，必须同步，否则判定会用旧值。
                 self.machine.set_thresholds(thresholds);
@@ -289,6 +286,7 @@ impl CoachActor {
         } else {
             self.current.ordinal + 1
         };
+        snap.prompt = self.current.prompt.clone();
         snap
     }
 
@@ -313,7 +311,10 @@ impl CoachActor {
             Some(id) => id.clone(),
             None => {
                 let ordinal = self.current.ordinal + 1;
-                let turn = self.repo.create_turn(&session_id, ordinal, "", now_millis())?;
+                let prompt = self.current.prompt.clone();
+                let turn = self
+                    .repo
+                    .create_turn(&session_id, ordinal, &prompt, now_millis())?;
                 self.current.turn_id = Some(turn.id.clone());
                 self.current.ordinal = ordinal;
                 turn.id
@@ -344,15 +345,23 @@ impl CoachActor {
             .ok_or_else(|| CoachError::Internal(format!("会话不存在: {session_id}")))
     }
 
-    fn next_turn(&mut self) -> Result<MachineSnapshot, CoachError> {
+    fn next_turn(&mut self, prompt: Option<String>) -> Result<MachineSnapshot, CoachError> {
         if self.machine.state() != PracticeState::TurnComplete {
             // 交给状态机返回原有的非法转移错误。
             self.machine.next_turn()?;
         }
+        let prompt = prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .unwrap_or_default()
+            .to_string();
 
         if let Some(session_id) = self.current.session_id.clone() {
             let ordinal = self.current.ordinal + 1;
-            let turn = self.repo.create_turn(&session_id, ordinal, "", now_millis())?;
+            let turn = self
+                .repo
+                .create_turn(&session_id, ordinal, &prompt, now_millis())?;
             self.machine.next_turn()?;
             self.current.turn_id = Some(turn.id);
             self.current.ordinal = ordinal;
@@ -360,6 +369,7 @@ impl CoachActor {
             self.machine.next_turn()?;
             self.current.turn_id = None;
         }
+        self.current.prompt = prompt;
         Ok(self.snap())
     }
 
@@ -391,11 +401,7 @@ impl CoachActor {
         }
     }
 
-    fn persist(
-        &mut self,
-        report: &ScoreReport,
-        meta: &PersistMeta,
-    ) -> Result<(), CoachError> {
+    fn persist(&mut self, report: &ScoreReport, meta: &PersistMeta) -> Result<(), CoachError> {
         let now = now_millis();
 
         let session_id = match &self.current.session_id {
@@ -418,6 +424,7 @@ impl CoachActor {
                     .create_turn(&session_id, ordinal, &meta.topic, now)?;
                 self.current.turn_id = Some(turn.id.clone());
                 self.current.ordinal = ordinal;
+                self.current.prompt = meta.topic.clone();
                 turn.id
             }
         };
@@ -444,7 +451,8 @@ impl CoachActor {
             created_at: now,
         })?;
 
-        self.repo.save_turn_state(&turn_id, self.machine.state(), attempt)?;
+        self.repo
+            .save_turn_state(&turn_id, self.machine.state(), attempt)?;
 
         tracing::debug!(
             turn_id = %turn_id,
@@ -456,23 +464,18 @@ impl CoachActor {
         Ok(())
     }
 
-    fn start_session(
-        &mut self,
-        topic: &str,
-        config_version: &str,
-    ) -> Result<Session, CoachError> {
+    fn start_session(&mut self, topic: &str, config_version: &str) -> Result<Session, CoachError> {
         let session = self
             .repo
             .create_session(topic, config_version, now_millis())?;
         self.machine = PracticeMachine::new(self.thresholds);
         // 会话一建立就落一条轮次，消息与打分才有稳定的归属。
-        let turn = self
-            .repo
-            .create_turn(&session.id, 1, topic, now_millis())?;
+        let turn = self.repo.create_turn(&session.id, 1, topic, now_millis())?;
         self.current = CurrentContext {
             session_id: Some(session.id.clone()),
             turn_id: Some(turn.id),
             ordinal: 1,
+            prompt: topic.to_string(),
         };
         Ok(session)
     }
@@ -503,17 +506,14 @@ impl CoachActor {
             .get_session(session_id)?
             .ok_or_else(|| CoachError::Internal(format!("会话不存在: {session_id}")))?;
         let history = self.session_history(session_id)?;
-        opensay_core::export_session(&session, &history, format)
-            .map_err(CoachError::Internal)
+        opensay_core::export_session(&session, &history, format).map_err(CoachError::Internal)
     }
 
     fn restore(&mut self, session_id: &str) -> Result<MachineSnapshot, CoachError> {
         // 会话可能已被删除：给出明确错误，避免恢复出空上下文。
-        if self.repo.get_session(session_id)?.is_none() {
-            return Err(CoachError::Storage(opensay_core::RepoError::NotFound(
-                session_id.to_string(),
-            )));
-        }
+        let session = self.repo.get_session(session_id)?.ok_or_else(|| {
+            CoachError::Storage(opensay_core::RepoError::NotFound(session_id.to_string()))
+        })?;
         let mut turns = self.repo.list_turns(session_id)?;
 
         // 上一轮已完成但还没点“下一轮”（例如应用在打分后退出）：恢复时直接进入新一轮，
@@ -524,7 +524,9 @@ impl CoachActor {
             .unwrap_or(false)
         {
             let ordinal = turns.last().map(|t| t.ordinal).unwrap_or(0) + 1;
-            let turn = self.repo.create_turn(session_id, ordinal, "", now_millis())?;
+            let turn = self
+                .repo
+                .create_turn(session_id, ordinal, &session.topic, now_millis())?;
             turns.push(turn);
         }
 
@@ -548,10 +550,17 @@ impl CoachActor {
         });
 
         self.machine = PracticeMachine::restore(self.thresholds, state, attempts, report);
+        let prompt = turn
+            .as_ref()
+            .map(|t| t.prompt.trim())
+            .filter(|p| !p.is_empty())
+            .unwrap_or(&session.topic)
+            .to_string();
         self.current = CurrentContext {
             session_id: Some(session_id.to_string()),
             turn_id: turn.as_ref().map(|t| t.id.clone()),
             ordinal: turn.as_ref().map(|t| t.ordinal).unwrap_or(0),
+            prompt,
         };
 
         let mut snap = self.snap();
@@ -685,7 +694,8 @@ impl CoachHandle {
     }
 
     pub async fn cancel_submit(&self) -> Result<MachineSnapshot, CoachError> {
-        self.call(|reply| CoachCommand::CancelSubmit { reply }).await
+        self.call(|reply| CoachCommand::CancelSubmit { reply })
+            .await
     }
 
     pub async fn record_message(&self, role: String, content: String) -> Result<(), CoachError> {
@@ -697,10 +707,7 @@ impl CoachHandle {
         .await
     }
 
-    pub async fn session_history(
-        &self,
-        session_id: String,
-    ) -> Result<SessionHistory, CoachError> {
+    pub async fn session_history(&self, session_id: String) -> Result<SessionHistory, CoachError> {
         self.call(|reply| CoachCommand::SessionHistory { session_id, reply })
             .await
     }
@@ -723,8 +730,9 @@ impl CoachHandle {
         .await
     }
 
-    pub async fn next_turn(&self) -> Result<MachineSnapshot, CoachError> {
-        self.call(|reply| CoachCommand::NextTurn { reply }).await
+    pub async fn next_turn(&self, prompt: Option<String>) -> Result<MachineSnapshot, CoachError> {
+        self.call(|reply| CoachCommand::NextTurn { prompt, reply })
+            .await
     }
 
     pub async fn reset(&self) -> Result<MachineSnapshot, CoachError> {
@@ -834,8 +842,12 @@ impl CoachHandle {
         below: u8,
         limit: usize,
     ) -> Result<Vec<TurnRecord>, CoachError> {
-        self.call(|reply| CoachCommand::LowScoreTurns { below, limit, reply })
-            .await
+        self.call(|reply| CoachCommand::LowScoreTurns {
+            below,
+            limit,
+            reply,
+        })
+        .await
     }
 
     pub async fn set_thresholds(&self, thresholds: Thresholds) -> Result<(), CoachError> {

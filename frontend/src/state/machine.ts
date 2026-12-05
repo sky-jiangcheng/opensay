@@ -20,6 +20,7 @@ export interface Transition {
 export interface MachineSnapshot {
   state: PracticeState;
   round: number;
+  prompt: string;
   attempts: number;
   max_attempts: number;
   attempts_remaining: number;
@@ -72,6 +73,7 @@ export class PracticeMachine {
     return {
       state: this.state,
       round: 1,
+      prompt: '',
       attempts: this.attempts,
       max_attempts: this.thresholds.max_attempts,
       attempts_remaining: this.getAttemptsRemaining(),

@@ -197,6 +197,7 @@ function mountShell(): void {
           <span class="pill" id="state-pill" aria-live="polite">就绪</span>
         </header>
 
+        <div class="startup-banner hidden" id="startup-banner" role="alert"></div>
         <div class="messages" id="messages"></div>
         <div class="timeline hidden" id="timeline"></div>
 
@@ -574,6 +575,8 @@ function renderHeader(): void {
   const parts: string[] = [];
   if (session) {
     parts.push(`第 ${snapshot?.round ?? 1} 轮`);
+    const prompt = snapshot?.prompt.trim() || session.topic.trim();
+    if (prompt && prompt !== session.topic) parts.push(`当前问题：${prompt}`);
     parts.push(`达标线 ${thresholds().confirm} 分`);
     if (mode === 'free') parts.push('自由对话');
   }
@@ -746,14 +749,17 @@ function scoreDetails(report: ScoreReport): HTMLElement {
 }
 
 /** 默认只显示分数胶囊；点击后在回答下方展开维度与建议。 */
-function scoreSummary(report: ScoreReport, opts: { attempt?: number } = {}): HTMLElement {
+function scoreSummary(
+  report: ScoreReport,
+  opts: { attempt?: number; released?: boolean } = {},
+): HTMLElement {
   const t = thresholds();
   const verdict = verdictOf(report, {
     confirm_score: t.confirm,
     auto_pass_score: t.auto,
     max_attempts: t.max,
   });
-  const v = VERDICT_LABEL[verdict];
+  const v = opts.released ? { text: '未达标放行', tone: 'warn' } : VERDICT_LABEL[verdict];
 
   const wrap = el('div', 'answer-score');
   const btn = el('button', 'score-pill');
@@ -784,12 +790,12 @@ function scoreSummary(report: ScoreReport, opts: { attempt?: number } = {}): HTM
 function attachScore(
   row: HTMLElement | null,
   report: ScoreReport,
-  opts: { attempt?: number; scroll?: boolean } = {},
+  opts: { attempt?: number; released?: boolean; scroll?: boolean } = {},
 ): void {
   if (!row) return;
   const body = row.querySelector<HTMLElement>('.msg-body');
   if (!body) return;
-  body.append(scoreSummary(report, { attempt: opts.attempt }));
+  body.append(scoreSummary(report, { attempt: opts.attempt, released: opts.released }));
   if (opts.scroll !== false) scrollBottom();
 }
 
@@ -966,6 +972,15 @@ function renderRestoredHistory(history: SessionHistory): void {
     scoresByTurn.set(score.turn_id, list);
   }
 
+  const turnsById = new Map(history.turns.map((turn) => [turn.id, turn]));
+  const released = (score: ScoreRecord): boolean => {
+    const turn = turnsById.get(score.turn_id);
+    return (
+      turn?.state === 'turn_complete' &&
+      score.attempt === turn.attempts &&
+      score.verdict === 'needs_correction'
+    );
+  };
   const used = new Map<string, number>();
   const messages = [...history.messages].sort((a, b) => a.created_at - b.created_at);
   for (const msg of messages) {
@@ -979,7 +994,11 @@ function renderRestoredHistory(history: SessionHistory): void {
     const index = used.get(msg.turn_id) ?? 0;
     const score = list[index];
     if (score) {
-      attachScore(row, reportFromScore(score), { attempt: score.attempt, scroll: false });
+      attachScore(row, reportFromScore(score), {
+        attempt: score.attempt,
+        released: released(score),
+        scroll: false,
+      });
       used.set(msg.turn_id, index + 1);
     }
   }
@@ -990,7 +1009,11 @@ function renderRestoredHistory(history: SessionHistory): void {
     const bubble = addMessage('user', '历史评分记录（回答不可用）');
     const row = bubble.closest<HTMLElement>('.msg');
     for (const score of orphaned) {
-      attachScore(row, reportFromScore(score), { attempt: score.attempt, scroll: false });
+      attachScore(row, reportFromScore(score), {
+        attempt: score.attempt,
+        released: released(score),
+        scroll: false,
+      });
     }
   }
 
@@ -1125,7 +1148,7 @@ async function continueTurn(): Promise<void> {
   busy = true;
   renderHeader();
   try {
-    snapshot = await api.nextTurn();
+    snapshot = await api.nextTurn(session?.topic);
     clearError();
     system('本轮完成，已进入下一轮。');
     renderHeader();
@@ -1172,10 +1195,39 @@ async function runFreeChat(text: string, opts: { appendUser?: boolean } = {}): P
   }
 }
 
+/** 从老师回复的末尾提取追问；没有追问时本轮继续沿用原话题。 */
+function followUpQuestion(reply: string): string | null {
+  const lines = reply.split('\n').reverse();
+  for (const line of lines) {
+    const clean = line.replace(/^[-*#>\s]+/, '').trim();
+    const questions = clean.match(/[^。！？!?]*[?？]/g);
+    if (!questions?.length) continue;
+    const question = questions[questions.length - 1].trim().replace(/^[*_]+|[*_]+$/g, '');
+    if (question) return question.slice(0, 500);
+  }
+  return null;
+}
+
+/** 对话反馈必须看到评分，避免低分回答收到完全相反的口头评价。 */
+function coachFeedbackPrompt(prompt: string, answer: string, report: ScoreReport): string {
+  const dimensions = report.dimensions
+    .map((d) => `- ${d.name}：${d.score}/100${d.comment ? `；${d.comment}` : ''}`)
+    .join('\n');
+  return `当前问题：${prompt}\n我的回答：${answer}\n\n本次评分：${report.total}/100\n${dimensions}\n请结合以上评分回应，语气与分数保持一致，并自然提出一个下一步问题。`;
+}
+
+function wasReleased(snapshot: MachineSnapshot): boolean {
+  return (
+    snapshot.state === 'turn_complete' &&
+    snapshot.attempts >= snapshot.max_attempts &&
+    (snapshot.last_report?.total ?? 100) < thresholds().confirm
+  );
+}
+
 async function runScore(text: string, opts: { appendUser?: boolean } = {}): Promise<void> {
   if (!session || busy) return;
   const { appendUser = true } = opts;
-  const topic = session.topic;
+  const topic = snapshot?.prompt.trim() || session.topic;
   clearError();
   busy = true;
   renderHeader();
@@ -1223,8 +1275,9 @@ async function runScore(text: string, opts: { appendUser?: boolean } = {}): Prom
 
   thinking.remove();
   snapshot = scored;
+  const released = wasReleased(scored);
   if (scored.last_report) {
-    attachScore(lastAnswerRow, scored.last_report, { attempt: scored.attempts });
+    attachScore(lastAnswerRow, scored.last_report, { attempt: scored.attempts, released });
   }
   renderHeader();
   renderGoal();
@@ -1232,15 +1285,18 @@ async function runScore(text: string, opts: { appendUser?: boolean } = {}): Prom
   const total = scored.last_report?.total;
   announce(
     total != null
-      ? `评分完成：${total} 分，${STATE_LABEL[scored.state] ?? scored.state}`
+      ? `评分完成：${total} 分，${released ? '未达标放行' : STATE_LABEL[scored.state] ?? scored.state}`
       : `评分完成：${STATE_LABEL[scored.state] ?? scored.state}`,
   );
 
   if (scored.state === 'turn_complete') {
     try {
-      await streamCoachReply(`话题：${topic}\n我的回答：${text}`);
-      snapshot = await api.nextTurn();
-      system('本轮完成，已进入下一轮。');
+      const reply = await streamCoachReply(
+        scored.last_report ? coachFeedbackPrompt(topic, text, scored.last_report) : `当前问题：${topic}\n我的回答：${text}`,
+      );
+      const nextPrompt = followUpQuestion(reply) ?? session.topic;
+      snapshot = await api.nextTurn(nextPrompt);
+      system(released ? '已达最大修改次数，本轮按最佳努力放行，已进入下一轮。' : '本轮完成，已进入下一轮。');
       renderHeader();
       renderGoal();
       renderTimeline();
@@ -1893,6 +1949,11 @@ async function boot(): Promise<void> {
     renderMic();
     system(`配置加载失败：${errorMessage(e)}`);
   }
+
+  const warnings = await api.startupWarnings().catch(() => [] as string[]);
+  const banner = byId('startup-banner');
+  banner.replaceChildren(...warnings.map((warning) => el('div', 'startup-warning', warning)));
+  banner.classList.toggle('hidden', warnings.length === 0);
 
   try {
     await refreshSessions();

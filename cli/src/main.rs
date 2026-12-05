@@ -13,7 +13,9 @@ mod configure;
 mod tui;
 
 use opensay_app::App;
-use opensay_core::{PracticeState, ScoreReport, Thresholds, Verdict};
+use opensay_core::{
+    coach_feedback_prompt, follow_up_question, PracticeState, ScoreReport, Thresholds, Verdict,
+};
 use opensay_model::ChatMessage;
 use std::io::{self, BufRead, Write};
 
@@ -82,7 +84,7 @@ fn verdict_text(v: Verdict) -> &'static str {
     }
 }
 
-fn print_report(report: &ScoreReport, thresholds: &Thresholds) {
+fn print_report(report: &ScoreReport, thresholds: &Thresholds, released: bool) {
     println!("── 打分 ──");
     for d in &report.dimensions {
         println!("  {:<12} {:>3}  (权重 {:.2})", d.name, d.score, d.weight);
@@ -93,7 +95,11 @@ fn print_report(report: &ScoreReport, thresholds: &Thresholds) {
     println!(
         "  总分 {} · {}",
         report.total,
-        verdict_text(report.verdict(thresholds))
+        if released {
+            "未达标放行"
+        } else {
+            verdict_text(report.verdict(thresholds))
+        }
     );
     for c in &report.comments {
         println!("  · {c}");
@@ -103,6 +109,7 @@ fn print_report(report: &ScoreReport, thresholds: &Thresholds) {
 fn print_outcome(
     outcome: &commands::Outcome,
     session_id: &mut Option<String>,
+    session_topic: &mut String,
     topic: &mut String,
     chat_history: &mut Vec<ChatMessage>,
     free_chat: &mut bool,
@@ -127,13 +134,21 @@ fn print_outcome(
     }
     if let Some(session) = &outcome.started {
         *session_id = Some(session.id.clone());
+        *session_topic = session.topic.clone();
         *topic = session.topic.clone();
         chat_history.clear();
         *free_chat = false;
+        println!("当前问题：{topic}");
     }
     if let Some(restored) = &outcome.restored {
         *session_id = Some(restored.session.id.clone());
-        *topic = restored.session.topic.clone();
+        *session_topic = restored.session.topic.clone();
+        *topic = outcome
+            .snapshot
+            .as_ref()
+            .map(|s| s.prompt.clone())
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or_else(|| restored.session.topic.clone());
         chat_history.clear();
         chat_history.extend(
             restored
@@ -155,15 +170,17 @@ fn print_outcome(
             };
             println!("{prefix} {}", line.text);
         }
+        println!("当前问题：{topic}");
     }
     if let Some(session) = &outcome.renamed {
         if session_id.as_deref() == Some(session.id.as_str()) {
-            *topic = session.topic.clone();
+            *session_topic = session.topic.clone();
         }
     }
     if let Some(id) = &outcome.deleted {
         if session_id.as_deref() == Some(id.as_str()) {
             *session_id = None;
+            session_topic.clear();
             topic.clear();
             chat_history.clear();
             *free_chat = false;
@@ -213,6 +230,7 @@ async fn main() {
             }
         }
     };
+    let startup_warnings = app.startup_warnings.clone();
     let mut config = app.config;
     let service = app.service;
     let mut thresholds = config.correction.thresholds;
@@ -223,27 +241,33 @@ async fn main() {
     // TTY 下默认全屏 TUI；非 TTY（管道/CI）或 --no-tui 用轻量行模式。
     let use_tui = !args.no_tui && io::stdin().is_terminal() && io::stdout().is_terminal();
 
+    // 允许留空直接进入，再 /pick 或 /restore；不必为了看历史先创建新会话。
     let mut topic = match args.topic {
         Some(t) => t,
-        None => match prompt("话题> ") {
-            Some(t) if !t.is_empty() => t,
-            _ => return,
+        None => match prompt("话题（留空进入历史会话）> ") {
+            Some(t) => t.trim().to_string(),
+            None => return,
         },
     };
 
-    let session = match service.start_session(&config, topic.clone()).await {
-        Ok(s) => {
-            if !use_tui {
-                println!("会话 {} 已开始 · 话题「{}」", s.id, s.topic);
+    let mut session_id = None;
+    let mut session_topic = String::new();
+    if !topic.is_empty() {
+        let session = match service.start_session(&config, topic.clone()).await {
+            Ok(s) => {
+                if !use_tui {
+                    println!("会话 {} 已开始 · 话题「{}」", s.id, s.topic);
+                }
+                s
             }
-            s
-        }
-        Err(e) => {
-            eprintln!("开始会话失败: {e}");
-            return;
-        }
-    };
-    let mut session_id = Some(session.id.clone());
+            Err(e) => {
+                eprintln!("开始会话失败: {e}");
+                return;
+            }
+        };
+        session_topic = session.topic.clone();
+        session_id = Some(session.id);
+    }
     let mut chat_history: Vec<ChatMessage> = Vec::new();
     let mut free_chat = false;
 
@@ -252,12 +276,20 @@ async fn main() {
             Arc::new(config),
             Arc::new(service),
             topic,
-            Some(session.id),
+            session_id,
+            startup_warnings,
         );
         if let Err(e) = tui.run().await {
             eprintln!("TUI 运行失败：{e}");
         }
         return;
+    }
+
+    for warning in &startup_warnings {
+        eprintln!("警告：{warning}");
+    }
+    if session_id.is_none() {
+        println!("尚未开始会话：/topic <话题> 新建，或 /pick、/restore 恢复历史。");
     }
 
     loop {
@@ -324,6 +356,7 @@ async fn main() {
                     print_outcome(
                         &outcome,
                         &mut session_id,
+                        &mut session_topic,
                         &mut topic,
                         &mut chat_history,
                         &mut free_chat,
@@ -352,7 +385,11 @@ async fn main() {
             {
                 Ok(text) => {
                     println!();
-                    let text = if text.trim().is_empty() { streamed } else { text };
+                    let text = if text.trim().is_empty() {
+                        streamed
+                    } else {
+                        text
+                    };
                     if text.trim().is_empty() {
                         chat_history.pop();
                     } else {
@@ -380,8 +417,11 @@ async fn main() {
             continue;
         }
 
-        let report = match service.score_answer(&config, topic.clone(), input.clone()).await {
-            Ok(s) => s.last_report,
+        let snapshot = match service
+            .score_answer(&config, topic.clone(), input.clone())
+            .await
+        {
+            Ok(s) => s,
             Err(e) => {
                 eprintln!("打分失败: {e}");
                 if let Err(cancel) = service.cancel_submit().await {
@@ -390,26 +430,29 @@ async fn main() {
                 continue;
             }
         };
-        if let Some(report) = report {
-            print_report(&report, &thresholds);
+        let released = snapshot.state == PracticeState::TurnComplete
+            && snapshot.attempts >= snapshot.max_attempts
+            && snapshot
+                .last_report
+                .as_ref()
+                .is_some_and(|report| report.total < thresholds.confirm_score);
+        if let Some(report) = snapshot.last_report.as_ref() {
+            print_report(report, &thresholds, released);
         }
 
-        let snapshot = match service.snapshot().await {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("读取状态失败: {e}");
-                return;
-            }
-        };
         if snapshot.state != PracticeState::TurnComplete {
             continue;
         }
 
         println!("── 老师反馈 ──");
-        chat_history.push(ChatMessage::user(format!(
-            "话题：{topic}\n我的回答：{input}"
-        )));
+        let feedback = snapshot
+            .last_report
+            .as_ref()
+            .map(|report| coach_feedback_prompt(&topic, &input, report))
+            .unwrap_or_else(|| format!("当前问题：{topic}\n我的回答：{input}"));
+        chat_history.push(ChatMessage::user(feedback));
         let mut streamed = String::new();
+        let mut coach_reply = String::new();
         match service
             .chat_stream(&config, chat_history.clone(), |delta| {
                 print!("{delta}");
@@ -420,7 +463,11 @@ async fn main() {
         {
             Ok(text) => {
                 println!();
-                let text = if text.trim().is_empty() { streamed } else { text };
+                let text = if text.trim().is_empty() {
+                    streamed
+                } else {
+                    text
+                };
                 if text.trim().is_empty() {
                     chat_history.pop();
                 } else {
@@ -428,6 +475,7 @@ async fn main() {
                     let _ = service
                         .record_message("assistant".to_string(), text.clone())
                         .await;
+                    coach_reply = text.clone();
                     chat_history.push(ChatMessage::assistant(text));
                 }
             }
@@ -437,8 +485,20 @@ async fn main() {
             }
         }
 
-        if let Err(e) = service.next_turn().await {
-            eprintln!("进入下一轮失败: {e}");
+        let next_prompt = follow_up_question(&coach_reply).unwrap_or_else(|| session_topic.clone());
+        match service.next_turn(Some(next_prompt.clone())).await {
+            Ok(next) => {
+                topic = if next.prompt.trim().is_empty() {
+                    next_prompt
+                } else {
+                    next.prompt
+                };
+                if released {
+                    println!("已达最大修改次数，本轮未达标放行，已进入下一轮。");
+                }
+                println!("当前问题：{topic}");
+            }
+            Err(e) => eprintln!("进入下一轮失败: {e}"),
         }
     }
 

@@ -59,8 +59,14 @@ impl CoachService {
     // 会话与状态（纯 Actor 转发）
     // -----------------------------------------------------------------------
 
-    pub async fn start_session(&self, config: &Config, topic: String) -> Result<Session, CoachError> {
-        self.coach.start_session(topic, config.version.clone()).await
+    pub async fn start_session(
+        &self,
+        config: &Config,
+        topic: String,
+    ) -> Result<Session, CoachError> {
+        self.coach
+            .start_session(topic, config.version.clone())
+            .await
     }
 
     pub async fn restore(&self, session_id: String) -> Result<MachineSnapshot, CoachError> {
@@ -114,7 +120,11 @@ impl CoachService {
         self.coach.export_session(session_id, format).await
     }
 
-    pub async fn low_score_turns(&self, below: u8, limit: usize) -> Result<Vec<TurnRecord>, CoachError> {
+    pub async fn low_score_turns(
+        &self,
+        below: u8,
+        limit: usize,
+    ) -> Result<Vec<TurnRecord>, CoachError> {
         self.coach.low_score_turns(below, limit).await
     }
 
@@ -135,9 +145,7 @@ impl CoachService {
                 let history = self.session_history(turn.session_id.clone()).await?;
                 cache.insert(turn.session_id.clone(), (session.topic, history));
             }
-            let (topic, history) = cache
-                .get(&turn.session_id)
-                .expect("会话历史刚刚写入缓存");
+            let (topic, history) = cache.get(&turn.session_id).expect("会话历史刚刚写入缓存");
             let score = history
                 .scores
                 .iter()
@@ -178,8 +186,9 @@ impl CoachService {
         self.coach.get_session(session_id).await
     }
 
-    pub async fn next_turn(&self) -> Result<MachineSnapshot, CoachError> {
-        self.coach.next_turn().await
+    /// 进入下一轮；`prompt` 是本轮要回答的问题，通常取老师回复中的追问。
+    pub async fn next_turn(&self, prompt: Option<String>) -> Result<MachineSnapshot, CoachError> {
+        self.coach.next_turn(prompt).await
     }
 
     pub async fn reset(&self) -> Result<MachineSnapshot, CoachError> {
@@ -271,7 +280,9 @@ impl CoachService {
         let api_key = Self::api_key(&endpoint);
 
         let mut messages = Vec::with_capacity(history.len() + 1);
-        messages.push(ChatMessage::system(chat_system_prompt(Self::persona(config))));
+        messages.push(ChatMessage::system(chat_system_prompt(Self::persona(
+            config,
+        ))));
         messages.extend(history);
 
         self.model

@@ -57,6 +57,7 @@ export const desktopReady = isTauri();
 
 export const api = {
   config: () => call<Config>('get_config'),
+  startupWarnings: () => call<string[]>('startup_warnings'),
   snapshot: () => call<MachineSnapshot>('get_snapshot'),
 
   startSession: (topic: string) => call<Session>('start_session', { topic }),
@@ -86,7 +87,7 @@ export const api = {
   score: (topic: string, answer: string) =>
     call<MachineSnapshot>('score_answer', { topic, answer }),
   chat: (history: ChatMessage[]) => call<string>('chat_stream', { history }),
-  nextTurn: () => call<MachineSnapshot>('next_turn'),
+  nextTurn: (prompt?: string) => call<MachineSnapshot>('next_turn', { prompt: prompt ?? null }),
   reset: () => call<MachineSnapshot>('reset_practice'),
 
   configure: (args: {

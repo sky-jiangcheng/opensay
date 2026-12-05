@@ -23,21 +23,19 @@ pub use asr::{AsrError, AsrResult, AsrTranscriber};
 pub use config::{
     build_provider_config, config_path, decrypt_secret, encrypt_secret, ensure_master_key,
     expand_tilde, load_master_into_env, load_master_key, master_key_path, pairing_code,
-    save_config_file, save_master_key,
-    AppConfig, AsrConfig, AsrEngine, ChatOverride, Config, ConfigError, CorrectionConfig, Language,
-    ModelConfig, ModelEndpoint, ModelSource, Persona, PersistenceConfig, Rubric, RubricDimension,
-    Secret, Thresholds, TtsConfig, TtsEngine, CONFIG_VERSION, MASTER_ENV,
+    save_config_file, save_master_key, AppConfig, AsrConfig, AsrEngine, ChatOverride, Config,
+    ConfigError, CorrectionConfig, Language, ModelConfig, ModelEndpoint, ModelSource,
+    PersistenceConfig, Persona, Rubric, RubricDimension, Secret, Thresholds, TtsConfig, TtsEngine,
+    CONFIG_VERSION, MASTER_ENV,
 };
 pub use error::{CoachError, ErrorPayload, Retryable};
-pub use export::{
-    export_session, session_json, session_markdown, ExportFormat, SessionExport,
-};
-pub use providers::{lookup, lookup_str, ProviderOverride, ProviderId, ProviderSpec};
+pub use export::{export_session, session_json, session_markdown, ExportFormat, SessionExport};
 pub use prompt::{
-    chat_system_prompt, score_system_prompt, score_user_message, PROMPT_VERSION,
+    chat_system_prompt, coach_feedback_prompt, follow_up_question, score_system_prompt,
+    score_user_message, PROMPT_VERSION,
 };
+pub use providers::{lookup, lookup_str, ProviderId, ProviderOverride, ProviderSpec};
 pub use scoring::{parse_report, DimensionScore, ScoreReport, ScoringError, Verdict};
-pub use tts::{TtsError, TtsRequest, TtsSynthesizer};
 pub use session::{
     Id, MessageRecord, MistakeItem, RepoError, ScoreRecord, Session, SessionFilter, SessionHistory,
     SessionRepo, SessionSort, TurnRecord,
@@ -45,3 +43,4 @@ pub use session::{
 pub use state::{
     MachineSnapshot, PracticeAction, PracticeMachine, PracticeState, StateError, Transition,
 };
+pub use tts::{TtsError, TtsRequest, TtsSynthesizer};

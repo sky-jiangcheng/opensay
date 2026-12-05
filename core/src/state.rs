@@ -93,6 +93,9 @@ pub struct MachineSnapshot {
     pub state: PracticeState,
     /// 当前轮次，从 1 开始。由 Actor 结合持久化轮次注入。
     pub round: u32,
+    /// 当前轮实际要回答的问题；首轮为话题，后续轮为老师的追问。
+    #[serde(default)]
+    pub prompt: String,
     pub attempts: u32,
     pub max_attempts: u32,
     pub attempts_remaining: u32,
@@ -170,6 +173,7 @@ impl PracticeMachine {
         MachineSnapshot {
             state: self.state,
             round: 1,
+            prompt: String::new(),
             attempts: self.attempts,
             max_attempts: self.thresholds.max_attempts,
             attempts_remaining: self.attempts_remaining(),

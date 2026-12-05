@@ -4,7 +4,8 @@
 
 use opensay_app::CoachService;
 use opensay_core::{
-    Config, PracticeState, ScoreReport, Session, SessionFilter, SessionSort, Thresholds, Verdict,
+    coach_feedback_prompt, follow_up_question, Config, PracticeState, ScoreReport, Session,
+    SessionFilter, SessionSort, Thresholds, Verdict,
 };
 use opensay_model::ChatMessage;
 use ratatui::{
@@ -60,6 +61,8 @@ enum UiEvent {
     Command(commands::Outcome),
     /// 多轮对话上下文更新。
     History(Vec<ChatMessage>),
+    /// 当前轮问题更新。
+    Prompt(String),
     /// 会话选择器数据。
     Picker(Vec<Session>),
     Done,
@@ -73,7 +76,7 @@ fn verdict_text(v: Verdict) -> &'static str {
     }
 }
 
-fn report_text(report: &ScoreReport, thresholds: &Thresholds) -> String {
+fn report_text(report: &ScoreReport, thresholds: &Thresholds, released: bool) -> String {
     let mut out = String::from("打分结果：\n");
     for d in &report.dimensions {
         out.push_str(&format!(
@@ -87,7 +90,11 @@ fn report_text(report: &ScoreReport, thresholds: &Thresholds) -> String {
     out.push_str(&format!(
         "  总分 {} · {}",
         report.total,
-        verdict_text(report.verdict(thresholds))
+        if released {
+            "未达标放行"
+        } else {
+            verdict_text(report.verdict(thresholds))
+        }
     ));
     for c in &report.comments {
         out.push_str(&format!("\n  · {c}"));
@@ -100,6 +107,7 @@ async fn run_turn(
     service: &CoachService,
     config: &Config,
     topic: &str,
+    session_topic: &str,
     answer: String,
     mut history: Vec<ChatMessage>,
     tx: mpsc::UnboundedSender<UiEvent>,
@@ -128,12 +136,20 @@ async fn run_turn(
         return;
     }
 
-    match service.score_answer(config, topic.to_string(), answer.clone()).await {
+    match service
+        .score_answer(config, topic.to_string(), answer.clone())
+        .await
+    {
         Ok(snapshot) => {
-            if let Some(report) = snapshot.last_report {
+            let released = snapshot.state == PracticeState::TurnComplete
+                && snapshot.attempts >= snapshot.max_attempts
+                && snapshot.last_report.as_ref().is_some_and(|report| {
+                    report.total < config.correction.thresholds.confirm_score
+                });
+            if let Some(report) = snapshot.last_report.as_ref() {
                 send(UiEvent::Message(
                     Role::Coach,
-                    report_text(&report, &config.correction.thresholds),
+                    report_text(report, &config.correction.thresholds, released),
                 ));
             }
             send(UiEvent::Status {
@@ -150,10 +166,14 @@ async fn run_turn(
                     attempts: None,
                     busy: None,
                 });
-                history.push(ChatMessage::user(format!(
-                    "话题：{topic}\n我的回答：{answer}"
-                )));
+                let feedback = snapshot
+                    .last_report
+                    .as_ref()
+                    .map(|report| coach_feedback_prompt(topic, &answer, report))
+                    .unwrap_or_else(|| format!("当前问题：{topic}\n我的回答：{answer}"));
+                history.push(ChatMessage::user(feedback));
                 let mut streamed = String::new();
+                let mut coach_reply = String::new();
                 match service
                     .chat_stream(config, history.clone(), |delta| {
                         streamed.push_str(delta);
@@ -162,7 +182,11 @@ async fn run_turn(
                     .await
                 {
                     Ok(text) => {
-                        let text = if text.trim().is_empty() { streamed } else { text };
+                        let text = if text.trim().is_empty() {
+                            streamed
+                        } else {
+                            text
+                        };
                         if text.trim().is_empty() {
                             history.pop();
                         } else {
@@ -176,6 +200,7 @@ async fn run_turn(
                                     format!("保存老师反馈失败：{e}"),
                                 ));
                             }
+                            coach_reply = text.clone();
                             history.push(ChatMessage::assistant(text));
                         }
                     }
@@ -184,8 +209,33 @@ async fn run_turn(
                         send(UiEvent::Message(Role::System, format!("对话失败：{e}")));
                     }
                 }
-                if let Err(e) = service.next_turn().await {
-                    send(UiEvent::Message(Role::System, format!("进入下一轮失败：{e}")));
+                let next_prompt =
+                    follow_up_question(&coach_reply).unwrap_or_else(|| session_topic.to_string());
+                match service.next_turn(Some(next_prompt.clone())).await {
+                    Ok(next) => {
+                        let prompt = if next.prompt.trim().is_empty() {
+                            next_prompt
+                        } else {
+                            next.prompt
+                        };
+                        send(UiEvent::Prompt(prompt.clone()));
+                        if released {
+                            send(UiEvent::Message(
+                                Role::System,
+                                "已达最大修改次数，本轮未达标放行，已进入下一轮。".to_string(),
+                            ));
+                        }
+                        send(UiEvent::Message(
+                            Role::System,
+                            format!("当前问题：{prompt}"),
+                        ));
+                    }
+                    Err(e) => {
+                        send(UiEvent::Message(
+                            Role::System,
+                            format!("进入下一轮失败：{e}"),
+                        ));
+                    }
                 }
             }
         }
@@ -232,7 +282,10 @@ async fn run_chat(
         attempts: None,
     });
 
-    if let Err(e) = service.record_message("user".to_string(), text.clone()).await {
+    if let Err(e) = service
+        .record_message("user".to_string(), text.clone())
+        .await
+    {
         send(UiEvent::Message(Role::System, format!("保存消息失败：{e}")));
     }
     history.push(ChatMessage::user(text));
@@ -245,7 +298,11 @@ async fn run_chat(
         .await
     {
         Ok(text) => {
-            let text = if text.trim().is_empty() { streamed } else { text };
+            let text = if text.trim().is_empty() {
+                streamed
+            } else {
+                text
+            };
             if text.trim().is_empty() {
                 history.pop();
             } else {
@@ -313,6 +370,7 @@ pub struct Tui {
     config: Arc<Config>,
     service: Arc<CoachService>,
     topic: String,
+    session_topic: String,
     session_id: Option<String>,
     messages: Vec<Message>,
     input: String,
@@ -330,6 +388,7 @@ impl Tui {
         service: Arc<CoachService>,
         topic: String,
         session_id: Option<String>,
+        startup_warnings: Vec<String>,
     ) -> Self {
         let provider = config
             .model
@@ -337,22 +396,37 @@ impl Tui {
             .map(|p| p.as_str().to_string())
             .unwrap_or_else(|| "custom".to_string());
         let model = config.model.model_id.clone();
+        let has_session = session_id.is_some();
+        let mut messages: Vec<Message> = startup_warnings
+            .into_iter()
+            .map(|warning| Message::new(Role::System, format!("警告：{warning}")))
+            .collect();
+        messages.push(Message::new(
+            Role::System,
+            if has_session {
+                format!("会话已开始。当前问题：{topic}\n输入回答提交打分，/help 查看会话命令，Esc 退出。")
+            } else {
+                "尚未开始会话：/topic <话题> 新建，或 /pick、/restore 恢复历史。\n/help 查看命令，Esc 退出。".to_string()
+            },
+        ));
         Tui {
             config,
             service,
+            session_topic: topic.clone(),
             topic,
             session_id,
-            messages: vec![Message::new(
-                Role::System,
-                "会话已开始。输入回答提交打分，/help 查看会话命令，Esc 退出。",
-            )],
+            messages,
             input: String::new(),
             status: Status {
                 provider,
                 model,
                 state: "idle".to_string(),
                 attempts: "0/0".to_string(),
-                hint: "输入回答".to_string(),
+                hint: if has_session {
+                    "输入回答".to_string()
+                } else {
+                    "请先新建或恢复会话".to_string()
+                },
             },
             scroll: 0,
             busy: false,
@@ -398,6 +472,7 @@ impl Tui {
             }
             UiEvent::Command(outcome) => self.apply_command(outcome),
             UiEvent::History(history) => self.chat_history = history,
+            UiEvent::Prompt(prompt) => self.topic = prompt,
             UiEvent::Picker(sessions) => {
                 self.busy = false;
                 if sessions.is_empty() {
@@ -444,6 +519,7 @@ impl Tui {
 
         if let Some(session) = &outcome.started {
             self.session_id = Some(session.id.clone());
+            self.session_topic = session.topic.clone();
             self.topic = session.topic.clone();
             self.messages.clear();
             self.chat_history.clear();
@@ -452,7 +528,13 @@ impl Tui {
         }
         if let Some(restored) = &outcome.restored {
             self.session_id = Some(restored.session.id.clone());
-            self.topic = restored.session.topic.clone();
+            self.session_topic = restored.session.topic.clone();
+            self.topic = outcome
+                .snapshot
+                .as_ref()
+                .map(|s| s.prompt.clone())
+                .filter(|p| !p.trim().is_empty())
+                .unwrap_or_else(|| restored.session.topic.clone());
             self.messages.clear();
             self.chat_history = restored
                 .history
@@ -469,6 +551,7 @@ impl Tui {
         if let Some(id) = &outcome.deleted {
             if self.session_id.as_deref() == Some(id.as_str()) {
                 self.session_id = None;
+                self.session_topic.clear();
                 self.topic.clear();
                 self.messages.clear();
                 self.chat_history.clear();
@@ -478,7 +561,7 @@ impl Tui {
         }
         if let Some(session) = &outcome.renamed {
             if self.session_id.as_deref() == Some(session.id.as_str()) {
-                self.topic = session.topic.clone();
+                self.session_topic = session.topic.clone();
             }
         }
 
@@ -494,6 +577,7 @@ impl Tui {
                 };
                 self.push(role, line.text);
             }
+            self.push(Role::System, format!("当前问题：{}", self.topic));
         }
 
         if let Some(snapshot) = &outcome.snapshot {
@@ -508,6 +592,9 @@ impl Tui {
         } else if reset_status {
             self.status.state = "idle".to_string();
             self.status.attempts = "0/0".to_string();
+        }
+        if self.session_id.is_none() {
+            self.status.hint = "请先新建或恢复会话".to_string();
         }
     }
 
@@ -566,7 +653,15 @@ impl Tui {
         let body = Paragraph::new(lines)
             .wrap(Wrap { trim: false })
             .scroll((scroll as u16, 0))
-            .block(Block::default().borders(Borders::ALL).title(" 对话 "));
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(if self.topic.is_empty() {
+                        " 对话 ".to_string()
+                    } else {
+                        format!(" 对话 · 当前问题：{} ", self.topic)
+                    }),
+            );
         terminal.draw(|f| f.render_widget(body, chunks[1]))?;
 
         let input_widget = Paragraph::new(format!("> {}", self.input))
@@ -614,11 +709,7 @@ impl Tui {
                                         .unwrap_or(0)
                                 )
                             ),
-                            Style::default().fg(if selected {
-                                Color::White
-                            } else {
-                                Color::Gray
-                            }),
+                            Style::default().fg(if selected { Color::White } else { Color::Gray }),
                         ),
                     ])
                 })
@@ -641,7 +732,9 @@ impl Tui {
         use crossterm::{
             event::{DisableMouseCapture, EnableMouseCapture},
             execute,
-            terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+            terminal::{
+                disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+            },
         };
 
         enable_raw_mode()?;
@@ -654,7 +747,11 @@ impl Tui {
         let result = self.event_loop(&mut terminal, &tx, &mut rx).await;
 
         disable_raw_mode()?;
-        execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
+        execute!(
+            terminal.backend_mut(),
+            LeaveAlternateScreen,
+            DisableMouseCapture
+        )?;
         terminal.show_cursor()?;
         result
     }
@@ -670,6 +767,9 @@ impl Tui {
         if let Ok(s) = self.service.snapshot().await {
             self.status.state = format!("{:?}", s.state).to_lowercase();
             self.status.attempts = format!("{}/{}", s.attempts, s.max_attempts);
+            if !s.prompt.trim().is_empty() {
+                self.topic = s.prompt;
+            }
         }
         self.draw(terminal)?;
 
@@ -876,10 +976,17 @@ impl Tui {
                                         });
                                     } else {
                                         let topic = self.topic.clone();
+                                        let session_topic = self.session_topic.clone();
                                         let history = self.chat_history.clone();
                                         tokio::spawn(async move {
                                             run_turn(
-                                                &service, &config, &topic, answer, history, tx,
+                                                &service,
+                                                &config,
+                                                &topic,
+                                                &session_topic,
+                                                answer,
+                                                history,
+                                                tx,
                                             )
                                             .await;
                                         });

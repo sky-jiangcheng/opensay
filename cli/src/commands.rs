@@ -4,8 +4,8 @@
 
 use opensay_app::CoachService;
 use opensay_core::{
-    Config, MachineSnapshot, MessageRecord, MistakeItem, PracticeState, Session, SessionFilter,
-    SessionHistory, SessionSort, TurnRecord, Verdict,
+    Config, MachineSnapshot, MessageRecord, MistakeItem, PracticeState, ScoreRecord, Session,
+    SessionFilter, SessionHistory, SessionSort, TurnRecord, Verdict,
 };
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -599,11 +599,14 @@ pub fn format_trail(session: &Session, history: &SessionHistory) -> Vec<String> 
         return lines;
     }
     for turn in &history.turns {
+        let state = if was_released(turn, &history.scores) {
+            "未达标放行"
+        } else {
+            state_text(turn)
+        };
         lines.push(format!(
             "第 {} 轮 · {} · 尝试 {}",
-            turn.ordinal,
-            state_text(turn),
-            turn.attempts
+            turn.ordinal, state, turn.attempts
         ));
         let mut scores: Vec<_> = history
             .scores
@@ -670,27 +673,49 @@ pub fn transcript(session: &Session, history: &SessionHistory) -> Vec<Transcript
     }
 
     for turn in &history.turns {
-        lines.push(TranscriptLine::system(format!(
+        let state = if was_released(turn, &history.scores) {
+            "未达标放行"
+        } else {
+            state_text(turn)
+        };
+        let mut heading = format!(
             "第 {} 轮 · {} · 尝试 {}",
-            turn.ordinal,
-            state_text(turn),
-            turn.attempts
-        )));
+            turn.ordinal, state, turn.attempts
+        );
+        if !turn.prompt.trim().is_empty() {
+            heading.push_str(&format!("\n当前问题：{}", turn.prompt));
+        }
+        lines.push(TranscriptLine::system(heading));
 
         let mut items: Vec<(i64, u8, TranscriptLine)> = Vec::new();
         for message in history.messages.iter().filter(|m| m.turn_id == turn.id) {
             items.push((message.created_at, 1, message_line(message)));
         }
         for score in history.scores.iter().filter(|s| s.turn_id == turn.id) {
-            items.push((
-                score.created_at,
-                2,
-                TranscriptLine::system(format!(
-                    "评分 {} · {}",
-                    score.total,
+            let released = turn.state == PracticeState::TurnComplete
+                && score.attempt == turn.attempts
+                && score.verdict == Verdict::NeedsCorrection;
+            let mut text = format!(
+                "评分 {} · {}",
+                score.total,
+                if released {
+                    "未达标放行"
+                } else {
                     verdict_text(score.verdict)
-                )),
-            ));
+                }
+            );
+            for dimension in &score.dimensions {
+                text.push_str(&format!(
+                    "\n  {}：{} 分（权重 {:.0}%）",
+                    dimension.name,
+                    dimension.score,
+                    dimension.weight * 100.0
+                ));
+                if let Some(comment) = &dimension.comment {
+                    text.push_str(&format!("\n    点评：{comment}"));
+                }
+            }
+            items.push((score.created_at, 2, TranscriptLine::system(text)));
         }
         items.sort_by_key(|(created_at, order, _)| (*created_at, *order));
         lines.extend(items.into_iter().map(|(_, _, line)| line));
@@ -711,6 +736,15 @@ fn message_line(message: &MessageRecord) -> TranscriptLine {
         },
         _ => TranscriptLine::system(message.content.clone()),
     }
+}
+
+fn was_released(turn: &TurnRecord, scores: &[ScoreRecord]) -> bool {
+    turn.state == PracticeState::TurnComplete
+        && scores.iter().any(|score| {
+            score.turn_id == turn.id
+                && score.attempt == turn.attempts
+                && score.verdict == Verdict::NeedsCorrection
+        })
 }
 
 fn state_text(turn: &TurnRecord) -> &'static str {
@@ -740,7 +774,7 @@ fn now_millis() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opensay_core::{DimensionScore, ScoreRecord};
+    use opensay_core::DimensionScore;
 
     fn session(id: &str, topic: &str, pinned: bool, started_at: i64) -> Session {
         Session {
@@ -870,7 +904,7 @@ mod tests {
             attempts: 1,
             created_at: 10,
         };
-        let history = SessionHistory {
+        let mut history = SessionHistory {
             turns: vec![turn],
             messages: vec![
                 MessageRecord {
@@ -898,7 +932,7 @@ mod tests {
                     name: "语法".to_string(),
                     score: 92,
                     weight: 0.3,
-                    comment: None,
+                    comment: Some("语法准确".to_string()),
                 }],
                 model_id: "test".to_string(),
                 created_at: 30,
@@ -910,9 +944,17 @@ mod tests {
         assert_eq!(lines[1].text, "第 1 轮 · 本轮完成 · 尝试 1");
         assert_eq!(lines[2].speaker, Speaker::User);
         assert_eq!(lines[2].text, "hello");
-        assert_eq!(lines[3].text, "评分 92 · 通过");
+        assert!(lines[3].text.starts_with("评分 92 · 通过"));
+        assert!(lines[3].text.contains("语法：92 分（权重 30%）"));
+        assert!(lines[3].text.contains("点评：语法准确"));
         assert_eq!(lines[4].speaker, Speaker::Coach);
         assert_eq!(lines[4].text, "good");
+
+        history.scores[0].total = 70;
+        history.scores[0].verdict = Verdict::NeedsCorrection;
+        let released = transcript(&session, &history);
+        assert_eq!(released[1].text, "第 1 轮 · 未达标放行 · 尝试 1");
+        assert!(released[3].text.starts_with("评分 70 · 未达标放行"));
     }
 
     #[test]

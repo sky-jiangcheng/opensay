@@ -18,6 +18,8 @@ export interface ScoreReport {
 export interface MachineSnapshot {
   state: PracticeState;
   round: number;
+  /** 当前轮要回答的问题；首轮为话题，后续为老师追问。 */
+  prompt: string;
   attempts: number;
   max_attempts: number;
   attempts_remaining: number;

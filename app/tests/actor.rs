@@ -55,10 +55,7 @@ async fn mistakes_include_topic_and_last_score() {
 #[tokio::test]
 async fn full_turn_through_actor() {
     let coach = handle();
-    assert_eq!(
-        coach.snapshot().await.unwrap().state,
-        PracticeState::Idle
-    );
+    assert_eq!(coach.snapshot().await.unwrap().state, PracticeState::Idle);
 
     let snap = coach.submit().await.unwrap();
     assert_eq!(snap.state, PracticeState::AwaitingScore);
@@ -67,7 +64,7 @@ async fn full_turn_through_actor() {
     let snap = coach.apply_score(report(95), meta()).await.unwrap();
     assert_eq!(snap.state, PracticeState::TurnComplete);
 
-    let snap = coach.next_turn().await.unwrap();
+    let snap = coach.next_turn(None).await.unwrap();
     assert_eq!(snap.state, PracticeState::Idle);
     assert_eq!(snap.attempts, 0);
 }
@@ -122,6 +119,7 @@ async fn cancel_submit_then_retry() {
 
     let restored = coach.restore(session.id).await.unwrap();
     assert_eq!(restored.round, 2, "完成后恢复应进入下一轮");
+    assert_eq!(restored.prompt, "topic");
 }
 
 #[tokio::test]
@@ -139,26 +137,32 @@ async fn restore_rebuilds_round_history_and_messages() {
     assert_eq!(snap.round, 1);
     assert_eq!(snap.state, PracticeState::TurnComplete);
 
-    let snap = coach.next_turn().await.unwrap();
+    let snap = coach
+        .next_turn(Some("What did you do last weekend?".to_string()))
+        .await
+        .unwrap();
     assert_eq!(snap.round, 2);
     assert_eq!(snap.state, PracticeState::Idle);
+    assert_eq!(snap.prompt, "What did you do last weekend?");
 
     coach
-        .record_message("assistant".to_string(), "Ready for the next topic?".to_string())
+        .record_message(
+            "assistant".to_string(),
+            "Ready for the next topic?".to_string(),
+        )
         .await
         .unwrap();
 
-    let history = coach
-        .session_history(session.id.clone())
-        .await
-        .unwrap();
+    let history = coach.session_history(session.id.clone()).await.unwrap();
     assert_eq!(history.turns.len(), 2);
+    assert_eq!(history.turns[1].prompt, "What did you do last weekend?");
     assert_eq!(history.scores.len(), 2);
     assert_eq!(history.messages.len(), 3, "两次作答 + 一条老师回复");
 
     let restored = coach.restore(session.id).await.unwrap();
     assert_eq!(restored.round, 2);
     assert_eq!(restored.state, PracticeState::Idle);
+    assert_eq!(restored.prompt, "What did you do last weekend?");
     assert!(
         restored.history.len() >= 6,
         "恢复后轨迹应由落库记录重建，实际 {} 条",
@@ -215,7 +219,10 @@ async fn rename_session_reflects_in_list_and_restore() {
     assert_eq!(renamed.id, session.id);
     assert_eq!(renamed.topic, "new topic");
 
-    let listed = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
+    let listed = coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .await
+        .unwrap();
     assert_eq!(listed[0].topic, "new topic");
 
     // 恢复仍指向同一个会话，轮次连续。
@@ -228,7 +235,10 @@ async fn rename_session_reflects_in_list_and_restore() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("话题不能为空"), "实际: {err}");
-    let listed = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
+    let listed = coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .await
+        .unwrap();
     assert_eq!(listed[0].topic, "new topic");
 }
 
@@ -245,7 +255,12 @@ async fn search_sessions_via_actor() {
         .unwrap();
 
     let hits = coach
-        .search_sessions("describe".to_string(), 10, SessionSort::Recent, SessionFilter::All)
+        .search_sessions(
+            "describe".to_string(),
+            10,
+            SessionSort::Recent,
+            SessionFilter::All,
+        )
         .await
         .unwrap();
     assert_eq!(hits.len(), 2);
@@ -253,14 +268,24 @@ async fn search_sessions_via_actor() {
     assert!(hits.iter().any(|s| s.id == second.id));
 
     let limited = coach
-        .search_sessions("DESCRIBE".to_string(), 1, SessionSort::Recent, SessionFilter::All)
+        .search_sessions(
+            "DESCRIBE".to_string(),
+            1,
+            SessionSort::Recent,
+            SessionFilter::All,
+        )
         .await
         .unwrap();
     assert_eq!(limited.len(), 1);
     assert_eq!(limited[0].id, second.id, "最近开始的优先");
 
     let none = coach
-        .search_sessions("food".to_string(), 10, SessionSort::Recent, SessionFilter::All)
+        .search_sessions(
+            "food".to_string(),
+            10,
+            SessionSort::Recent,
+            SessionFilter::All,
+        )
         .await
         .unwrap();
     assert!(none.is_empty());
@@ -321,7 +346,10 @@ async fn delete_session_removes_record_and_resets_current_context() {
 
     // 删除非当前会话：列表只留下另一个，恢复被删的会报错。
     coach.delete_session(doomed.id.clone()).await.unwrap();
-    let listed = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
+    let listed = coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .await
+        .unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, kept.id);
 
@@ -361,7 +389,10 @@ async fn pin_session_via_actor_orders_first() {
         .unwrap();
 
     // 默认最近优先：后创建的在前。
-    let recent = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
+    let recent = coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .await
+        .unwrap();
     assert_eq!(recent[0].id, newer.id);
 
     // 置顶较早的会话后，它排到最前。
@@ -370,17 +401,26 @@ async fn pin_session_via_actor_orders_first() {
         .await
         .unwrap();
     assert!(pinned.pinned);
-    let recent = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
+    let recent = coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .await
+        .unwrap();
     assert_eq!(recent[0].id, older.id);
     assert!(recent[0].pinned);
 
     // 最早优先时置顶仍第一，其余按时间正序。
-    let oldest = coach.list_sessions(10, SessionSort::Oldest, SessionFilter::All).await.unwrap();
+    let oldest = coach
+        .list_sessions(10, SessionSort::Oldest, SessionFilter::All)
+        .await
+        .unwrap();
     assert_eq!(oldest[0].id, older.id);
     assert_eq!(oldest[1].id, newer.id);
 
     // 按名称：alpha 在 beta 前。
-    let by_topic = coach.list_sessions(10, SessionSort::Topic, SessionFilter::All).await.unwrap();
+    let by_topic = coach
+        .list_sessions(10, SessionSort::Topic, SessionFilter::All)
+        .await
+        .unwrap();
     assert_eq!(by_topic[0].id, older.id);
     assert_eq!(by_topic[1].id, newer.id);
 
@@ -389,7 +429,10 @@ async fn pin_session_via_actor_orders_first() {
         .set_session_pinned(older.id.clone(), false)
         .await
         .unwrap();
-    let recent = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
+    let recent = coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .await
+        .unwrap();
     assert_eq!(recent[0].id, newer.id);
     assert!(!recent[0].pinned);
 
