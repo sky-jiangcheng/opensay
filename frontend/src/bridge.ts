@@ -11,6 +11,7 @@ import type {
   MachineSnapshot,
   Session,
   SessionExport,
+  SessionFilter,
   SessionHistory,
   SessionSort,
 } from './types/desktop';
@@ -56,10 +57,10 @@ export const api = {
   snapshot: () => call<MachineSnapshot>('get_snapshot'),
 
   startSession: (topic: string) => call<Session>('start_session', { topic }),
-  listSessions: (limit: number, sort: SessionSort) =>
-    call<Session[]>('list_sessions', { limit, sort }),
-  searchSessions: (query: string, limit: number, sort: SessionSort) =>
-    call<Session[]>('search_sessions', { query, limit, sort }),
+  listSessions: (limit: number, sort: SessionSort, filter: SessionFilter) =>
+    call<Session[]>('list_sessions', { limit, sort, filter }),
+  searchSessions: (query: string, limit: number, sort: SessionSort, filter: SessionFilter) =>
+    call<Session[]>('search_sessions', { query, limit, sort, filter }),
   setSessionPinned: (sessionId: string, pinned: boolean) =>
     call<Session>('set_session_pinned', { sessionId, pinned }),
   renameSession: (sessionId: string, topic: string) =>

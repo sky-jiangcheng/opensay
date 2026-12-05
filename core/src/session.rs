@@ -45,6 +45,19 @@ impl SessionSort {
     }
 }
 
+/// 会话列表筛选条件，可与关键词搜索组合。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionFilter {
+    /// 不筛选。
+    All,
+    /// 只看置顶。
+    Pinned,
+    /// 存在低于该分数的轮次。
+    LowScore(u8),
+    /// 开始时间不早于该 Unix 毫秒。
+    Since(i64),
+}
+
 /// 一轮练习：用户说一句 → 打分 → 修改 → 达标。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TurnRecord {
@@ -148,7 +161,12 @@ pub trait SessionRepo {
     /// 错题本：总分低于阈值的轮次，按最近打分倒序。
     fn low_score_turns(&self, below: u8, limit: usize) -> Result<Vec<TurnRecord>, RepoError>;
 
-    fn list_sessions(&self, limit: usize, sort: SessionSort) -> Result<Vec<Session>, RepoError>;
+    fn list_sessions(
+        &self,
+        limit: usize,
+        sort: SessionSort,
+        filter: SessionFilter,
+    ) -> Result<Vec<Session>, RepoError>;
 
     /// 按 id 读取会话；不存在返回 `None`。
     fn get_session(&self, session_id: &str) -> Result<Option<Session>, RepoError>;
@@ -159,6 +177,7 @@ pub trait SessionRepo {
         query: &str,
         limit: usize,
         sort: SessionSort,
+        filter: SessionFilter,
     ) -> Result<Vec<Session>, RepoError>;
 
     /// 重命名话题，返回更新后的记录；不存在返回 [`RepoError::NotFound`]。

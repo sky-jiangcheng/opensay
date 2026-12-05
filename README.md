@@ -312,7 +312,7 @@ cargo tauri dev      # 需要先有 frontend/dist（npm run build）
 | `next_turn` / `reset_practice` | 下一轮 / 重置 |
 | **`start_session`** | **新建会话并清空状态机** |
 | **`restore_session`** | **从库恢复某会话最新一轮** |
-| **`list_sessions` / `search_sessions`** | **会话列表 / 按话题搜索；`sort` 支持 `recent` / `oldest` / `topic`，置顶优先** |
+| **`list_sessions` / `search_sessions`** | **会话列表 / 按话题搜索；`sort` 支持 `recent` / `oldest` / `topic`，`filter` 支持 `all` / `pinned` / `low_score` / `recent`（7 天），置顶优先** |
 | `set_session_pinned` | 置顶 / 取消置顶 |
 | `rename_session` / `delete_session` | 重命名 / 删除会话 |
 | `export_session` | 导出 Markdown / JSON |

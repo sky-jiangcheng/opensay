@@ -3,8 +3,8 @@
 
 use opensay_app::CoachHandle;
 use opensay_core::{
-    DimensionScore, PracticeState, RepoError, ScoreRecord, ScoreReport, Session, SessionRepo,
-    SessionSort, Thresholds, TurnRecord,
+    DimensionScore, PracticeState, RepoError, ScoreRecord, ScoreReport, Session, SessionFilter,
+    SessionRepo, SessionSort, Thresholds, TurnRecord,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -111,6 +111,7 @@ impl SessionRepo for FailingRepo {
         &self,
         _limit: usize,
         _sort: SessionSort,
+        _filter: SessionFilter,
     ) -> Result<Vec<Session>, RepoError> {
         Ok(vec![])
     }
@@ -124,6 +125,7 @@ impl SessionRepo for FailingRepo {
         _query: &str,
         _limit: usize,
         _sort: SessionSort,
+        _filter: SessionFilter,
     ) -> Result<Vec<Session>, RepoError> {
         Ok(vec![])
     }

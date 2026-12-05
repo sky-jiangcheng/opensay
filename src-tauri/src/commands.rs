@@ -5,8 +5,8 @@
 use opensay_app::CoachService;
 use opensay_core::{
     build_provider_config, ensure_master_key, expand_tilde, ChatOverride, CoachError, Config,
-    ErrorPayload, MachineSnapshot, ProviderId, ScoreReport, Session, SessionExport, SessionHistory,
-    SessionSort, TtsEngine, TtsRequest, TtsSynthesizer, TurnRecord,
+    ErrorPayload, MachineSnapshot, ProviderId, ScoreReport, Session, SessionExport, SessionFilter,
+    SessionHistory, SessionSort, TtsEngine, TtsRequest, TtsSynthesizer, TurnRecord,
 };
 use opensay_model::{ChatMessage, HttpTtsEngine};
 use tauri::State;
@@ -255,9 +255,11 @@ pub async fn list_sessions(
     state: State<'_, AppState>,
     limit: usize,
     sort: Option<String>,
+    filter: Option<String>,
 ) -> Result<Vec<Session>, ErrorPayload> {
     let sort = parse_sort(sort)?;
-    Ok(state.service.list_sessions(limit, sort).await?)
+    let filter = parse_filter(filter, confirm_threshold(&state)?)?;
+    Ok(state.service.list_sessions(limit, sort, filter).await?)
 }
 
 /// 解析排序参数；缺省或空串回退到最近优先。
@@ -266,6 +268,32 @@ fn parse_sort(sort: Option<String>) -> Result<SessionSort, ErrorPayload> {
     SessionSort::parse(&raw).ok_or_else(|| {
         ErrorPayload::from(CoachError::Internal(format!("不支持的排序方式: {raw}")))
     })
+}
+
+/// 当前配置的达标线，作为「有低分」筛选阈值。
+fn confirm_threshold(state: &State<'_, AppState>) -> Result<u8, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?;
+    Ok(config.correction.thresholds.confirm_score)
+}
+
+/// 解析筛选条件；`recent` 固定为最近 7 天。
+fn parse_filter(filter: Option<String>, confirm: u8) -> Result<SessionFilter, ErrorPayload> {
+    let raw = filter.unwrap_or_default();
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "all" => Ok(SessionFilter::All),
+        "pinned" => Ok(SessionFilter::Pinned),
+        "low_score" => Ok(SessionFilter::LowScore(confirm)),
+        "recent" => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            Ok(SessionFilter::Since(now - 7 * 86_400_000))
+        }
+        other => Err(ErrorPayload::from(CoachError::Internal(format!(
+            "不支持的筛选条件: {other}"
+        )))),
+    }
 }
 
 /// 置顶 / 取消置顶会话。
@@ -295,9 +323,14 @@ pub async fn search_sessions(
     query: String,
     limit: usize,
     sort: Option<String>,
+    filter: Option<String>,
 ) -> Result<Vec<Session>, ErrorPayload> {
     let sort = parse_sort(sort)?;
-    Ok(state.service.search_sessions(query, limit, sort).await?)
+    let filter = parse_filter(filter, confirm_threshold(&state)?)?;
+    Ok(state
+        .service
+        .search_sessions(query, limit, sort, filter)
+        .await?)
 }
 
 #[tauri::command]

@@ -8,8 +8,8 @@
 
 use opensay_core::{
     CoachError, ExportFormat, MachineSnapshot, MessageRecord, PracticeAction, PracticeMachine,
-    PracticeState, ScoreRecord, ScoreReport, Session, SessionExport, SessionHistory, SessionRepo,
-    SessionSort, Thresholds, Transition, TurnRecord, Verdict,
+    PracticeState, ScoreRecord, ScoreReport, Session, SessionExport, SessionFilter, SessionHistory,
+    SessionRepo, SessionSort, Thresholds, Transition, TurnRecord, Verdict,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot};
@@ -81,12 +81,14 @@ pub enum CoachCommand {
     ListSessions {
         limit: usize,
         sort: SessionSort,
+        filter: SessionFilter,
         reply: Reply<Vec<Session>>,
     },
     SearchSessions {
         query: String,
         limit: usize,
         sort: SessionSort,
+        filter: SessionFilter,
         reply: Reply<Vec<Session>>,
     },
     SetSessionPinned {
@@ -196,10 +198,15 @@ impl CoachActor {
             } => {
                 let _ = reply.send(self.restore(&session_id));
             }
-            CoachCommand::ListSessions { limit, sort, reply } => {
+            CoachCommand::ListSessions {
+                limit,
+                sort,
+                filter,
+                reply,
+            } => {
                 let _ = reply.send(
                     self.repo
-                        .list_sessions(limit, sort)
+                        .list_sessions(limit, sort, filter)
                         .map_err(CoachError::from),
                 );
             }
@@ -207,11 +214,12 @@ impl CoachActor {
                 query,
                 limit,
                 sort,
+                filter,
                 reply,
             } => {
                 let _ = reply.send(
                     self.repo
-                        .search_sessions(&query, limit, sort)
+                        .search_sessions(&query, limit, sort, filter)
                         .map_err(CoachError::from),
                 );
             }
@@ -744,9 +752,15 @@ impl CoachHandle {
         &self,
         limit: usize,
         sort: SessionSort,
+        filter: SessionFilter,
     ) -> Result<Vec<Session>, CoachError> {
-        self.call(|reply| CoachCommand::ListSessions { limit, sort, reply })
-            .await
+        self.call(|reply| CoachCommand::ListSessions {
+            limit,
+            sort,
+            filter,
+            reply,
+        })
+        .await
     }
 
     pub async fn search_sessions(
@@ -754,11 +768,13 @@ impl CoachHandle {
         query: String,
         limit: usize,
         sort: SessionSort,
+        filter: SessionFilter,
     ) -> Result<Vec<Session>, CoachError> {
         self.call(|reply| CoachCommand::SearchSessions {
             query,
             limit,
             sort,
+            filter,
             reply,
         })
         .await

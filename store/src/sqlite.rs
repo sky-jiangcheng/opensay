@@ -6,10 +6,10 @@
 //! - 时间戳统一用 Unix 毫秒，避免时区问题。
 
 use opensay_core::{
-    MessageRecord, PracticeState, RepoError, ScoreRecord, Session, SessionRepo, SessionSort,
-    TurnRecord, Verdict,
+    MessageRecord, PracticeState, RepoError, ScoreRecord, Session, SessionFilter, SessionRepo,
+    SessionSort, TurnRecord, Verdict,
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS sessions (
@@ -126,6 +126,59 @@ fn order_clause(sort: SessionSort) -> &'static str {
             "pinned DESC, topic COLLATE NOCASE ASC, started_at DESC, rowid DESC"
         }
     }
+}
+
+/// 组装「关键词 + 筛选 + 排序」的会话查询，参数顺序与占位符一致。
+fn build_session_query(
+    query: Option<&str>,
+    sort: SessionSort,
+    filter: SessionFilter,
+    limit: usize,
+) -> (String, Vec<Value>) {
+    let mut clauses: Vec<&str> = Vec::new();
+    let mut values: Vec<Value> = Vec::new();
+
+    if let Some(query) = query {
+        clauses.push("topic LIKE ? ESCAPE '\\'");
+        values.push(Value::Text(format!("%{}%", escape_like(query))));
+    }
+    match filter {
+        SessionFilter::All => {}
+        SessionFilter::Pinned => clauses.push("pinned = 1"),
+        SessionFilter::LowScore(below) => {
+            clauses.push(
+                "EXISTS (SELECT 1 FROM turns t JOIN scores sc ON sc.turn_id = t.id \
+                 WHERE t.session_id = sessions.id AND sc.total < ?)",
+            );
+            values.push(Value::Integer(below as i64));
+        }
+        SessionFilter::Since(at) => {
+            clauses.push("started_at >= ?");
+            values.push(Value::Integer(at));
+        }
+    }
+
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    };
+    let sql = format!(
+        "SELECT id, topic, config_version, started_at, pinned FROM sessions{where_sql}
+         ORDER BY {} LIMIT {limit}",
+        order_clause(sort)
+    );
+    (sql, values)
+}
+
+fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
+    Ok(Session {
+        id: r.get(0)?,
+        topic: r.get(1)?,
+        config_version: r.get(2)?,
+        started_at: r.get(3)?,
+        pinned: r.get(4)?,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -456,28 +509,19 @@ impl SessionRepo for SqliteRepo {
         rows.into_iter().map(RawTurn::into_record).collect()
     }
 
-    fn list_sessions(&self, limit: usize, sort: SessionSort) -> Result<Vec<Session>, RepoError> {
-        let sql = format!(
-            "SELECT id, topic, config_version, started_at, pinned FROM sessions
-             ORDER BY {} LIMIT ?1",
-            order_clause(sort)
-        );
+    fn list_sessions(
+        &self,
+        limit: usize,
+        sort: SessionSort,
+        filter: SessionFilter,
+    ) -> Result<Vec<Session>, RepoError> {
+        let (sql, values) = build_session_query(None, sort, filter, limit);
         let mut stmt = self.conn.prepare(&sql).map_err(backend)?;
-
         let rows = stmt
-            .query_map(params![limit as i64], |r| {
-                Ok(Session {
-                    id: r.get(0)?,
-                    topic: r.get(1)?,
-                    config_version: r.get(2)?,
-                    started_at: r.get(3)?,
-                    pinned: r.get(4)?,
-                })
-            })
+            .query_map(params_from_iter(values.iter()), session_from_row)
             .map_err(backend)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(backend)?;
-
         Ok(rows)
     }
 
@@ -506,30 +550,15 @@ impl SessionRepo for SqliteRepo {
         query: &str,
         limit: usize,
         sort: SessionSort,
+        filter: SessionFilter,
     ) -> Result<Vec<Session>, RepoError> {
-        let pattern = format!("%{}%", escape_like(query));
-        let sql = format!(
-            "SELECT id, topic, config_version, started_at, pinned FROM sessions
-             WHERE topic LIKE ?1 ESCAPE '\\'
-             ORDER BY {} LIMIT ?2",
-            order_clause(sort)
-        );
+        let (sql, values) = build_session_query(Some(query), sort, filter, limit);
         let mut stmt = self.conn.prepare(&sql).map_err(backend)?;
-
         let rows = stmt
-            .query_map(params![pattern, limit as i64], |r| {
-                Ok(Session {
-                    id: r.get(0)?,
-                    topic: r.get(1)?,
-                    config_version: r.get(2)?,
-                    started_at: r.get(3)?,
-                    pinned: r.get(4)?,
-                })
-            })
+            .query_map(params_from_iter(values.iter()), session_from_row)
             .map_err(backend)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(backend)?;
-
         Ok(rows)
     }
 

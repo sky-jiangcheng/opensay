@@ -12,7 +12,9 @@ mod configure;
 mod tui;
 
 use opensay_app::App;
-use opensay_core::{PracticeState, ScoreReport, SessionSort, Thresholds, Verdict};
+use opensay_core::{
+    PracticeState, ScoreReport, SessionFilter, SessionSort, Thresholds, Verdict,
+};
 use opensay_model::ChatMessage;
 use std::io::{self, BufRead, Write};
 
@@ -219,7 +221,10 @@ async fn main() {
                     }
                     continue;
                 }
-                "/sessions" => match service.list_sessions(20, SessionSort::Recent).await {
+                "/sessions" => match service
+                    .list_sessions(20, SessionSort::Recent, SessionFilter::All)
+                    .await
+                {
                     Ok(list) => {
                         for s in list {
                             println!("  {}  {}  {}", s.id, s.topic, s.started_at);

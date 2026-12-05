@@ -1,7 +1,9 @@
 //! Actor 的集成测试：消息串行、落库、恢复。
 
 use opensay_app::{CoachHandle, PersistMeta};
-use opensay_core::{DimensionScore, PracticeState, ScoreReport, SessionSort, Thresholds};
+use opensay_core::{
+    DimensionScore, PracticeState, ScoreReport, SessionFilter, SessionSort, Thresholds,
+};
 use opensay_store::SqliteRepo;
 
 fn handle() -> CoachHandle {
@@ -194,7 +196,7 @@ async fn rename_session_reflects_in_list_and_restore() {
     assert_eq!(renamed.id, session.id);
     assert_eq!(renamed.topic, "new topic");
 
-    let listed = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
+    let listed = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
     assert_eq!(listed[0].topic, "new topic");
 
     // 恢复仍指向同一个会话，轮次连续。
@@ -207,7 +209,7 @@ async fn rename_session_reflects_in_list_and_restore() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("话题不能为空"), "实际: {err}");
-    let listed = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
+    let listed = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
     assert_eq!(listed[0].topic, "new topic");
 }
 
@@ -224,7 +226,7 @@ async fn search_sessions_via_actor() {
         .unwrap();
 
     let hits = coach
-        .search_sessions("describe".to_string(), 10, SessionSort::Recent)
+        .search_sessions("describe".to_string(), 10, SessionSort::Recent, SessionFilter::All)
         .await
         .unwrap();
     assert_eq!(hits.len(), 2);
@@ -232,14 +234,14 @@ async fn search_sessions_via_actor() {
     assert!(hits.iter().any(|s| s.id == second.id));
 
     let limited = coach
-        .search_sessions("DESCRIBE".to_string(), 1, SessionSort::Recent)
+        .search_sessions("DESCRIBE".to_string(), 1, SessionSort::Recent, SessionFilter::All)
         .await
         .unwrap();
     assert_eq!(limited.len(), 1);
     assert_eq!(limited[0].id, second.id, "最近开始的优先");
 
     let none = coach
-        .search_sessions("food".to_string(), 10, SessionSort::Recent)
+        .search_sessions("food".to_string(), 10, SessionSort::Recent, SessionFilter::All)
         .await
         .unwrap();
     assert!(none.is_empty());
@@ -300,7 +302,7 @@ async fn delete_session_removes_record_and_resets_current_context() {
 
     // 删除非当前会话：列表只留下另一个，恢复被删的会报错。
     coach.delete_session(doomed.id.clone()).await.unwrap();
-    let listed = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
+    let listed = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, kept.id);
 
@@ -318,7 +320,7 @@ async fn delete_session_removes_record_and_resets_current_context() {
     assert_eq!(snap.round, 1);
     assert_eq!(snap.attempts, 0);
     assert!(coach
-        .list_sessions(10, SessionSort::Recent)
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
         .await
         .unwrap()
         .is_empty());
@@ -340,7 +342,7 @@ async fn pin_session_via_actor_orders_first() {
         .unwrap();
 
     // 默认最近优先：后创建的在前。
-    let recent = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
+    let recent = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
     assert_eq!(recent[0].id, newer.id);
 
     // 置顶较早的会话后，它排到最前。
@@ -349,17 +351,17 @@ async fn pin_session_via_actor_orders_first() {
         .await
         .unwrap();
     assert!(pinned.pinned);
-    let recent = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
+    let recent = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
     assert_eq!(recent[0].id, older.id);
     assert!(recent[0].pinned);
 
     // 最早优先时置顶仍第一，其余按时间正序。
-    let oldest = coach.list_sessions(10, SessionSort::Oldest).await.unwrap();
+    let oldest = coach.list_sessions(10, SessionSort::Oldest, SessionFilter::All).await.unwrap();
     assert_eq!(oldest[0].id, older.id);
     assert_eq!(oldest[1].id, newer.id);
 
     // 按名称：alpha 在 beta 前。
-    let by_topic = coach.list_sessions(10, SessionSort::Topic).await.unwrap();
+    let by_topic = coach.list_sessions(10, SessionSort::Topic, SessionFilter::All).await.unwrap();
     assert_eq!(by_topic[0].id, older.id);
     assert_eq!(by_topic[1].id, newer.id);
 
@@ -368,7 +370,7 @@ async fn pin_session_via_actor_orders_first() {
         .set_session_pinned(older.id.clone(), false)
         .await
         .unwrap();
-    let recent = coach.list_sessions(10, SessionSort::Recent).await.unwrap();
+    let recent = coach.list_sessions(10, SessionSort::Recent, SessionFilter::All).await.unwrap();
     assert_eq!(recent[0].id, newer.id);
     assert!(!recent[0].pinned);
 
@@ -378,4 +380,55 @@ async fn pin_session_via_actor_orders_first() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("记录不存在"), "实际: {err}");
+}
+
+#[tokio::test]
+async fn filter_sessions_via_actor() {
+    let coach = handle();
+    coach
+        .start_session("good session".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    coach.submit().await.unwrap();
+    coach.apply_score(report(95), meta()).await.unwrap();
+
+    let low = coach
+        .start_session("low session".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    coach.submit().await.unwrap();
+    coach.apply_score(report(60), meta()).await.unwrap();
+
+    let flagged = coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::LowScore(85))
+        .await
+        .unwrap();
+    assert_eq!(flagged.len(), 1);
+    assert_eq!(flagged[0].id, low.id);
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let recent = coach
+        .list_sessions(
+            10,
+            SessionSort::Recent,
+            SessionFilter::Since(now - 7 * 86_400_000),
+        )
+        .await
+        .unwrap();
+    assert_eq!(recent.len(), 2);
+
+    let searched = coach
+        .search_sessions(
+            "low".to_string(),
+            10,
+            SessionSort::Recent,
+            SessionFilter::LowScore(85),
+        )
+        .await
+        .unwrap();
+    assert_eq!(searched.len(), 1);
+    assert_eq!(searched[0].id, low.id);
 }

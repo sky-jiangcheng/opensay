@@ -17,6 +17,7 @@ import type {
   ScoreReport,
   Session,
   SessionExport,
+  SessionFilter,
   SessionHistory,
   SessionSort,
 } from './types/desktop';
@@ -80,6 +81,7 @@ let autoSpeak = false;
 let collapsed = false;
 let searchTimer: number | undefined;
 let sortMode: SessionSort = 'recent';
+let sessionFilter: SessionFilter = 'all';
 /** 对话上下文：陪练与自由模式共用，保证多轮连贯。 */
 let chatHistory: ChatMessage[] = [];
 
@@ -137,6 +139,13 @@ function mountShell(): void {
             <option value="oldest">最早</option>
             <option value="topic">名称</option>
           </select>
+        </div>
+
+        <div class="session-filters" role="group" aria-label="会话筛选">
+          <button class="filter-chip active" type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button class="filter-chip" type="button" data-filter="pinned" aria-pressed="false">置顶</button>
+          <button class="filter-chip" type="button" data-filter="low_score" aria-pressed="false">有低分</button>
+          <button class="filter-chip" type="button" data-filter="recent" aria-pressed="false">最近7天</button>
         </div>
 
         <div class="side-scroll" id="session-list"></div>
@@ -240,9 +249,12 @@ function renderSessions(): void {
   const query =
     (document.getElementById('session-search') as HTMLInputElement | null)?.value.trim() ?? '';
   if (sessions.length === 0) {
-    list.append(
-      el('div', 'side-empty', query ? `没有匹配「${query}」的会话` : '还没有练习记录'),
-    );
+    const empty = query
+      ? `没有匹配「${query}」的会话`
+      : sessionFilter !== 'all'
+        ? '没有符合筛选条件的会话'
+        : '还没有练习记录';
+    list.append(el('div', 'side-empty', empty));
     return;
   }
 
@@ -340,8 +352,8 @@ async function refreshSessions(): Promise<void> {
   const query = input?.value.trim() ?? '';
   try {
     sessions = query
-      ? await api.searchSessions(query, 50, sortMode)
-      : await api.listSessions(50, sortMode);
+      ? await api.searchSessions(query, 50, sortMode, sessionFilter)
+      : await api.listSessions(50, sortMode, sessionFilter);
     renderSessions();
   } catch (e) {
     system(`会话列表加载失败：${errorMessage(e)}`);
@@ -1325,6 +1337,23 @@ async function boot(): Promise<void> {
     localStorage.setItem(SORT_KEY, sortMode);
     void refreshSessions();
   });
+
+  const filterChips = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.filter-chip'),
+  );
+  for (const chip of filterChips) {
+    chip.addEventListener('click', () => {
+      const next = chip.dataset.filter;
+      sessionFilter =
+        next === 'pinned' || next === 'low_score' || next === 'recent' ? next : 'all';
+      for (const c of filterChips) {
+        const active = c === chip;
+        c.classList.toggle('active', active);
+        c.setAttribute('aria-pressed', String(active));
+      }
+      void refreshSessions();
+    });
+  }
   document.addEventListener('click', () => {
     document.querySelectorAll('.row-menu:not(.hidden)').forEach((n) => n.classList.add('hidden'));
     document

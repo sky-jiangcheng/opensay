@@ -6,8 +6,8 @@
 
 use opensay_core::{
     chat_system_prompt, parse_report, score_system_prompt, score_user_message, CoachError, Config,
-    MachineSnapshot, ModelEndpoint, ScoreReport, Secret, Session, SessionExport, SessionHistory,
-    SessionSort, Thresholds, TurnRecord,
+    MachineSnapshot, ModelEndpoint, ScoreReport, Secret, Session, SessionExport, SessionFilter,
+    SessionHistory, SessionSort, Thresholds, TurnRecord,
 };
 use opensay_model::{score_with_retry, ChatMessage, OpenAiClient, RetryPolicy};
 
@@ -70,8 +70,9 @@ impl CoachService {
         &self,
         limit: usize,
         sort: SessionSort,
+        filter: SessionFilter,
     ) -> Result<Vec<Session>, CoachError> {
-        self.coach.list_sessions(limit, sort).await
+        self.coach.list_sessions(limit, sort, filter).await
     }
 
     pub async fn search_sessions(
@@ -79,8 +80,9 @@ impl CoachService {
         query: String,
         limit: usize,
         sort: SessionSort,
+        filter: SessionFilter,
     ) -> Result<Vec<Session>, CoachError> {
-        self.coach.search_sessions(query, limit, sort).await
+        self.coach.search_sessions(query, limit, sort, filter).await
     }
 
     pub async fn set_session_pinned(

@@ -44,6 +44,9 @@ export interface Session {
 /** 会话列表排序方式；置顶会话始终优先。 */
 export type SessionSort = 'recent' | 'oldest' | 'topic';
 
+/** 会话列表筛选条件，可与关键词搜索组合。 */
+export type SessionFilter = 'all' | 'pinned' | 'low_score' | 'recent';
+
 export interface TurnRecord {
   id: string;
   session_id: string;

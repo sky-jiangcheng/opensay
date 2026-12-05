@@ -1,8 +1,8 @@
 //! SQLite 仓储的集成测试：覆盖落库、恢复、错题本。
 
 use opensay_core::{
-    DimensionScore, PracticeMachine, PracticeState, ScoreRecord, ScoreReport, SessionRepo,
-    SessionSort, Thresholds, TurnRecord, Verdict,
+    DimensionScore, PracticeMachine, PracticeState, ScoreRecord, ScoreReport, SessionFilter,
+    SessionRepo, SessionSort, Thresholds, TurnRecord, Verdict,
 };
 use opensay_store::SqliteRepo;
 
@@ -136,7 +136,7 @@ fn list_sessions_is_recent_first() {
     r.create_session("new", "1.0.0", 300).unwrap();
     r.create_session("mid", "1.0.0", 200).unwrap();
 
-    let sessions = r.list_sessions(10, SessionSort::Recent).unwrap();
+    let sessions = r.list_sessions(10, SessionSort::Recent, SessionFilter::All).unwrap();
     assert_eq!(sessions.len(), 3);
     assert_eq!(sessions[0].topic, "new");
     assert_eq!(sessions[2].topic, "old");
@@ -159,12 +159,12 @@ fn search_sessions_is_case_insensitive_and_recent_first() {
     r.create_session("describe your weekend", "1.0.0", 300).unwrap();
     r.create_session("Talk about food", "1.0.0", 200).unwrap();
 
-    let hits = r.search_sessions("DESCRIBE", 10, SessionSort::Recent).unwrap();
+    let hits = r.search_sessions("DESCRIBE", 10, SessionSort::Recent, SessionFilter::All).unwrap();
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].topic, "describe your weekend", "最近开始的排前面");
     assert_eq!(hits[1].topic, "Describe your hometown");
 
-    let limited = r.search_sessions("describe", 1, SessionSort::Recent).unwrap();
+    let limited = r.search_sessions("describe", 1, SessionSort::Recent, SessionFilter::All).unwrap();
     assert_eq!(limited.len(), 1);
     assert_eq!(limited[0].topic, "describe your weekend");
 }
@@ -176,11 +176,11 @@ fn search_escapes_like_wildcards() {
     r.create_session("100X done", "1.0.0", 200).unwrap();
     r.create_session("under_score", "1.0.0", 300).unwrap();
 
-    let percent = r.search_sessions("%", 10, SessionSort::Recent).unwrap();
+    let percent = r.search_sessions("%", 10, SessionSort::Recent, SessionFilter::All).unwrap();
     assert_eq!(percent.len(), 1);
     assert_eq!(percent[0].topic, "100% done");
 
-    let underscore = r.search_sessions("_", 10, SessionSort::Recent).unwrap();
+    let underscore = r.search_sessions("_", 10, SessionSort::Recent, SessionFilter::All).unwrap();
     assert_eq!(underscore.len(), 1);
     assert_eq!(underscore[0].topic, "under_score");
 }
@@ -197,7 +197,7 @@ fn rename_session_updates_topic() {
     let stored = r.get_session(&s.id).unwrap().unwrap();
     assert_eq!(stored.topic, "new topic");
 
-    let hits = r.search_sessions("new", 10, SessionSort::Recent).unwrap();
+    let hits = r.search_sessions("new", 10, SessionSort::Recent, SessionFilter::All).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].id, s.id);
 
@@ -250,24 +250,24 @@ fn pinned_sessions_sort_first_across_modes() {
 
     r.set_session_pinned(&alpha.id, true).unwrap();
 
-    let recent = r.list_sessions(10, SessionSort::Recent).unwrap();
+    let recent = r.list_sessions(10, SessionSort::Recent, SessionFilter::All).unwrap();
     assert_eq!(recent[0].id, alpha.id, "置顶永远第一");
     assert!(recent[0].pinned);
     assert_eq!(recent[1].id, gamma.id);
     assert_eq!(recent[2].id, beta.id);
 
-    let oldest = r.list_sessions(10, SessionSort::Oldest).unwrap();
+    let oldest = r.list_sessions(10, SessionSort::Oldest, SessionFilter::All).unwrap();
     assert_eq!(oldest[0].id, alpha.id);
     assert_eq!(oldest[1].id, beta.id);
     assert_eq!(oldest[2].id, gamma.id);
 
-    let topic = r.list_sessions(10, SessionSort::Topic).unwrap();
+    let topic = r.list_sessions(10, SessionSort::Topic, SessionFilter::All).unwrap();
     assert_eq!(topic[0].id, alpha.id);
     assert_eq!(topic[1].id, beta.id);
     assert_eq!(topic[2].id, gamma.id);
 
     // 搜索同样遵守置顶与排序。
-    let hits = r.search_sessions("a", 10, SessionSort::Oldest).unwrap();
+    let hits = r.search_sessions("a", 10, SessionSort::Oldest, SessionFilter::All).unwrap();
     assert_eq!(hits[0].id, alpha.id);
 }
 
@@ -286,6 +286,79 @@ fn set_session_pinned_toggles_and_persists() {
 
     let err = r.set_session_pinned("ses_missing", true).unwrap_err();
     assert!(matches!(err, opensay_core::RepoError::NotFound(_)));
+}
+
+#[test]
+fn filter_pinned_and_recent_window() {
+    let mut r = repo();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let recent = r.create_session("recent topic", "1.0.0", now).unwrap();
+    let old = r
+        .create_session("old topic", "1.0.0", now - 30 * 86_400_000)
+        .unwrap();
+    r.set_session_pinned(&old.id, true).unwrap();
+
+    let pinned = r
+        .list_sessions(10, SessionSort::Recent, SessionFilter::Pinned)
+        .unwrap();
+    assert_eq!(pinned.len(), 1);
+    assert_eq!(pinned[0].id, old.id);
+
+    let since = r
+        .list_sessions(
+            10,
+            SessionSort::Recent,
+            SessionFilter::Since(now - 7 * 86_400_000),
+        )
+        .unwrap();
+    assert_eq!(since.len(), 1);
+    assert_eq!(since[0].id, recent.id);
+
+    // 关键词 + 筛选组合：已置顶的老会话不在最近窗口内。
+    let combined = r
+        .search_sessions(
+            "topic",
+            10,
+            SessionSort::Recent,
+            SessionFilter::Since(now - 7 * 86_400_000),
+        )
+        .unwrap();
+    assert_eq!(combined.len(), 1);
+    assert_eq!(combined[0].id, recent.id);
+}
+
+#[test]
+fn filter_low_score_sessions() {
+    let mut r = repo();
+    let good = r.create_session("good session", "1.0.0", 100).unwrap();
+    let low = r.create_session("low session", "1.0.0", 200).unwrap();
+
+    let gt = r.create_turn(&good.id, 1, "p", 101).unwrap();
+    r.append_score(&make_score(&gt.id, 1, 95, 102)).unwrap();
+    let lt = r.create_turn(&low.id, 1, "p", 201).unwrap();
+    r.append_score(&make_score(&lt.id, 1, 60, 202)).unwrap();
+
+    let flagged = r
+        .list_sessions(10, SessionSort::Recent, SessionFilter::LowScore(85))
+        .unwrap();
+    assert_eq!(flagged.len(), 1);
+    assert_eq!(flagged[0].id, low.id);
+
+    // 阈值调高后两边都算低分。
+    let flagged = r
+        .list_sessions(10, SessionSort::Recent, SessionFilter::LowScore(99))
+        .unwrap();
+    assert_eq!(flagged.len(), 2);
+
+    // 搜索 + 低分筛选组合。
+    let searched = r
+        .search_sessions("low", 10, SessionSort::Recent, SessionFilter::LowScore(85))
+        .unwrap();
+    assert_eq!(searched.len(), 1);
+    assert_eq!(searched[0].id, low.id);
 }
 
 #[test]
