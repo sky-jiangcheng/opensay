@@ -1,0 +1,78 @@
+{
+  "firstRunHeader": "第 1 轮\n·\n达标线 85 分\n·\nollama · qwen2.5:7b",
+  "firstRunPill": "准备中",
+  "emptySendDisabled": false,
+  "sidebarWidthBefore": 252,
+  "sidebarWidthAfterCollapse": 252,
+  "ariaLiveNodes": 0,
+  "ariaLabelButtons": 0,
+  "iconOnlyButtons": [
+    {
+      "id": "btn-collapse",
+      "text": "▤",
+      "title": "收起侧栏"
+    },
+    {
+      "id": "btn-settings-foot",
+      "text": "⚙",
+      "title": "设置"
+    },
+    {
+      "id": "tab-chat",
+      "text": "对话",
+      "title": ""
+    },
+    {
+      "id": "tab-timeline",
+      "text": "轨迹",
+      "title": ""
+    },
+    {
+      "id": "mode-coach",
+      "text": "陪练",
+      "title": ""
+    },
+    {
+      "id": "btn-send",
+      "text": "↑",
+      "title": "发送 (Enter)"
+    },
+    {
+      "id": "btn-close-settings",
+      "text": "✕",
+      "title": ""
+    },
+    {
+      "id": "btn-cancel-settings",
+      "text": "取消",
+      "title": ""
+    },
+    {
+      "id": "btn-save-settings",
+      "text": "保存",
+      "title": ""
+    }
+  ],
+  "afterFailPill": "待修改",
+  "afterPassHeader": "第 1 轮\n·\n达标线 85 分\n·\nollama · qwen2.5:7b\n·\ns_bfa8544523",
+  "afterPassPill": "准备中",
+  "afterPassGoal": "本轮目标\n用英文作答\n·\n≥ 85 分通过\n·\n评分维度 语法 / 用词地道性 / 句式多样性 / 连贯性\n·\n已尝试 2/3",
+  "attemptsAfterNextTurn": 0,
+  "restoreBodyOrder": [
+    "score-card",
+    "bubble",
+    "msg-actions"
+  ],
+  "restoreUserBubbles": 0,
+  "restoreHistorySteps": 6,
+  "errorText": "处理失败：Error: 模型返回格式不符合评分规范（缺少 dimensions 字段）",
+  "errorRetryButton": 0,
+  "errorColor": "rgb(109, 109, 118)",
+  "afterErrorPill": "准备中",
+  "narrowViewTabHeight": {
+    "w": 46.671875,
+    "h": 48
+  },
+  "narrowComposerHeight": 108.265625,
+  "narrowGoalBarHeight": 52.78125
+}
