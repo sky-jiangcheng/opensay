@@ -392,3 +392,65 @@ fn legacy_database_gets_pinned_column_on_open() {
     drop(r);
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn multiple_pinned_sessions_stay_above_unpinned() {
+    let mut r = repo();
+    let a = r.create_session("a", "1.0.0", 100).unwrap();
+    let b = r.create_session("b", "1.0.0", 200).unwrap();
+    let c = r.create_session("c", "1.0.0", 300).unwrap();
+
+    r.set_session_pinned(&a.id, true).unwrap();
+    r.set_session_pinned(&c.id, true).unwrap();
+
+    // 最近优先：置顶组内部也按时间倒序，未置顶排在后面。
+    let recent = r
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
+    assert_eq!(recent[0].id, c.id);
+    assert_eq!(recent[1].id, a.id);
+    assert_eq!(recent[2].id, b.id);
+    assert!(recent[0].pinned && recent[1].pinned && !recent[2].pinned);
+
+    // 最早优先：置顶仍在前，组内按时间正序。
+    let oldest = r
+        .list_sessions(10, SessionSort::Oldest, SessionFilter::All)
+        .unwrap();
+    assert_eq!(oldest[0].id, a.id);
+    assert_eq!(oldest[1].id, c.id);
+    assert_eq!(oldest[2].id, b.id);
+}
+
+#[test]
+fn pinned_state_survives_reopen() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("opensay-pin-{nanos}.db"));
+    let path_str = path.to_string_lossy().to_string();
+    let _ = std::fs::remove_file(&path);
+
+    let session_id;
+    {
+        let mut r = SqliteRepo::open(&path_str).unwrap();
+        let s = r.create_session("persisted pin", "1.0.0", 100).unwrap();
+        r.set_session_pinned(&s.id, true).unwrap();
+        session_id = s.id;
+    }
+
+    // 模拟重启：重新打开同一个文件库。
+    {
+        let r = SqliteRepo::open(&path_str).unwrap();
+        let s = r.get_session(&session_id).unwrap().unwrap();
+        assert!(s.pinned, "置顶状态应落盘");
+
+        let filtered = r
+            .list_sessions(10, SessionSort::Recent, SessionFilter::Pinned)
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, session_id);
+    }
+
+    let _ = std::fs::remove_file(&path);
+}

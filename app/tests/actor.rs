@@ -432,3 +432,91 @@ async fn filter_sessions_via_actor() {
     assert_eq!(searched.len(), 1);
     assert_eq!(searched[0].id, low.id);
 }
+
+#[tokio::test]
+async fn pin_current_session_keeps_state_and_survives_restore() {
+    let coach = handle();
+    let session = coach
+        .start_session("pinned topic".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    coach.submit().await.unwrap();
+    coach.apply_score(report(60), meta()).await.unwrap();
+
+    let pinned = coach
+        .set_session_pinned(session.id.clone(), true)
+        .await
+        .unwrap();
+    assert!(pinned.pinned);
+
+    // 置顶只改列表属性，不影响当前练习状态。
+    let snap = coach.snapshot().await.unwrap();
+    assert_eq!(snap.state, PracticeState::NeedsCorrection);
+    assert_eq!(snap.attempts, 1);
+
+    let restored = coach.restore(session.id.clone()).await.unwrap();
+    assert_eq!(restored.state, PracticeState::NeedsCorrection);
+    assert_eq!(restored.attempts, 1);
+
+    let listed = coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].pinned);
+}
+
+#[tokio::test]
+async fn pinned_filter_via_actor() {
+    let coach = handle();
+    let pinned = coach
+        .start_session("pinned one".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    let plain = coach
+        .start_session("plain one".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+    coach
+        .set_session_pinned(pinned.id.clone(), true)
+        .await
+        .unwrap();
+
+    let only_pinned = coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::Pinned)
+        .await
+        .unwrap();
+    assert_eq!(only_pinned.len(), 1);
+    assert_eq!(only_pinned[0].id, pinned.id);
+
+    let searched = coach
+        .search_sessions(
+            "one".to_string(),
+            10,
+            SessionSort::Recent,
+            SessionFilter::Pinned,
+        )
+        .await
+        .unwrap();
+    assert_eq!(searched.len(), 1);
+    assert_eq!(searched[0].id, pinned.id);
+
+    // 取消置顶后筛不到，但普通列表仍有两条。
+    coach
+        .set_session_pinned(pinned.id.clone(), false)
+        .await
+        .unwrap();
+    assert!(coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::Pinned)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let all = coach
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().any(|s| s.id == pinned.id));
+    assert!(all.iter().any(|s| s.id == plain.id));
+}
