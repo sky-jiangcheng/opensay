@@ -1,154 +1,144 @@
-# 架构设计 · 开口 OpenSay
+# Architecture · OpenSay
 
-> **简体中文** · [English](ARCHITECTURE.en.md)
+> **English** · [简体中文](ARCHITECTURE.zh-CN.md)
 
-> 状态：v0.2.0 as-built（Phase 0–3 已落地）+ 目标架构（to-be）。
-> 本文描述**为什么这样分层**、**关键决策**与**迁移过程**。实现细节见 [`README.md`](../README.md) / [`FEATURES.md`](FEATURES.md)。
-
----
-
-## 0. 摘要
-
-当前代码是**六边形 + Actor**：UI / CLI → `opensay-app`（`CoachService` + `CoachActor`）→ `opensay-core`，`model` 与 `store` 作为适配器挂在 app 外侧。核心逻辑零 GUI 依赖，`core` 的 73 个测试可秒级验证。
-
-Phase 0–3 已全部落地：模型客户端、SQLite 持久化、Actor 串行、统一错误域、评测 CLI、TTS / ASR 与局域网只读同步。下面保留原迁移计划作为设计依据；与实现不一致处，以代码为准。
+> Status: v0.2.0 as-built (Phases 0–3 landed) + target architecture (to-be).
+> This document describes **why it is layered this way**, the **key decisions**, and the **migration process**. Implementation details are in [`README.md`](../README.md) / [`FEATURES.md`](FEATURES.md).
 
 ---
 
-## 1. 现状（as-built）
+## 0. Summary
 
-### 1.1 分层
+The current code is **hexagonal + Actor**: UI / CLI → `opensay-app` (`CoachService` + `CoachActor`) → `opensay-core`, with `model` and `store` attached outside the app as adapters. Core logic has zero GUI dependencies, and the 73 tests in `core` can be verified in seconds.
+
+Phases 0–3 have all landed: model client, SQLite persistence, Actor serialization, unified error domain, evaluation CLI, TTS / ASR, and read-only LAN sync. The original migration plan is kept below as the design basis; where it differs from the implementation, the code is authoritative.
+
+---
+
+## 1. Current State (as-built)
+
+### 1.1 Layering
 
 ```text
-桌面 App（Tauri + TS） / CLI（TUI / 行模式）
-        │ invoke / 斜杠命令
-src-tauri/commands.rs（薄壳） · cli/commands.rs
+Desktop App (Tauri + TS) / CLI (TUI / line mode)
+        │ invoke / slash commands
+src-tauri/commands.rs (thin shell) · cli/commands.rs
         │
-opensay-app：CoachService + CoachActor（mpsc 串行）
-        ├── opensay-model：OpenAI 兼容 + SSE + 重试
-        ├── opensay-store：SQLite
-        └── opensay-core：配置 / 打分 / 状态机 / 端口
+opensay-app: CoachService + CoachActor (mpsc serialization)
+        ├── opensay-model: OpenAI-compatible + SSE + retry
+        ├── opensay-store: SQLite
+        └── opensay-core: config / scoring / state machine / ports
 ```
 
-### 1.2 模块职责
+### 1.2 Module Responsibilities
 
-| 模块 | 职责 | 不应承担 |
+| Module | Responsibility | Should not own |
 |---|---|---|
-| `core/` | 配置契约、打分解析、状态机、ASR / TTS 端口、导出 | GUI、网络、持久化细节 |
-| `model/` | OpenAI 兼容客户端、SSE、重试、TTS / ASR 引擎 | 业务判定 |
-| `store/` | SQLite 仓储：sessions / turns / messages / scores | 状态推进 |
-| `app/` | `CoachService` 编排、`CoachActor` 独占状态、落库回滚 | UI 文案、命令解析 |
-| `src-tauri/` | 命令转发、事件推送、局域网只读服务 | 业务规则 |
-| `cli/` | 斜杠命令、TUI / 行模式渲染 | 业务规则 |
-| `frontend/` | 渲染、输入、调用命令、类型镜像 | 判定业务状态 |
+| `core/` | Config contract, score parsing, state machine, ASR / TTS ports, export | GUI, network, persistence details |
+| `model/` | OpenAI-compatible client, SSE, retry, TTS / ASR engines | Business verdicts |
+| `store/` | SQLite repository: sessions / turns / messages / scores | State advancement |
+| `app/` | `CoachService` orchestration, `CoachActor` exclusive state, persistence rollback | UI copy, command parsing |
+| `src-tauri/` | Command forwarding, event push, read-only LAN service | Business rules |
+| `cli/` | Slash commands, TUI / line-mode rendering | Business rules |
+| `frontend/` | Rendering, input, command invocation, type mirror | Deciding business state |
 
-### 1.3 依赖方向
+### 1.3 Dependency Direction
 
-`frontend → src-tauri → app`；`cli → app`；`app → model / store / core`；`model` / `store` 只依赖 `core` 的端口与类型。**core 不反向依赖任何上层**，这是当前架构最重要的约束。
-
----
-
-## 2. 架构决策记录（ADR）
-
-### ADR-1：Rust 单一实现，前端只做镜像
-
-**决策**：业务规则只在 `opensay-core` 实现；前端 TS 是类型与展示镜像。
-
-**理由**：避免"前端一套 if、后端一套 if"的漂移。核心逻辑可脱离 UI 测试。
-
-**代价**：前端镜像需要人工同步。**缓解**：前端不参与判定，只渲染 `MachineSnapshot`；判定结果一律由 Rust 返回。
-
-### ADR-2：显式状态机，而非散落的条件分支
-
-**决策**：`Idle / AwaitingScore / NeedsCorrection / TurnComplete` 作为枚举，非法转移直接返回错误。
-
-**理由**：一轮练习的时序是本产品的核心资产，必须可测、可回放、可动画驱动。
-
-**代价**：状态增加时需要同步前端类型。可接受——状态机本来就不该频繁变。
-
-### ADR-3：配置契约先行
-
-**决策**：`config.schema.json` 是 PC 与 iOS 的唯一契约；`to_client_snapshot()` 剥离密钥。
-
-**理由**：跨端同步的本质是契约，不是 HTTP。先把数据格式钉死，同步方式（文件 / 局域网）可以后换。
-
-### ADR-4：语音后置，但接口先留
-
-**决策**：Phase 1 只做文字；`submit_answer` 是唯一入口，未来 ASR 把文本喂进来即可。
-
-**理由**：状态机不关心输入来自键盘还是麦克风。这个抽象如果现在不守住，后期接 ASR 要重写时序。
-
-**现状（v0.2.0）**：已按此落地——浏览器识别与 `asr_transcribe` 只产出文本并回填输入框，`submit_answer` 仍是唯一入口。
+`frontend → src-tauri → app`; `cli → app`; `app → model / store / core`; `model` / `store` depend only on `core`'s ports and types. **core does not depend on any upper layer in reverse** — this is the most important constraint of the current architecture.
 
 ---
 
-## 3. 缺口 → 落地情况
+## 2. Architecture Decision Records (ADR)
 
-| 级别 | 原缺口 | 现状 | 落点 |
+### ADR-1: Single Rust implementation, frontend only mirrors
+
+**Decision**: Business rules are implemented only in `opensay-core`; the frontend TS is a type and presentation mirror.
+
+**Rationale**: Avoid drift between "one set of ifs in the frontend, another in the backend". Core logic can be tested without the UI.
+
+**Cost**: The frontend mirror needs manual synchronization. **Mitigation**: The frontend does not participate in verdicts and only renders `MachineSnapshot`; verdict results always come from Rust.
+
+### ADR-2: Explicit state machine, not scattered conditionals
+
+**Decision**: `Idle / AwaitingScore / NeedsCorrection / TurnComplete` as an enum; illegal transitions return an error directly.
+
+**Rationale**: The timing of one practice turn is this product's core asset; it must be testable, replayable, and animation-drivable.
+
+**Cost**: Adding states requires syncing frontend types. Acceptable — the state machine shouldn't change often anyway.
+
+### ADR-3: Config contract first
+
+**Decision**: `config.schema.json` is the single contract for PC and iOS; `to_client_snapshot()` strips secrets.
+
+**Rationale**: The essence of cross-device sync is the contract, not HTTP. Nail down the data format first; the sync method (file / LAN) can be swapped later.
+
+### ADR-4: Voice later, but leave the interface first
+
+**Decision**: Phase 1 is text-only; `submit_answer` is the only entry point, and future ASR only needs to feed text in.
+
+**Rationale**: The state machine doesn't care whether input comes from the keyboard or the microphone. If this abstraction isn't upheld now, wiring ASR later would require rewriting the timing.
+
+**Current state (v0.2.0)**: Landed this way — browser recognition and `asr_transcribe` only produce text and fill the input box; `submit_answer` remains the only entry point.
+
+---
+
+## 3. Gaps → Landing Status
+
+| Level | Original gap | Current state | Landing point |
 |---|---|---|---|
-| **P0** | 无 ModelClient | ✅ 已落地 | `model/`：score 非流式、chat_stream 流式 |
-| **P0** | 无 Session/Turn 持久化 | ✅ 已落地 | `store/`：SQLite 四表 |
-| **P1** | Mutex + 长 IO | ✅ 已替换 | `app/`：Actor + mpsc 串行 |
-| **P1** | 前端双实现 | ⚠️ 持续约束 | 前端不参与判定，只渲染 snapshot |
-| **P1** | 密钥仅混淆 | ⏳ 待接系统钥匙串 | 当前 `master.key` 0600 + OS 熵源 |
-| **P2** | 无统一错误域与重试 | ✅ 已落地 | `CoachError` + `score_with_retry` |
-| **P2** | 无观测性 | ✅ 已落地 | `tracing` + `RUST_LOG` |
-| **P2** | 无 CLI 评测入口 | ✅ 已落地 | `eval/`：金标集、方差、退出码 |
+| **P0** | No ModelClient | ✅ Landed | `model/`: score non-streaming, chat_stream streaming |
+| **P0** | No Session/Turn persistence | ✅ Landed | `store/`: SQLite four tables |
+| **P1** | Mutex + long IO | ✅ Replaced | `app/`: Actor + mpsc serialization |
+| **P1** | Frontend dual implementation | ⚠️ Ongoing constraint | Frontend does not participate in verdicts, only renders snapshot |
+| **P1** | Keys only obfuscated | ⏳ Awaiting system keychain | Currently `master.key` 0600 + OS entropy source |
+| **P2** | No unified error domain and retry | ✅ Landed | `CoachError` + `score_with_retry` |
+| **P2** | No observability | ✅ Landed | `tracing` + `RUST_LOG` |
+| **P2** | No CLI evaluation entry | ✅ Landed | `eval/`: gold set, variance, exit codes |
 
-### 两个容易被忽略的架构事实
+### Two Architectural Facts That Are Easy to Overlook
 
-**① 一轮练习是两次模型调用，不是一次。**
+**① One practice turn is two model calls, not one.**
 
-- 打分调用：**非流式**、低温、必须返回严格 JSON；
-- 回复调用：**流式**、按 Persona、可宽松。
+- Scoring call: **non-streaming**, low temperature, must return strict JSON;
+- Reply call: **streaming**, per Persona, can be lenient.
 
-因此模型客户端必须同时支持两种模式；配置里 `model` 负责打分、`model.chat` 负责对话覆盖。
+So the model client must support both modes; in config, `model` handles scoring and `model.chat` overrides chat.
 
-**② 打分质量决定产品生死，本地 7B 模型可能不达标。**
+**② Scoring quality decides the product's fate; a local 7B model may not meet the bar.**
 
-4 维 rubric、0–100 分、要求同句多次打分方差可控——小模型在这项上普遍不稳。**这是产品风险，也是架构风险**：架构必须允许"打分用远端强模型、回复用本地模型"的混合配置。
+A 4-dimension rubric, a 0–100 score, and the requirement that repeated scoring of the same sentence has controlled variance — small models are generally unstable at this. **This is a product risk and an architectural risk**: the architecture must allow a mixed configuration of "remote strong model for scoring, local model for replies".
 
 ---
 
-## 4. 目标架构（v0.2.0 已落地）
+## 4. Target Architecture (landed in v0.2.0)
 
-> 以下为设计蓝图，v0.2.0 已按此实现；保留用于解释「为什么这样分层」。与代码不一致处，以代码为准。
+> The following is the design blueprint; v0.2.0 implements it this way. It is kept to explain "why it is layered this way". Where it differs from the code, the code is authoritative.
 
-### 4.1 六边形 + Actor
+### 4.1 Hexagonal + Actor
 
-```
-┌─────────────────────────────────────────────┐
-│ UI（只渲染 snapshot，不做业务判断）           │
-└───────────────┬─────────────────────────────┘
-                │ invoke / event（流式 token）
-┌───────────────▼─────────────────────────────┐
-│ src-tauri：只做 wiring                       │
-│   命令 → CoachCommand → mpsc                 │
-└───────────────┬─────────────────────────────┘
-┌───────────────▼─────────────────────────────┐
-│ opensay-app（用例编排 + 端口 trait）          │
-│ CoachActor：独占状态，串行处理命令            │
-│ ports: SessionRepo · ModelClient · TtsPort   │
-└───────┬───────────────────────┬─────────────┘
-        │                       │
-┌───────▼────────┐   ┌──────────▼────────────┐
-│ opensay-core   │   │ opensay-infra（适配器） │
-│ 纯领域：        │   │ SQLite · reqwest+SSE   │
-│ config/scoring │   │ Keychain · TTS         │
-│ state          │   └───────────────────────┘
-└────────────────┘
+```text
+UI (renders snapshot only, makes no business judgment)
+  │  invoke / event (streaming tokens)
+  ▼
+src-tauri: wiring only — command → CoachCommand → mpsc
+  ▼
+opensay-app (use-case orchestration + port traits)
+  CoachActor: exclusive state, processes commands serially
+  ports: SessionRepo · ModelClient · TtsPort
+  ├── opensay-core: pure domain (config / scoring / state)
+  └── opensay-infra (adapters): SQLite · reqwest + SSE · Keychain · TTS
 ```
 
-### 4.2 新增模块
+### 4.2 New Modules
 
-| 模块 | 职责 | 状态 |
+| Module | Responsibility | Status |
 |---|---|---|
-| `opensay-model` | OpenAI 兼容客户端：打分非流式 / 对话流式 SSE / 三方 TTS | ✅ 已建 |
-| `opensay-store` | SQLite 仓储，实现 `SessionRepo` | ✅ 已建 |
-| `opensay-app` | 用例编排 + Actor（串行状态、命令通道） | ✅ 已建 |
-| `opensay-eval` | CLI：金标集回归，脱离 UI 运行 | ✅ 已建 |
+| `opensay-model` | OpenAI-compatible client: non-streaming scoring / streaming SSE chat / third-party TTS | ✅ Created |
+| `opensay-store` | SQLite repository, implements `SessionRepo` | ✅ Created |
+| `opensay-app` | Use-case orchestration + Actor (serial state, command channel) | ✅ Created |
+| `opensay-eval` | CLI: gold-set regression, runs without the UI | ✅ Created |
 
-### 4.3 端口（trait 草案）
+### 4.3 Ports (trait draft)
 
 ```rust
 #[async_trait]
@@ -170,7 +160,7 @@ pub trait TtsPort: Send + Sync {
 }
 ```
 
-### 4.4 一次练习的时序
+### 4.4 Sequence of One Practice Turn
 
 ```
 UI          Actor            Repo           Model          Core
@@ -191,13 +181,13 @@ UI          Actor            Repo           Model          Core
  │◀─ token ───┤ (event)        │               │              │
 ```
 
-关键：**打分完成即落库**，回复流式失败不影响本轮记录。
+Key: **scoring is persisted as soon as it completes**; a streaming reply failure does not affect this turn's record.
 
 ---
 
-## 5. 数据模型
+## 5. Data Model
 
-### 5.1 表结构
+### 5.1 Table Structure
 
 ```sql
 CREATE TABLE sessions (
@@ -236,29 +226,29 @@ CREATE TABLE scores (
 );
 ```
 
-### 5.2 设计原则
+### 5.2 Design Principles
 
-- **一次打分 = 一条不可变记录**，永不覆盖。错题本 = 查低分 score；A/B = 按 `model_id` 分组。
-- **状态机的 `attempts` / `last_report` 是 DB 的投影**，不是内存里唯一的真相。应用重启后从 `turns` + `scores` 恢复。
-- `config_version` 落在 session 上，保证"用旧配置跑的记录"可解释。
+- **One scoring = one immutable record**, never overwritten. Mistakes notebook = query low scores; A/B = group by `model_id`.
+- **The state machine's `attempts` / `last_report` are projections of the DB**, not the only in-memory truth. After an app restart, state is restored from `turns` + `scores`.
+- `config_version` is stored on the session, so "records scored with an old config" remain explainable.
 
 ---
 
-## 6. 并发模型
+## 6. Concurrency Model
 
-### 问题
+### Problem
 
-现在是 `Mutex<PracticeMachine>`。今天没问题，因为命令都是同步短操作。但一旦接入 LLM：
+It is currently `Mutex<PracticeMachine>`. That is fine today because all commands are short synchronous operations. But once an LLM is involved:
 
 ```rust
-let mut m = state.machine.lock()?;   // 拿到锁
-let report = llm.score(...).await;   // ❌ 长耗时，锁被占住
+let mut m = state.machine.lock()?;   // acquire the lock
+let report = llm.score(...).await;   // ❌ long-running, the lock is held
 m.apply_score(report)?;
 ```
 
-所有其他命令会在 `lock()` 上排队，UI 直接卡死。
+All other commands queue on `lock()`, and the UI freezes.
 
-### 方案：Actor
+### Solution: Actor
 
 ```rust
 enum CoachCommand {
@@ -272,55 +262,53 @@ struct CoachActor { machine: PracticeMachine, repo: Box<dyn SessionRepo> }
 impl CoachActor {
     async fn run(mut self, mut rx: mpsc::Receiver<CoachCommand>) {
         while let Some(cmd) = rx.recv().await {
-            // 串行处理：状态转移顺序天然确定
+            // Serial processing: state transition order is naturally deterministic
         }
     }
 }
 ```
 
-**收益**：无锁竞争、状态转移顺序确定、长 IO 不阻塞其他命令、天然支持"一次只处理一条"的语义。
+**Benefits**: no lock contention, deterministic state transition order, long IO does not block other commands, and it naturally supports the "one at a time" semantics.
 
 ---
 
-## 7. 模型接入层设计
+## 7. Model Integration Layer Design
 
-### 7.1 双客户端
+### 7.1 Dual Clients
 
-| 用途 | 模式 | 温度 | 输出约束 |
+| Purpose | Mode | Temperature | Output constraint |
 |---|---|---|---|
-| 打分 | 非流式 | 0.1–0.3 | JSON Schema 强约束 + 校验重试 |
-| 对话回复 | 流式 SSE | 0.7 左右 | 自由文本 |
+| Scoring | Non-streaming | 0.1–0.3 | JSON Schema strict constraint + validation retry |
+| Chat reply | Streaming SSE | around 0.7 | Free text |
 
-### 7.2 错误域
+### 7.2 Error Domain
 
 ```rust
 pub enum CoachError {
-    Config(ConfigError),      // 不可重试
-    Storage(RepoError),       // 不可重试
-    State(StateError),        // 不可重试
-    Scoring(ScoringError),    // 可重试（模型输出不合规）
+    Config(ConfigError),      // not retryable
+    Storage(RepoError),       // not retryable
+    State(StateError),        // not retryable
+    Scoring(ScoringError),    // retryable (model output non-compliant)
     Network { message: String, retryable: bool },
     Model { message: String, retryable: bool },
     Internal(String),
 }
 ```
 
-对外通过 `ErrorPayload { code, message, retryable }` 序列化，前端按 `code` 分支、
-按 `retryable` 决定是否给「重试」。
+Externally serialized via `ErrorPayload { code, message, retryable }`; the frontend branches on `code` and uses `retryable` to decide whether to offer a "Retry".
 
-重试策略（已实现于 `opensay-model::score_with_retry`）：
+Retry strategy (implemented in `opensay-model::score_with_retry`):
 
-- 网络 / 超时 / 5xx / 429 / 打分格式：指数退避（150ms → 300ms → 600ms），默认 3 次；
-- 401 / 4xx / 响应缺字段：立即失败，重试无意义。
+- Network / timeout / 5xx / 429 / scoring format: exponential backoff (150ms → 300ms → 600ms), 3 attempts by default;
+- 401 / 4xx / missing response fields: fail immediately, retry is pointless.
 
-### 7.3 流式边界
+### 7.3 Streaming Boundary
 
-SSE 必须在 **Rust 侧**消费，再通过 Tauri event 推给前端。不要让前端 `fetch` 模型接口——那会把 API Key 暴露在 WebView，并引入 CORS 问题。
+SSE must be consumed **on the Rust side** and then pushed to the frontend via Tauri events. Do not let the frontend `fetch` the model API — that would expose the API key to the WebView and introduce CORS issues.
 
-### 7.4 供应商预设
+### 7.4 Provider Presets
 
-模型不一定在本地。`opensay-core::providers` 维护一个供应商注册表，
-把「确定」的信息（默认端点、鉴权要求、流式能力）固化下来，**显式配置永远优先**：
+The model is not necessarily local. `opensay-core::providers` maintains a provider registry that fixes "certain" information (default endpoints, auth requirements, streaming capability), and **explicit configuration always wins**:
 
 ```rust
 "model": {
@@ -331,62 +319,62 @@ SSE 必须在 **Rust 侧**消费，再通过 Tauri event 推给前端。不要�
 }
 ```
 
-设计原则：
+Design principles:
 
-- **不猜不确定信息**：Azure 的 deployment 路径、`custom` 的端点都无默认值，必须显式填；
-- **校验前置**：供应商要求 API Key 而未填，在 `Config::validate()` 阶段就报错，而不是运行时才发现；
-- **流式降级**：端点 `streaming: false` 时，对话退化为一次普通请求，前端仍拿到全文；
-- **可独立覆盖**：`chat` 可单独换供应商，实现「打分用远端 / 对话用本地」的混合配置。
+- **Don't guess uncertain information**: Azure deployment paths and `custom` endpoints have no defaults and must be filled explicitly;
+- **Validate early**: if a provider requires an API key and none is provided, error at the `Config::validate()` stage instead of discovering it at runtime;
+- **Streaming degradation**: when the endpoint has `streaming: false`, chat degrades to a single normal request and the frontend still gets the full text;
+- **Independently overridable**: `chat` can switch providers on its own, enabling a mixed config of "remote for scoring / local for chat".
 
 ### 7.5 TTS
 
-朗读分三条路径，配置里选引擎，无需改代码：
+Speech has three paths; the engine is chosen in config with no code changes:
 
-| 引擎 | 合成位置 | 说明 |
+| Engine | Synthesis location | Notes |
 |---|---|---|
-| `browser` | 前端 WebView | 零成本；Rust 只校验参数并推 `opensay://tts` 事件，由 `SpeechSynthesis` 执行 |
-| `openai` / `azure` | Rust 侧 | 调 `/audio/speech`，结果以 `opensay://tts-audio`（base64）推给前端 |
-| `edge` | 待实现 | 需要 WebSocket 客户端（tungstenite），当前返回明确错误而非半截实现 |
+| `browser` | Frontend WebView | Zero cost; Rust only validates parameters and pushes the `opensay://tts` event, which `SpeechSynthesis` executes |
+| `openai` / `azure` | Rust side | Calls `/audio/speech`, pushes the result to the frontend as `opensay://tts-audio` (base64) |
+| `edge` | To be implemented | Requires a WebSocket client (tungstenite); currently returns an explicit error rather than a half-baked implementation |
 
-要点：
+Key points:
 
-- **TtsRequest 独立校验**：空文本、语速/音高越界在进引擎前被拦下，不依赖各引擎各自检查；
-- **复用对话端点**：TTS 与对话通常共用同一家供应商的地址与凭证，`tts_speak` 直接用 `chat_endpoint()`；
-- **前端只做展示与合成**：`browser` 引擎的合成逻辑在 WebView，Rust 不参与，避免把 Web Speech API 耦合进核心。
+- **Independent TtsRequest validation**: empty text and out-of-range rate/pitch are rejected before reaching the engine, without relying on each engine's own checks;
+- **Reuse the chat endpoint**: TTS and chat usually share the same provider's address and credentials; `tts_speak` uses `chat_endpoint()` directly;
+- **Frontend only displays and synthesizes**: the `browser` engine's synthesis logic lives in the WebView; Rust is not involved, avoiding coupling the Web Speech API into the core.
 
 ---
 
-## 8. 风险登记
+## 8. Risk Register
 
-| 风险 | 影响 | 应对 |
+| Risk | Impact | Response |
 |---|---|---|
-| 本地 7B 打分不稳定 | 核心体验崩塌 | 金标集先测方差；允许打分/对话分模型、换供应商（`provider`），无需改代码 |
-| 前端镜像漂移 | 行为不一致 | 前端只渲染 snapshot，不判定 |
-| 锁内 await | UI 卡死 | 切 Actor，code review 检查 |
-| 密钥硬编码 | 泄露 | 主密钥进 Keychain，配置只存密文 |
-| 局域网同步被蹭 | 配置泄露 | 配对码 + 仅限局域网 + 只读快照 |
-| iOS TestFlight 白屏 | 发布受阻 | 必须 `tauri ios build`（release）验证 |
-| Edge TTS 依赖 WebSocket | 免费音色不可用 | 引入 tungstenite 客户端；当前 `browser` / 三方引擎已覆盖 |
+| Local 7B scoring unstable | Core experience collapses | Measure variance with the gold set first; allow separate models for scoring/chat and switching providers (`provider`) without code changes |
+| Frontend mirror drift | Inconsistent behavior | Frontend renders snapshot only, does not judge |
+| Await inside lock | UI freezes | Switch to Actor; check in code review |
+| Hardcoded keys | Leakage | Master key goes into Keychain; config stores only ciphertext |
+| LAN sync freeloading | Config leakage | Pairing code + LAN-only + read-only snapshot |
+| iOS TestFlight white screen | Release blocked | Must verify with `tauri ios build` (release) |
+| Edge TTS depends on WebSocket | Free voices unavailable | Introduce a tungstenite client; currently `browser` / third-party engines cover it |
 
 ---
 
-## 9. 迁移记录（已完成）
+## 9. Migration Record (completed)
 
-| 步骤 | 内容 | 验收 | 状态 |
+| Step | Content | Acceptance | Status |
 |---|---|---|---|
-| 1 | `ModelClient` trait + OpenAI 兼容实现（打分非流式 / 对话流式） | 一条真实调用链路跑通，金标集可打分 | ✅ 已落地（`model/` crate，34 测试） |
-| 2 | `SessionRepo` + SQLite，状态机从 DB 恢复 | 重启后状态不丢 | ✅ 已落地（`store/` crate，21 测试） |
-| 3 | Mutex → Actor | 长 IO 期间其他命令不阻塞 | ✅ 已落地（`app/` crate，22 测试） |
-| 4 | 统一 `CoachError` + 重试 + tracing | 错误可分类、可观测 | ✅ 已落地（`ErrorPayload` 线格式 + 退避重试 + tracing） |
-| 5 | `opensay-eval` CLI | 金标集一键回归 | ✅ 已落地（`eval/` crate，9 测试） |
+| 1 | `ModelClient` trait + OpenAI-compatible implementation (non-streaming scoring / streaming chat) | One real call path works end to end; the gold set can be scored | ✅ Landed (`model/` crate, 34 tests) |
+| 2 | `SessionRepo` + SQLite, state machine restored from DB | State not lost after restart | ✅ Landed (`store/` crate, 21 tests) |
+| 3 | Mutex → Actor | Other commands do not block during long IO | ✅ Landed (`app/` crate, 22 tests) |
+| 4 | Unified `CoachError` + retry + tracing | Errors classifiable and observable | ✅ Landed (`ErrorPayload` wire format + backoff retry + tracing) |
+| 5 | `opensay-eval` CLI | One-click gold-set regression | ✅ Landed (`eval/` crate, 9 tests) |
 
-**顺序不可颠倒**：没有 1，UI 是空壳；没有 2，状态是幻觉；先做 1、2，3 的改动才最小。
+**The order cannot be reversed**: without 1, the UI is an empty shell; without 2, state is an illusion; do 1 and 2 first so that the change in 3 is minimal.
 
 ---
 
-## 10. 非目标（明确不做）
+## 10. Non-Goals (explicitly out of scope)
 
-- 不做云同步 / 多端实时协作——PC 是唯一写端。
-- 不做课程体系与题库——只做"说—评—改—再说"的循环。
-- 不做账号系统——本地优先，配置即身份。
-- 不让语音绕过状态机——ASR 只产出文本，`submit_answer` 仍是唯一入口。
+- No cloud sync / multi-device real-time collaboration — the PC is the only write end.
+- No course system or question bank — only the "speak — score — fix — speak again" loop.
+- No account system — local-first; config is identity.
+- Do not let voice bypass the state machine — ASR only produces text; `submit_answer` remains the only entry point.

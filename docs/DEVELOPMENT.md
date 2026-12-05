@@ -1,85 +1,85 @@
-# 开发与发布
+# Development & Release
 
-> **简体中文** · [English](DEVELOPMENT.en.md)
+> **English** · [简体中文](DEVELOPMENT.zh-CN.md)
 
-面向贡献者：目录结构、测试矩阵、评测、发版与已知边界。
+For contributors: directory layout, test matrix, evaluation, releases, and known boundaries.
 
-> 返回 [README](../README.md) · 架构见 [ARCHITECTURE.md](ARCHITECTURE.md)
+> Back to [README](../README.md) · Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ---
 
-## 1. 目录结构
+## 1. Directory Layout
 
 ```text
 opensay/
-├── config.schema.json          # 权威配置契约（JSON Schema 2020-12）
-├── core/                       # 纯 Rust 核心，零 GUI / 网络依赖
+├── config.schema.json          # Authoritative config contract (JSON Schema 2020-12)
+├── core/                       # Pure Rust core, zero GUI / network dependencies
 │   ├── src/
-│   │   ├── config.rs           # 配置类型 / 校验 / 密钥混淆 / 配对码
-│   │   ├── providers.rs        # 供应商预设（本地 + 三方）
-│   │   ├── prompt.rs           # 打分与对话提示词
-│   │   ├── scoring.rs          # 打分解析 + 判定
-│   │   ├── state.rs            # 练习状态机
-│   │   ├── asr.rs / tts.rs     # 语音端口与请求
+│   │   ├── config.rs           # Config types / validation / key obfuscation / pairing code
+│   │   ├── providers.rs        # Provider presets (local + third-party)
+│   │   ├── prompt.rs           # Scoring and chat prompts
+│   │   ├── scoring.rs          # Score parsing + verdict
+│   │   ├── state.rs            # Practice state machine
+│   │   ├── asr.rs / tts.rs     # Voice ports and requests
 │   │   └── session.rs / export.rs
 │   └── tests/integration.rs
-├── model/                      # OpenAI 兼容客户端
+├── model/                      # OpenAI-compatible client
 │   ├── src/
-│   │   ├── client.rs           # score（非流式） / chat_stream（流式/降级）
-│   │   ├── request.rs          # DTO 与 URL 规整
-│   │   ├── sse.rs              # SSE 增量解析
-│   │   ├── retry.rs            # 退避重试
-│   │   ├── tts.rs / asr.rs     # 三方 TTS / ASR
+│   │   ├── client.rs           # score (non-streaming) / chat_stream (streaming/fallback)
+│   │   ├── request.rs          # DTOs and URL normalization
+│   │   ├── sse.rs              # Incremental SSE parsing
+│   │   ├── retry.rs            # Backoff retry
+│   │   ├── tts.rs / asr.rs     # Third-party TTS / ASR
 │   │   └── error.rs
-│   └── tests/http.rs           # 本地假服务，验证真实请求链路
-├── store/                      # SQLite 持久化适配器
+│   └── tests/http.rs           # Local fake server, verifies the real request path
+├── store/                      # SQLite persistence adapter
 │   ├── src/sqlite.rs           # sessions / turns / messages / scores
 │   └── tests/sqlite.rs
-├── app/                        # Actor：练习状态的唯一所有者
-│   ├── src/actor.rs            # CoachActor + CoachHandle（mpsc 串行）
-│   ├── src/service.rs          # CoachService：编排模型与 Actor
+├── app/                        # Actor: sole owner of practice state
+│   ├── src/actor.rs            # CoachActor + CoachHandle (mpsc serialization)
+│   ├── src/service.rs          # CoachService: orchestrates the model and the Actor
 │   └── tests/
-├── eval/                       # 金标集回归 CLI
+├── eval/                       # Gold-set regression CLI
 │   ├── src/{dataset,scorer,runner,report}.rs
 │   └── tests/eval.rs
-├── cli/                        # opensay TUI / 行模式
-│   └── src/commands.rs         # 斜杠命令解析 + 渲染 + 单元测试
-├── src-tauri/                  # Tauri v2 接入层（薄壳）
+├── cli/                        # opensay TUI / line mode
+│   └── src/commands.rs         # Slash command parsing + rendering + unit tests
+├── src-tauri/                  # Tauri v2 integration layer (thin shell)
 │   ├── src/{main,lib,commands}.rs
-│   ├── src/lan_server.rs       # 局域网只读服务
-│   └── tests/lan_sync_e2e.rs   # 真实 TCP 端到端
-├── frontend/                   # 桌面 UI
+│   ├── src/lan_server.rs       # Read-only LAN server
+│   └── tests/lan_sync_e2e.rs   # Real TCP end-to-end
+├── frontend/                   # Desktop UI
 │   └── src/
-│       ├── app.ts              # UI 与流程
-│       ├── bridge.ts           # 命令 / 事件薄封装
-│       ├── types/              # 配置与命令返回类型
-│       ├── state/              # 评分与状态机镜像
-│       ├── tts/browser.ts      # 浏览器朗读
-│       └── asr/                # 浏览器识别 + MediaRecorder
-├── examples/                   # 配置 / 金标集 / 多模型清单
-├── scripts/                    # 安装、构建、对齐检查、Phase 0 实测
-└── docs/                       # 架构、配置、功能、开发文档
+│       ├── app.ts              # UI and flow
+│       ├── bridge.ts           # Thin wrapper over commands / events
+│       ├── types/              # Config and command return types
+│       ├── state/              # Scoring and state-machine mirror
+│       ├── tts/browser.ts      # Browser speech
+│       └── asr/                # Browser recognition + MediaRecorder
+├── examples/                   # Configs / gold sets / multi-model manifests
+├── scripts/                    # Install, build, parity check, Phase 0 measurement
+└── docs/                       # Architecture, config, features, development docs
 ```
 
-**设计原则：业务规则只有一份。** Rust core 是唯一实现，Tauri 只做转发，前端镜像只保证类型与时序一致；任何规则改动都必须落在 `core/`。
+**Design principle: business rules exist in exactly one place.** The Rust core is the only implementation; Tauri only forwards, and the frontend mirror only guarantees type and timing consistency. Any rule change must land in `core/`.
 
 ---
 
-## 2. 环境要求
+## 2. Environment Requirements
 
-- Rust stable（`rustup`）；
-- Node.js 20+；
-- Tauri 系统依赖：
-  - macOS：Xcode 命令行工具；
-  - Linux：`libwebkit2gtk-4.1-dev`、`libayatana-appindicator3-dev`、`librsvg2-dev`、`patchelf`、`xdg-utils`、`libssl-dev`；
-  - Windows：WebView2（Win10+ 通常自带）。
+- Rust stable (`rustup`);
+- Node.js 20+;
+- Tauri system dependencies:
+  - macOS: Xcode command line tools;
+  - Linux: `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, `xdg-utils`, `libssl-dev`;
+  - Windows: WebView2 (usually bundled with Win10+).
 
 ---
 
-## 3. 构建
+## 3. Build
 
 ```bash
-# 桌面端
+# Desktop
 ./scripts/build-desktop.sh --check
 ./scripts/build-desktop.sh
 ./scripts/build-desktop.sh --no-bundle
@@ -88,7 +88,7 @@ opensay/
 cargo build --release -p opensay-cli
 ```
 
-前端单独构建：
+Build the frontend separately:
 
 ```bash
 npm --prefix frontend ci
@@ -98,56 +98,56 @@ npm --prefix frontend run build   # vite build
 
 ---
 
-## 4. 测试矩阵
+## 4. Test Matrix
 
 ```bash
-cd core  && cargo test --offline   # 73：68 单元 + 5 集成
-cd model && cargo test --offline   # 34：23 单元 + 11 集成
-cd store && cargo test --offline   # 21：落库 / 恢复 / 搜索 / 排序 / 错题本
-cd app   && cargo test --offline   # 22：Actor 串行 / 会话管理 / 失败撤销 / 回滚
-cd eval  && cargo test --offline   #  9：统计量 / 方差 / 期望判定
-cd cli   && cargo test --offline   # 12：命令解析 / 列表 / 历史 / 轨迹渲染
-cd src-tauri && cargo test         #  9：3 单元 + 6 局域网端到端
+cd core  && cargo test --offline   # 73: 68 unit + 5 integration
+cd model && cargo test --offline   # 34: 23 unit + 11 integration
+cd store && cargo test --offline   # 21: persistence / restore / search / ordering / mistakes notebook
+cd app   && cargo test --offline   # 22: Actor serialization / session management / failure undo / rollback
+cd eval  && cargo test --offline   #  9: statistics / variance / expectation checks
+cd cli   && cargo test --offline   # 12: command parsing / list / history / trace rendering
+cd src-tauri && cargo test         #  9: 3 unit + 6 LAN end-to-end
 ```
 
-集成测试使用本地假服务 / 本地 TCP，不依赖外网。
+Integration tests use local fake servers / local TCP and do not depend on the internet.
 
-### 三端功能对齐
+### Three-Surface Feature Parity
 
 ```bash
 node scripts/check-parity.mjs
 ```
 
-检查 Tauri 命令注册表、前端 bridge 方法与 CLI 斜杠命令是否覆盖同一组能力。新增命令或能力时同步扩展 `scripts/check-parity.mjs` 的 `capabilities`，否则 CI 会失败。
+Checks whether the Tauri command registry, frontend bridge methods, and CLI slash commands cover the same set of capabilities. When adding a command or capability, extend `capabilities` in `scripts/check-parity.mjs` as well, otherwise CI will fail.
 
 ---
 
-## 5. 金标回归与模型选型
+## 5. Gold-Set Regression and Model Selection
 
-`opensay-eval` 回答「改了 Prompt / 换了模型之后，打分还稳不稳」。
+`opensay-eval` answers "after changing the prompt / switching models, is scoring still stable?"
 
 ```bash
 cd eval
 
-# 确定性桩：无需模型与网络，CI 冒烟
+# Deterministic stub: no model or network needed, for CI smoke tests
 cargo run --offline -- --gold ../examples/goldset.example.json --stub
 
-# 固定回放：验证方差与判定逻辑
+# Fixed replay: verifies variance and verdict logic
 cargo run --offline -- --gold ../examples/goldset.example.json --fixture fixtures.json
 
-# 真实模型
+# Real model
 cargo run --offline -- --gold ../examples/goldset.example.json --config config.json --json-out report.json
 ```
 
-判定规则：
+Verdict rules:
 
-- `expect_total`：均分偏差需在 `tolerance` 内；
-- `expect_verdict`：多数判定需一致；
-- 标准差超过 `--stability`：判为不稳定。
+- `expect_total`: the mean score deviation must be within `tolerance`;
+- `expect_verdict`: the majority verdict must agree;
+- standard deviation above `--stability`: judged unstable.
 
-退出码：`0` 通过、`1` 未通过、`2` 参数 / IO 错误，可直接接 CI。
+Exit codes: `0` pass, `1` fail, `2` argument / IO error; can be wired directly into CI.
 
-### 多模型对比（Phase 0）
+### Multi-Model Comparison (Phase 0)
 
 ```bash
 python3 scripts/measure_scoring.py \
@@ -155,48 +155,48 @@ python3 scripts/measure_scoring.py \
   --out out/phase0
 ```
 
-对每个候选模型跑同一份金标集，产出 `REPORT.md`（对比表 + 结论）。决策标准见 [PHASE0-MEASUREMENT.md](PHASE0-MEASUREMENT.md)：
+Runs the same gold set against each candidate model and produces `REPORT.md` (comparison table + conclusion). Decision criteria are in [PHASE0-MEASUREMENT.md](PHASE0-MEASUREMENT.md):
 
-- 标准差 ≤ 3 且通过率 ≥ 90% → 本地可用；
-- 3–5 且 ≥ 80% → 本地可用，但需固定低温 + few-shot；
-- 否则 → 打分切远端，本地只做对话。
+- standard deviation ≤ 3 and pass rate ≥ 90% → usable locally;
+- 3–5 and ≥ 80% → usable locally, but requires fixed low temperature + few-shot;
+- otherwise → switch scoring to remote; local handles chat only.
 
 ---
 
-## 6. 发版
+## 6. Release
 
-版本号唯一来源是 `src-tauri/tauri.conf.json`；tag 必须与之一致。
+The single source of truth for the version number is `src-tauri/tauri.conf.json`; the tag must match it.
 
 ```bash
-# 1. 更新 src-tauri/tauri.conf.json 的 version
-# 2. 提交后打 tag 并推送
+# 1. Update the version in src-tauri/tauri.conf.json
+# 2. Commit, then tag and push
 git tag v0.2.0
 git push origin v0.2.0
 ```
 
-推送 `v*` tag 后，[release.yml](../.github/workflows/release.yml) 会在 macOS / Windows / Linux 上并行：
+After pushing a `v*` tag, [release.yml](../.github/workflows/release.yml) runs in parallel on macOS / Windows / Linux:
 
-1. 运行 `node scripts/check-parity.mjs`；
-2. 校验 tag 与 `tauri.conf.json` 版本一致；
-3. 构建前端与 Tauri 安装包；
-4. 创建 GitHub Release 并上传 dmg、msi / setup.exe、AppImage / deb。
+1. Run `node scripts/check-parity.mjs`;
+2. Verify that the tag matches the version in `tauri.conf.json`;
+3. Build the frontend and the Tauri installers;
+4. Create a GitHub Release and upload dmg, msi / setup.exe, AppImage / deb.
 
-也可以在 Actions 页面手动触发 `Release` 工作流并填写 tag。
+You can also manually trigger the `Release` workflow on the Actions page and fill in the tag.
 
-安装包默认未签名：
+Installers are unsigned by default:
 
-- macOS 首次打开需右键「打开」或 `xattr -cr`；
-- Windows SmartScreen 选择「仍要运行」；
-- Linux AppImage 需 `chmod +x`。
+- macOS requires right-click "Open" or `xattr -cr` on first launch;
+- on Windows SmartScreen, choose "Run anyway";
+- Linux AppImage requires `chmod +x`.
 
-如需 macOS 签名 / 公证，在仓库 Secrets 配置 Apple 证书与账号信息，并在 workflow 构建步骤中启用对应环境变量。
+If you need macOS signing / notarization, configure the Apple certificate and account information in the repository Secrets, and enable the corresponding environment variables in the workflow build step.
 
 ---
 
-## 7. 已知边界
+## 7. Known Boundaries
 
-- 安装包默认未签名；正式分发前需配置 macOS 签名 / 公证与 Windows 代码签名。
-- 密钥混淆不提供完整性保护，仅防明文；主密钥当前从 `master.key` / `OPENSAY_MASTER_KEY` 读取，生产环境应接系统钥匙串。
-- 浏览器 ASR / TTS 取决于 WebView 能力；不支持时分别回退到 HTTP 引擎。
-- `edge` TTS 尚未实现（需要 WebSocket 客户端）。
-- 前端尚未接入测试运行器，`tsc` + `vite build` + Rust 测试是当前验收基线。
+- Installers are unsigned by default; before official distribution, configure macOS signing / notarization and Windows code signing.
+- Key obfuscation provides no integrity protection, only protection against plaintext; the master key is currently read from `master.key` / `OPENSAY_MASTER_KEY`, and production should use the system keychain.
+- Browser ASR / TTS depends on WebView capabilities; when unsupported, they fall back to the HTTP engines respectively.
+- `edge` TTS is not yet implemented (requires a WebSocket client).
+- The frontend is not yet wired to a test runner; `tsc` + `vite build` + Rust tests are the current acceptance baseline.

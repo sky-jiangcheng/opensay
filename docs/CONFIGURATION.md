@@ -1,26 +1,26 @@
-# 配置
+# Configuration
 
-> **简体中文** · [English](CONFIGURATION.en.md)
+> **English** · [简体中文](CONFIGURATION.zh-CN.md)
 
-OpenSay 的桌面端、CLI、局域网同步共用同一份配置契约。
+OpenSay's desktop app, CLI, and LAN sync share the same configuration contract.
 
-> 权威定义：[`config.schema.json`](../config.schema.json) · TS 镜像：[`frontend/src/config/schema.ts`](../frontend/src/config/schema.ts) · Rust 实现：[`core/src/config.rs`](../core/src/config.rs)
+> Authoritative definition: [`config.schema.json`](../config.schema.json) · TS mirror: [`frontend/src/config/schema.ts`](../frontend/src/config/schema.ts) · Rust implementation: [`core/src/config.rs`](../core/src/config.rs)
 
 ---
 
-## 1. 文件位置与加载
+## 1. File locations and loading
 
-| 项 | 路径 |
+| Item | Path |
 | :--- | :--- |
-| 配置 | `~/.config/opensay/config.json`（`XDG_CONFIG_HOME` 优先） |
-| 主密钥 | `~/.config/opensay/master.key`（权限 600） |
-| 会话库 | 由 `persistence.db_path` 指定，默认 `~/Library/Application Support/opensay/coach.db` |
+| Configuration | `~/.config/opensay/config.json` (`XDG_CONFIG_HOME` takes priority) |
+| Master key | `~/.config/opensay/master.key` (permissions 600) |
+| Session database | Specified by `persistence.db_path`, default `~/Library/Application Support/opensay/coach.db` |
 
-桌面端保存后立即落盘，CLI 下次启动生效；反之亦然。配置读取失败时使用默认配置启动，不会直接崩溃。
+The desktop app persists immediately after saving, while the CLI takes effect on the next launch; the same applies in reverse. If the configuration fails to load, the app starts with the default configuration instead of crashing.
 
 ---
 
-## 2. 完整示例
+## 2. Full example
 
 ```jsonc
 {
@@ -36,7 +36,7 @@ OpenSay 的桌面端、CLI、局域网同步共用同一份配置契约。
     "temperature": 0.3,
     "max_tokens": 1024,
     "timeout_secs": 60,
-    "chat": {                     // 可选：对话模型覆盖
+    "chat": {                     // Optional: chat model override
       "model_id": "qwen2.5:14b",
       "temperature": 0.7
     }
@@ -60,10 +60,10 @@ OpenSay 的桌面端、CLI、局域网同步共用同一份配置契约。
     "persona": "encouraging",
     "rubric": {
       "dimensions": [
-        { "name": "语法", "weight": 0.3 },
-        { "name": "用词地道性", "weight": 0.3 },
-        { "name": "句式多样性", "weight": 0.2 },
-        { "name": "连贯性", "weight": 0.2 }
+        { "name": "Grammar", "weight": 0.3 },
+        { "name": "Idiomatic word choice", "weight": 0.3 },
+        { "name": "Sentence variety", "weight": 0.2 },
+        { "name": "Coherence", "weight": 0.2 }
       ]
     },
     "thresholds": {
@@ -79,139 +79,141 @@ OpenSay 的桌面端、CLI、局域网同步共用同一份配置契约。
 }
 ```
 
+Dimension names are display labels and can be localized; the example above uses English labels.
+
 ---
 
-## 3. 模型接入：一轮练习，两次调用
+## 3. Model integration: one practice turn, two calls
 
-| 调用 | 模式 | 建议 |
+| Call | Mode | Recommendation |
 | :--- | :--- | :--- |
-| 打分 | 非流式、严格 JSON、低温 | 稳定优先；可用远端强模型 |
-| 对话 | 流式、按 Persona | 体验优先；可用本地模型 |
+| Scoring | Non-streaming, strict JSON, low temperature | Stability first; a strong remote model works well |
+| Chat | Streaming, per persona | Experience first; a local model works well |
 
-`model.chat` 可以覆盖任意字段，未写的字段继承顶层，因此支持：
+`model.chat` can override any field; fields that are not set inherit from the top level, which supports:
 
-- 打分与对话用同一模型；
-- **打分用远端、对话用本地**；
-- 打分与对话用不同供应商。
+- Using the same model for scoring and chat;
+- **Remote model for scoring, local model for chat**;
+- Using different providers for scoring and chat.
 
-解析入口：
+Resolution entry points:
 
-- `ModelConfig::scoring_endpoint()`：顶层字段优先、供应商预设兜底；
-- `ModelConfig::chat_endpoint()`：`chat` 覆盖优先、缺失回落。
+- `ModelConfig::scoring_endpoint()`: top-level fields take priority, with provider presets as the fallback;
+- `ModelConfig::chat_endpoint()`: `chat` overrides take priority, falling back when missing.
 
-### 供应商预设
+### Provider presets
 
-| provider | 默认 `base_url` | 需要 API Key | 流式 |
+| provider | Default `base_url` | Requires API key | Streaming |
 | :--- | :--- | :--- | :--- |
-| `ollama` | `http://127.0.0.1:11434/v1` | 否 | 是 |
-| `deepseek` | `https://api.deepseek.com/v1` | 是 | 是 |
-| `openai` | `https://api.openai.com/v1` | 是 | 是 |
-| `moonshot` | `https://api.moonshot.cn/v1` | 是 | 是 |
-| `zhipu` | `https://open.bigmodel.cn/api/paas/v4` | 是 | 是 |
-| `dashscope` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 是 | 是 |
-| `azure` | 无（自填 deployment 路径） | 是 | 是 |
-| `custom` | 无（任意 OpenAI 兼容服务） | 否 | 是 |
+| `ollama` | `http://127.0.0.1:11434/v1` | No | Yes |
+| `deepseek` | `https://api.deepseek.com/v1` | Yes | Yes |
+| `openai` | `https://api.openai.com/v1` | Yes | Yes |
+| `moonshot` | `https://api.moonshot.cn/v1` | Yes | Yes |
+| `zhipu` | `https://open.bigmodel.cn/api/paas/v4` | Yes | Yes |
+| `dashscope` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Yes | Yes |
+| `azure` | None (fill in the deployment path yourself) | Yes | Yes |
+| `custom` | None (any OpenAI-compatible service) | No | Yes |
 
-规则：
+Rules:
 
-- 预设只填**确定**的信息；不确定的（如 Azure 路径）交给显式字段；
-- 显式配置**永远优先**于预设；
-- 供应商要求 Key 但没填，`Config::validate()` 阶段直接报错；
-- 供应商不支持流式时自动降级为一次普通请求，前端仍拿到完整文本。
+- Presets fill in only **certain** information; uncertain values (such as the Azure path) are left to explicit fields;
+- Explicit configuration **always takes priority** over presets;
+- If a provider requires a key but none is provided, `Config::validate()` reports an error directly;
+- When a provider does not support streaming, it automatically degrades to a single regular request, and the frontend still receives the full text.
 
 ---
 
-## 4. 配置字段速查
+## 4. Configuration field reference
 
-| 字段 | 说明 |
+| Field | Description |
 | :--- | :--- |
-| `version` | SemVer；读取方遇到更高主版本拒绝加载 |
-| `app.persona` | `encouraging` 鼓励型 / `strict` 严谨纠错 |
-| `model.source` | `local`（Ollama）/ `remote` / `third-party` |
-| `model.provider` | 供应商预设；留空按 `source` 推断 |
-| `model.base_url` | OpenAI 兼容地址；留空取预设（`custom` / `azure` 必填） |
-| `model.api_key` | **只存密文**，导出快照时被剥离 |
-| `model.temperature` | 打分建议固定低温度 |
-| `model.chat` | 对话覆盖：`provider` / `base_url` / `model_id` / `temperature` 等 |
-| `correction.rubric` | 评分维度与权重，权重和须为 1.0（容差 0.01） |
-| `correction.thresholds` | `confirm_score ≤ auto_pass_score`，`max_attempts ≥ 1` |
-| `persistence.db_path` | SQLite 路径，`~` 自动展开 |
-| `persistence.history_limit` | 会话列表默认数量上限 |
+| `version` | SemVer; readers refuse to load a higher major version |
+| `app.persona` | `encouraging` encouraging / `strict` rigorous correction |
+| `model.source` | `local` (Ollama) / `remote` / `third-party` |
+| `model.provider` | Provider preset; when empty, inferred from `source` |
+| `model.base_url` | OpenAI-compatible address; when empty, the preset is used (`custom` / `azure` require it) |
+| `model.api_key` | **Stored as ciphertext only**; stripped when exporting a snapshot |
+| `model.temperature` | A fixed low temperature is recommended for scoring |
+| `model.chat` | Chat overrides: `provider` / `base_url` / `model_id` / `temperature`, etc. |
+| `correction.rubric` | Scoring dimensions and weights; weights must sum to 1.0 (tolerance 0.01) |
+| `correction.thresholds` | `confirm_score ≤ auto_pass_score`, `max_attempts ≥ 1` |
+| `persistence.db_path` | SQLite path; `~` is expanded automatically |
+| `persistence.history_limit` | Default maximum number of sessions in the list |
 
-校验入口：`Config::validate()`（Rust）与 `validateConfig()`（TS），规则一一对应。
-
----
-
-## 5. 密钥处理
-
-- `Secret` 的 `Debug` 输出 `Secret(<redacted>)`，不会泄露明文；
-- 落盘与 `to_client_snapshot()` 都只写密文；快照额外剥掉 `api_key` 字段；
-- 加密是带主密钥的流混淆，用于防明文泄露；**不提供完整性保护**；
-- 主密钥由操作系统随机源（`getrandom`）生成，不用「时间戳 + PID」这类可推算熵；
-- `master.key` 与含密文的 `config.json` 均以 0600 落盘；
-- 生产环境应把主密钥放进 macOS Keychain / Windows Credential Manager。
+Validation entry points: `Config::validate()` (Rust) and `validateConfig()` (TS), with rules that correspond one to one.
 
 ---
 
-## 6. 持久化
+## 5. Key handling
 
-SQLite 仓储实现 `opensay_core::SessionRepo` 端口，四张表：
+- `Secret`'s `Debug` output is `Secret(<redacted>)` and never leaks plaintext;
+- Both persistence and `to_client_snapshot()` write ciphertext only; the snapshot additionally strips the `api_key` field;
+- Encryption is stream obfuscation with a master key, used to prevent plaintext leakage; **it does not provide integrity protection**;
+- The master key is generated from the operating system's random source (`getrandom`), not from predictable entropy such as "timestamp + PID";
+- `master.key` and the ciphertext-containing `config.json` are both written with 0600 permissions;
+- In production, the master key should be stored in the macOS Keychain / Windows Credential Manager.
 
-| 表 | 作用 |
+---
+
+## 6. Persistence
+
+The SQLite repository implements the `opensay_core::SessionRepo` port, with four tables:
+
+| Table | Purpose |
 | :--- | :--- |
-| `sessions` | 一次连续练习，记录 `topic` 与 `config_version` |
-| `turns` | 一轮练习，保存 `state` / `attempts`（恢复依据） |
-| `messages` | 用户与 AI 的消息 |
-| `scores` | 每次打分，**只追加不覆盖** |
+| `sessions` | One continuous practice session, recording `topic` and `config_version` |
+| `turns` | One practice turn, storing `state` / `attempts` (the basis for restoration) |
+| `messages` | User and AI messages |
+| `scores` | Each scoring run, **append-only, never overwritten** |
 
-设计约束：
+Design constraints:
 
-1. **一次打分 = 一条不可变记录**；错题本 = 查 `total < 阈值`，A/B = 按 `model_id` 分组；
-2. **状态可恢复**：重启后从 `turns` + 最新 `scores` 重建状态机；
-3. **配置版本可追溯**：`config_version` 记在 session 上，旧记录不因改配置而失真；
-4. **状态机与数据库一致**：`apply_score` 先推进状态机再落库；落库失败则一并回滚，该轮可重新打分。
+1. **One scoring run = one immutable record**; mistakes notebook = query `total < threshold`, A/B = group by `model_id`;
+2. **State is recoverable**: after a restart, the state machine is rebuilt from `turns` + the latest `scores`;
+3. **Configuration versions are traceable**: `config_version` is recorded on the session, so old records are not distorted by configuration changes;
+4. **The state machine and database stay consistent**: `apply_score` advances the state machine first, then persists; if persistence fails, both are rolled back and the turn can be scored again.
 
-数据库打不开时回退内存库，保证应用仍能启动。
+If the database cannot be opened, it falls back to an in-memory database so the app can still start.
 
 ---
 
-## 7. TTS 配置
+## 7. TTS configuration
 
-| 引擎 | 实现位置 | 说明 |
+| Engine | Implementation | Description |
 | :--- | :--- | :--- |
-| `browser` | `frontend/src/tts/browser.ts` | WebView `SpeechSynthesis`，零配置 |
-| `openai` / `azure` | `model/src/tts.rs` | Rust 调 `/audio/speech`，音频以 base64 事件推给前端 |
-| `edge` | 预留 | 需要 WebSocket 客户端，当前返回明确错误 |
+| `browser` | `frontend/src/tts/browser.ts` | WebView `SpeechSynthesis`, zero configuration |
+| `openai` / `azure` | `model/src/tts.rs` | Rust calls `/audio/speech`; audio is pushed to the frontend as base64 events |
+| `edge` | Reserved | Requires a WebSocket client; currently returns an explicit error |
 
-- 朗读前自动 `cancel()` 上一句，避免叠加；
-- `tts_speak` 复用**对话端点**的地址与密钥；
-- 文本为空或语速 / 音高越界会在 `TtsRequest::validate()` 阶段被拦下。
+- Before speaking, the previous sentence is `cancel()`ed automatically to avoid overlap;
+- `tts_speak` reuses the address and key of the **chat endpoint**;
+- Empty text or out-of-range rate / pitch is rejected at the `TtsRequest::validate()` stage.
 
 ---
 
-## 8. ASR 配置
+## 8. ASR configuration
 
-| 引擎 | 实现位置 | 说明 |
+| Engine | Implementation | Description |
 | :--- | :--- | :--- |
-| `browser` | `frontend/src/asr/browser.ts` | WebView `SpeechRecognition`，零配置 |
-| `http` / `custom` | `frontend/src/asr/recorder.ts` + `model/src/asr.rs` | 录音后由 Rust 调 `/audio/transcriptions` |
+| `browser` | `frontend/src/asr/browser.ts` | WebView `SpeechRecognition`, zero configuration |
+| `http` / `custom` | `frontend/src/asr/recorder.ts` + `model/src/asr.rs` | After recording, Rust calls `/audio/transcriptions` |
 
-- `http` / `custom` 必须提供 `base_url`；
-- `api_key` 留空时复用对话端点的密钥；
-- 识别结果只回填输入框，用户确认后照常发送，状态机不感知语音；
-- 浏览器引擎依赖 WebView 支持情况，不支持时改用 `http`。
+- `http` / `custom` must provide `base_url`;
+- When `api_key` is empty, the chat endpoint's key is reused;
+- Recognition results only fill the input box; the user sends as usual after confirming, so the state machine is unaware of voice;
+- The browser engine depends on WebView support; use `http` when unsupported.
 
 ---
 
-## 9. 局域网只读快照
+## 9. LAN read-only snapshot
 
-设置弹窗可手动开启局域网服务，开启后显示地址与 6 位配对码：
+The settings dialog can manually enable the LAN service; once enabled, it displays the address and a 6-digit pairing code:
 
 ```bash
 curl "http://192.168.1.10:54321/health"
 curl "http://192.168.1.10:54321/snapshot?code=123456"
 ```
 
-- 默认关闭，每次启动重新生成配对码；
-- 仅接受私有地址（回环 / 10/8 / 172.16/12 / 192.168/16 / 链路本地 / IPv6 ULA）；
-- 只返回 `to_client_snapshot()`，密钥已剥离；服务端不提供任何写接口。
+- Disabled by default; the pairing code is regenerated on every launch;
+- Accepts only private addresses (loopback / 10/8 / 172.16/12 / 192.168/16 / link-local / IPv6 ULA);
+- Returns only `to_client_snapshot()`, with keys stripped; the server provides no write endpoints.

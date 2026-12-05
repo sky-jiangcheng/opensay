@@ -29,6 +29,7 @@ import type {
 type Role = 'user' | 'coach' | 'system';
 type View = 'chat' | 'timeline';
 type Mode = 'coach' | 'free';
+type Theme = 'system' | 'light' | 'dark';
 
 const PROVIDERS: Array<{ id: ProviderId; label: string }> = [
   { id: 'ollama', label: 'Ollama（本地）' },
@@ -73,6 +74,13 @@ const TEMPLATES = [
 
 const ACTIVE_KEY = 'opensay.activeSession';
 const SORT_KEY = 'opensay.sessionSort';
+const THEME_KEY = 'opensay.theme';
+const THEME_LABEL: Record<Theme, string> = {
+  system: '跟随系统',
+  light: '浅色',
+  dark: '深色',
+};
+const systemThemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
 let config: Config | null = null;
 let sessions: Session[] = [];
@@ -86,6 +94,9 @@ let collapsed = false;
 let searchTimer: number | undefined;
 let sortMode: SessionSort = 'recent';
 let sessionFilter: SessionFilter = 'all';
+let theme: Theme = 'system';
+/** 最近一次提交的回答行：评分失败重试时复用它，避免重复气泡。 */
+let lastAnswerRow: HTMLElement | null = null;
 /** 对话上下文：陪练与自由模式共用，保证多轮连贯。 */
 let chatHistory: ChatMessage[] = [];
 
@@ -182,6 +193,7 @@ function mountShell(): void {
             <button class="viewtab active" id="tab-chat" role="tab" aria-selected="true">对话</button>
             <button class="viewtab" id="tab-timeline" role="tab" aria-selected="false">轨迹</button>
           </div>
+          <button class="theme-btn" id="btn-theme" type="button" title="主题：跟随系统" aria-label="切换主题">◐</button>
           <span class="pill" id="state-pill" aria-live="polite">就绪</span>
         </header>
 
@@ -193,14 +205,17 @@ function mountShell(): void {
           <div class="composer">
             <textarea id="input" rows="1" placeholder="输入练习话题…"></textarea>
             <div class="composer-tools">
-              <button class="tool-btn" id="btn-templates">＋ 话题模板</button>
-              <button class="tool-btn hidden" id="btn-mic" title="语音输入" aria-label="语音输入" aria-pressed="false">🎙 语音输入</button>
+              <button class="tool-btn tools-toggle" id="btn-tools" title="更多工具" aria-label="更多工具" aria-expanded="false">⋯</button>
+              <div class="composer-extra" id="composer-extra">
+                <button class="tool-btn" id="btn-templates">＋ 模板</button>
+                <button class="tool-btn hidden" id="btn-mic" title="语音输入" aria-label="语音输入" aria-pressed="false">🎙 语音</button>
+                <button class="tool-btn" id="btn-speak" title="自动朗读老师反馈">🔊 朗读</button>
+                <span class="model-chip" id="model-chip">模型加载中…</span>
+              </div>
               <div class="mode-switch">
                 <button id="mode-coach" class="active">陪练</button>
                 <button id="mode-free">自由对话</button>
               </div>
-              <span class="model-chip" id="model-chip">模型加载中…</span>
-              <button class="tool-btn" id="btn-speak" title="自动朗读老师反馈">🔊 自动朗读</button>
               <button class="send" id="btn-send" title="发送 (Enter)" aria-label="发送回答">↑</button>
             </div>
           </div>
@@ -216,6 +231,16 @@ function mountShell(): void {
         </div>
         <div class="modal-body">
           <div class="form-error hidden" id="f-error" role="alert"></div>
+          <div class="modal-divider">外观</div>
+          <label>主题
+            <select id="f-theme">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </label>
+          <div class="form-note">主题只影响本机桌面界面，不写入共享配置。</div>
+          <div class="modal-divider">模型</div>
           <label>供应商<select id="f-provider"></select></label>
           <label>打分模型 ID<input id="f-model" placeholder="deepseek-chat" /></label>
           <label>API Key（留空表示不修改）<input id="f-key" type="password" placeholder="sk-…" /></label>
@@ -671,36 +696,19 @@ function scrollBottom(): void {
   box.scrollTop = box.scrollHeight;
 }
 
-function scoreCard(report: ScoreReport): HTMLElement {
+function scoreDetails(report: ScoreReport): HTMLElement {
   const t = thresholds();
-  const verdict = verdictOf(report, {
-    confirm_score: t.confirm,
-    auto_pass_score: t.auto,
-    max_attempts: t.max,
-  });
-  const v = VERDICT_LABEL[verdict];
-
   const card = el('div', 'score-card');
-
-  const head = el('div', 'score-head');
-  const total = el('div', 'score-total');
-  total.append(el('span', undefined, String(report.total)));
-  total.append(el('small', undefined, '/ 100'));
-  head.append(total);
-
-  const info = el('div', 'score-head-info');
-  const tag = el('div', `verdict ${v.tone}`, v.text);
-  info.append(tag);
   const gap = report.total - t.confirm;
-  info.append(
+  card.append(
     el(
       'div',
-      'score-meta',
-      gap >= 0 ? `高于达标线 ${gap} 分` : `距达标线还差 ${-gap} 分 · ${report.dimensions.length} 个维度`,
+      'score-detail-meta',
+      gap >= 0
+        ? `高于达标线 ${gap} 分 · ${report.dimensions.length} 个维度`
+        : `距达标线还差 ${-gap} 分 · ${report.dimensions.length} 个维度`,
     ),
   );
-  head.append(info);
-  card.append(head);
 
   const grid = el('div', 'score-grid');
   for (const d of report.dimensions) {
@@ -737,7 +745,55 @@ function scoreCard(report: ScoreReport): HTMLElement {
   return card;
 }
 
-function addMessage(role: Role, text: string, report?: ScoreReport): HTMLElement {
+/** 默认只显示分数胶囊；点击后在回答下方展开维度与建议。 */
+function scoreSummary(report: ScoreReport, opts: { attempt?: number } = {}): HTMLElement {
+  const t = thresholds();
+  const verdict = verdictOf(report, {
+    confirm_score: t.confirm,
+    auto_pass_score: t.auto,
+    max_attempts: t.max,
+  });
+  const v = VERDICT_LABEL[verdict];
+
+  const wrap = el('div', 'answer-score');
+  const btn = el('button', 'score-pill');
+  btn.type = 'button';
+  btn.setAttribute('aria-expanded', 'false');
+  btn.append(el('span', 'score-pill-total', String(report.total)));
+  btn.append(el('span', 'score-pill-unit', '/100'));
+  btn.append(el('span', `score-pill-verdict ${v.tone}`, v.text));
+  if (opts.attempt && opts.attempt > 1) {
+    btn.append(el('span', 'score-pill-attempt', `第 ${opts.attempt} 次`));
+  }
+  btn.append(el('span', 'score-pill-label', '点评'));
+  btn.append(el('span', 'score-pill-chevron', '⌄'));
+
+  const detail = el('div', 'score-detail hidden');
+  detail.append(scoreDetails(report));
+  btn.addEventListener('click', () => {
+    const open = detail.classList.contains('hidden');
+    detail.classList.toggle('hidden', !open);
+    btn.setAttribute('aria-expanded', String(open));
+    wrap.classList.toggle('open', open);
+  });
+
+  wrap.append(btn, detail);
+  return wrap;
+}
+
+function attachScore(
+  row: HTMLElement | null,
+  report: ScoreReport,
+  opts: { attempt?: number; scroll?: boolean } = {},
+): void {
+  if (!row) return;
+  const body = row.querySelector<HTMLElement>('.msg-body');
+  if (!body) return;
+  body.append(scoreSummary(report, { attempt: opts.attempt }));
+  if (opts.scroll !== false) scrollBottom();
+}
+
+function addMessage(role: Role, text: string): HTMLElement {
   const box = byId('messages');
   box.classList.remove('welcome-mode');
   box.querySelector('.welcome')?.remove();
@@ -747,8 +803,7 @@ function addMessage(role: Role, text: string, report?: ScoreReport): HTMLElement
 
   const body = el('div', 'msg-body');
   const bubble = el('div', 'bubble', text);
-  if (text || !report) body.append(bubble);
-  if (report) body.append(scoreCard(report));
+  body.append(bubble);
   row.append(body);
 
   if (role === 'coach') {
@@ -895,42 +950,54 @@ function reportFromScore(score: ScoreRecord): ScoreReport {
   return { dimensions: score.dimensions, total: score.total, comments: [] };
 }
 
-/** 恢复会话时按时间顺序重放完整对话与评分卡。 */
+/** 恢复会话：按时间重放对话，并把每次评分挂回对应的用户回答。 */
 function renderRestoredHistory(history: SessionHistory): void {
   const box = byId('messages');
   box.replaceChildren();
   box.classList.remove('welcome-mode');
-  const ordinalOf = new Map(history.turns.map((t) => [t.id, t.ordinal]));
 
-  type Item = { ts: number; order: number; render: () => void };
-  const items: Item[] = [];
-
-  for (const msg of history.messages) {
-    items.push({
-      ts: msg.created_at,
-      order: msg.role === 'user' ? 0 : 2,
-      render: () => addMessage(msg.role === 'user' ? 'user' : 'coach', msg.content),
-    });
-  }
-  for (const score of history.scores) {
-    items.push({
-      ts: score.created_at,
-      order: 1,
-      render: () =>
-        addMessage(
-          'coach',
-          `第 ${ordinalOf.get(score.turn_id) ?? 1} 轮 · 第 ${score.attempt} 次评分`,
-          reportFromScore(score),
-        ),
-    });
+  const scoresByTurn = new Map<string, ScoreRecord[]>();
+  const sortedScores = [...history.scores].sort(
+    (a, b) => a.created_at - b.created_at || a.attempt - b.attempt,
+  );
+  for (const score of sortedScores) {
+    const list = scoresByTurn.get(score.turn_id) ?? [];
+    list.push(score);
+    scoresByTurn.set(score.turn_id, list);
   }
 
-  items.sort((a, b) => a.ts - b.ts || a.order - b.order);
-  for (const item of items) item.render();
+  const used = new Map<string, number>();
+  const messages = [...history.messages].sort((a, b) => a.created_at - b.created_at);
+  for (const msg of messages) {
+    if (msg.role !== 'user') {
+      addMessage('coach', msg.content);
+      continue;
+    }
+    const bubble = addMessage('user', msg.content);
+    const row = bubble.closest<HTMLElement>('.msg');
+    const list = scoresByTurn.get(msg.turn_id) ?? [];
+    const index = used.get(msg.turn_id) ?? 0;
+    const score = list[index];
+    if (score) {
+      attachScore(row, reportFromScore(score), { attempt: score.attempt, scroll: false });
+      used.set(msg.turn_id, index + 1);
+    }
+  }
 
-  if (items.length === 0) {
+  // 兜底：有评分但缺少对应消息时，仍把评分展示出来。
+  const orphaned = sortedScores.filter((s) => (used.get(s.turn_id) ?? 0) === 0);
+  if (orphaned.length > 0) {
+    const bubble = addMessage('user', '历史评分记录（回答不可用）');
+    const row = bubble.closest<HTMLElement>('.msg');
+    for (const score of orphaned) {
+      attachScore(row, reportFromScore(score), { attempt: score.attempt, scroll: false });
+    }
+  }
+
+  if (messages.length === 0 && orphaned.length === 0) {
     box.append(el('div', 'restore-empty', '这个会话还没有消息记录，直接开始作答吧。'));
   }
+  scrollBottom();
 }
 
 async function openSession(s: Session): Promise<void> {
@@ -940,6 +1007,7 @@ async function openSession(s: Session): Promise<void> {
   try {
     session = s;
     chatHistory = [];
+    lastAnswerRow = null;
     localStorage.setItem(ACTIVE_KEY, s.id);
     snapshot = await api.restoreSession(s.id);
 
@@ -957,7 +1025,8 @@ async function openSession(s: Session): Promise<void> {
     } else {
       showWelcome();
       if (snapshot.last_report) {
-        addMessage('coach', '上一轮的打分结果：', snapshot.last_report);
+        const bubble = addMessage('user', '上一轮回答（历史不可用）');
+        attachScore(bubble.closest<HTMLElement>('.msg'), snapshot.last_report);
       }
     }
 
@@ -980,6 +1049,7 @@ async function newSession(): Promise<void> {
   session = null;
   snapshot = null;
   chatHistory = [];
+  lastAnswerRow = null;
   localStorage.removeItem(ACTIVE_KEY);
   showWelcome();
   renderSessions();
@@ -1110,7 +1180,10 @@ async function runScore(text: string, opts: { appendUser?: boolean } = {}): Prom
   busy = true;
   renderHeader();
   updateSendState();
-  if (appendUser) addMessage('user', text);
+  if (appendUser || !lastAnswerRow) {
+    const bubble = addMessage('user', text);
+    lastAnswerRow = bubble.closest<HTMLElement>('.msg');
+  }
   const thinking = showThinking('正在评分…');
 
   let scored: MachineSnapshot;
@@ -1150,7 +1223,9 @@ async function runScore(text: string, opts: { appendUser?: boolean } = {}): Prom
 
   thinking.remove();
   snapshot = scored;
-  if (scored.last_report) addMessage('coach', '', scored.last_report);
+  if (scored.last_report) {
+    attachScore(lastAnswerRow, scored.last_report, { attempt: scored.attempts });
+  }
   renderHeader();
   renderGoal();
   renderTimeline();
@@ -1202,6 +1277,7 @@ async function send(): Promise<void> {
     try {
       const created = await api.startSession(text);
       session = created;
+      lastAnswerRow = null;
       localStorage.setItem(ACTIVE_KEY, created.id);
       snapshot = await api.snapshot();
       const intro = `话题已设定：「${text}」。\n请用英文回答，我会从语法、用词地道性、句式多样性和连贯性四个维度打分。`;
@@ -1251,6 +1327,7 @@ function openSettings(): void {
   byId<HTMLInputElement>('f-temp').value = String(config?.model.temperature ?? 0.3);
   byId<HTMLInputElement>('f-chat-model').value = config?.model.chat?.model_id ?? '';
   byId<HTMLInputElement>('f-chat-temp').value = '';
+  byId<HTMLSelectElement>('f-theme').value = theme;
   setFormError('');
   byId('settings-mask').classList.remove('hidden');
   void refreshLan();
@@ -1571,6 +1648,52 @@ function setCollapsed(next: boolean): void {
   localStorage.setItem('opensay.sidebarCollapsed', next ? '1' : '0');
 }
 
+function loadTheme(): Theme {
+  const raw = localStorage.getItem(THEME_KEY);
+  return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system';
+}
+
+function resolveTheme(): 'light' | 'dark' {
+  if (theme === 'light' || theme === 'dark') return theme;
+  return systemThemeQuery.matches ? 'dark' : 'light';
+}
+
+/** 主题只作用于本机界面，立即生效并持久化。 */
+function applyTheme(): void {
+  const resolved = resolveTheme();
+  const root = document.documentElement;
+  root.dataset.theme = resolved;
+  root.style.colorScheme = resolved;
+
+  const btn = document.getElementById('btn-theme');
+  if (btn) {
+    btn.textContent = resolved === 'dark' ? '☾' : '☀';
+    btn.title = `主题：${THEME_LABEL[theme]}${theme === 'system' ? `（当前${resolved === 'dark' ? '深色' : '浅色'}）` : ''}`;
+    btn.setAttribute('aria-label', `${btn.title}，点击切换`);
+  }
+  const select = document.getElementById('f-theme') as HTMLSelectElement | null;
+  if (select) select.value = theme;
+}
+
+function setTheme(next: Theme): void {
+  theme = next;
+  localStorage.setItem(THEME_KEY, next);
+  applyTheme();
+}
+
+function cycleTheme(): void {
+  const order: Theme[] = ['system', 'light', 'dark'];
+  const index = order.indexOf(theme);
+  setTheme(order[(index + 1) % order.length]);
+}
+
+function setToolsOpen(open: boolean): void {
+  byId('composer-extra').classList.toggle('open', open);
+  const btn = byId('btn-tools');
+  btn.classList.toggle('on', open);
+  btn.setAttribute('aria-expanded', String(open));
+}
+
 function showTemplates(): void {
   const bar = byId('goal-bar');
   const existing = document.querySelector('.template-row');
@@ -1593,10 +1716,14 @@ function showTemplates(): void {
 }
 
 async function boot(): Promise<void> {
+  theme = loadTheme();
+  applyTheme();
   mountShell();
+  applyTheme();
   sortMode = loadSortMode();
   byId<HTMLSelectElement>('session-sort').value = sortMode;
-  setCollapsed(localStorage.getItem('opensay.sidebarCollapsed') === '1');
+  const storedSide = localStorage.getItem('opensay.sidebarCollapsed');
+  setCollapsed(storedSide === '1' || (storedSide === null && window.innerWidth < 1080));
   autoSpeak = localStorage.getItem('opensay.autoSpeak') === '1';
   byId('btn-speak').classList.toggle('on', autoSpeak);
   byId('btn-speak').setAttribute('aria-pressed', String(autoSpeak));
@@ -1604,6 +1731,16 @@ async function boot(): Promise<void> {
   byId('mode-free').setAttribute('aria-pressed', 'false');
 
   byId('btn-collapse').addEventListener('click', () => setCollapsed(!collapsed));
+  byId('btn-theme').addEventListener('click', cycleTheme);
+  byId<HTMLSelectElement>('f-theme').addEventListener('change', (e) => {
+    setTheme((e.target as HTMLSelectElement).value as Theme);
+  });
+  byId('btn-tools').addEventListener('click', () => {
+    setToolsOpen(!byId('composer-extra').classList.contains('open'));
+  });
+  systemThemeQuery.addEventListener('change', () => {
+    if (theme === 'system') applyTheme();
+  });
   byId('btn-send').addEventListener('click', () => void send());
   byId('btn-new').addEventListener('click', () => void newSession());
 

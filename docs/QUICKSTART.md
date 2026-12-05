@@ -1,88 +1,88 @@
-# 快速开始
+# Quick Start
 
-> **简体中文** · [English](QUICKSTART.en.md)
+> **English** · [简体中文](QUICKSTART.zh-CN.md)
 
-从零安装 OpenSay，配置一个模型，然后完成第一轮练习。
+Install OpenSay from scratch, configure a model, then complete your first practice turn.
 
-> 返回 [README](../README.md) · 配置细节见 [CONFIGURATION.md](CONFIGURATION.md) · 功能说明见 [FEATURES.md](FEATURES.md)
+> Back to [README](../README.md) · For configuration details see [CONFIGURATION.md](CONFIGURATION.md) · For feature descriptions see [FEATURES.md](FEATURES.md)
 
 ---
 
-## 1. 选择入口
+## 1. Choose an entry point
 
-| 入口 | 适合 | 安装方式 |
+| Entry | Best for | Installation |
 | :--- | :--- | :--- |
-| 桌面 App | 日常练习、看评分卡 | 下载安装包，或从源码构建 |
-| CLI | 键盘流、远程 / 无 GUI 环境 | `./scripts/install-cli.sh` |
+| Desktop app | Daily practice, viewing scorecards | Download the installer, or build from source |
+| CLI | Keyboard-driven workflows, remote / headless environments | `./scripts/install-cli.sh` |
 
-桌面端和 CLI 共用同一份配置与 SQLite 会话库，可以随时切换。
-
----
-
-## 2. 环境要求
-
-- **运行桌面 App**：macOS 12+ / Windows 10+ / 主流 Linux 发行版。
-- **从源码构建**：Rust stable、Node.js 20+。
-  - macOS：Xcode 命令行工具。
-  - Linux：`libwebkit2gtk-4.1-dev`、`libayatana-appindicator3-dev`、`librsvg2-dev`、`patchelf` 等。
-- **模型**：本地 [Ollama](https://ollama.com)，或任意 OpenAI 兼容服务（DeepSeek / OpenAI / Moonshot / 智谱 / DashScope / 自建）。
+The desktop app and the CLI share the same configuration and SQLite session database, so you can switch between them at any time.
 
 ---
 
-## 3. 安装
+## 2. Requirements
 
-### 3.1 下载桌面安装包
+- **Running the desktop app**: macOS 12+ / Windows 10+ / mainstream Linux distributions.
+- **Building from source**: Rust stable, Node.js 20+.
+  - macOS: Xcode Command Line Tools.
+  - Linux: `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`, etc.
+- **Model**: local [Ollama](https://ollama.com), or any OpenAI-compatible service (DeepSeek / OpenAI / Moonshot / Zhipu / DashScope / self-hosted).
 
-前往 [GitHub Releases](https://github.com/sky-jiangcheng/opensay/releases)：
+---
 
-| 平台 | 文件 |
+## 3. Installation
+
+### 3.1 Download the desktop installer
+
+Go to [GitHub Releases](https://github.com/sky-jiangcheng/opensay/releases):
+
+| Platform | File |
 | :--- | :--- |
-| macOS（Apple Silicon / Intel） | `OpenSay_<version>_universal.dmg` |
-| Windows | `OpenSay_<version>_x64-setup.exe` 或 `*.msi` |
+| macOS (Apple Silicon / Intel) | `OpenSay_<version>_universal.dmg` |
+| Windows | `OpenSay_<version>_x64-setup.exe` or `*.msi` |
 | Linux | `OpenSay_<version>_amd64.AppImage` / `*.deb` |
 
-安装包默认未签名：
+Installers are unsigned by default:
 
-- macOS：右键「打开」，或 `xattr -cr /Applications/OpenSay.app`；
-- Windows：SmartScreen 选择「更多信息 → 仍要运行」；
-- Linux：`chmod +x OpenSay*.AppImage`。
+- macOS: right-click "Open", or `xattr -cr /Applications/OpenSay.app`;
+- Windows: in SmartScreen, choose "More info → Run anyway";
+- Linux: `chmod +x OpenSay*.AppImage`.
 
-### 3.2 从源码构建桌面端
+### 3.2 Build the desktop app from source
 
 ```bash
-./scripts/build-desktop.sh --check     # 检查依赖
-./scripts/build-desktop.sh             # 构建 + 打包
-./scripts/build-desktop.sh --no-bundle # 只编译不打包
+./scripts/build-desktop.sh --check     # Check dependencies
+./scripts/build-desktop.sh             # Build + package
+./scripts/build-desktop.sh --no-bundle # Compile only, no packaging
 ```
 
-产物在 `src-tauri/target/release/bundle/`。脚本会自动安装 Tauri CLI 与前端依赖；macOS 上若 dmg 脚本与新版 hdiutil 不兼容，会自动回退。
+Build outputs are in `src-tauri/target/release/bundle/`. The script automatically installs the Tauri CLI and frontend dependencies; on macOS, if the dmg script is incompatible with a newer hdiutil, it falls back automatically.
 
-### 3.3 安装 CLI
+### 3.3 Install the CLI
 
 ```bash
-./scripts/install-cli.sh              # 安装到 ~/.local/bin
-opensay                               # 首次运行会引导配置
+./scripts/install-cli.sh              # Install to ~/.local/bin
+opensay                               # First run walks you through configuration
 opensay --topic "Describe your weekend"
-opensay --no-tui                      # 轻量行模式
-./scripts/install-cli.sh --uninstall  # 卸载
+opensay --no-tui                      # Lightweight line mode
+./scripts/install-cli.sh --uninstall  # Uninstall
 ```
 
 ---
 
-## 4. 首次配置
+## 4. First-time configuration
 
-### 4.1 向导
+### 4.1 Wizard
 
-CLI 首次运行、或桌面端打开「模型设置」，按提示填写：
+On the first CLI run, or when you open "Model settings" in the desktop app, fill in the following as prompted:
 
-1. 选择供应商（内置 8 家预设）；
-2. 填模型名；
-3. 填 API Key（本地 Ollama 不需要）；
-4. 保存。
+1. Choose a provider (8 built-in presets);
+2. Enter the model name;
+3. Enter the API key (not needed for local Ollama);
+4. Save.
 
-配置写入 `~/.config/opensay/config.json`。API Key 只存密文；主密钥自动生成到 `~/.config/opensay/master.key`（权限 600），也可用 `OPENSAY_MASTER_KEY` 覆盖。
+Configuration is written to `~/.config/opensay/config.json`. The API key is stored only as ciphertext; the master key is generated automatically at `~/.config/opensay/master.key` (permissions 600), and can also be overridden with `OPENSAY_MASTER_KEY`.
 
-### 4.2 本地 Ollama 示例
+### 4.2 Local Ollama example
 
 ```jsonc
 {
@@ -98,7 +98,7 @@ CLI 首次运行、或桌面端打开「模型设置」，按提示填写：
 }
 ```
 
-### 4.3 三方模型示例
+### 4.3 Third-party model example
 
 ```jsonc
 {
@@ -110,61 +110,61 @@ CLI 首次运行、或桌面端打开「模型设置」，按提示填写：
 }
 ```
 
-完整字段与混合配置见 [CONFIGURATION.md](CONFIGURATION.md)。
+For the full field reference and mixed configurations, see [CONFIGURATION.md](CONFIGURATION.md).
 
 ---
 
-## 5. 开始练习
+## 5. Start practicing
 
-### 5.1 桌面端
+### 5.1 Desktop
 
-1. 新建对话，输入一个话题（或点「话题模板」）；
-2. 用英文回答，点发送；
-3. 查看四维评分卡与改进建议；
-4. 未达标则修改后重发；达标后进入下一轮；
-5. 左侧可搜索 / 筛选 / 置顶会话，或打开「错题本」回练低分轮次。
+1. Start a new conversation and enter a topic (or click "Topic templates");
+2. Answer in English and click send;
+3. Review the four-dimension scorecard and improvement suggestions;
+4. If below the threshold, revise and resend; once it passes, proceed to the next turn;
+5. In the left sidebar you can search / filter / pin sessions, or open the "Mistakes notebook" to re-practice low-scoring turns.
 
-输入区还提供：
+The input area also offers:
 
-- **陪练 / 自由对话** 切换：自由对话只聊天、不打分；
-- **自动朗读**：用 TTS 朗读老师反馈；
-- **语音输入**：识别结果回填输入框，确认后再发送；
-- **设置 → 局域网同步**：让 iOS 端读取只读配置。
+- **Practice partner / Free chat** toggle: free chat only chats, without scoring;
+- **Auto read-aloud**: reads teacher feedback aloud using TTS;
+- **Voice input**: the recognition result is filled into the input box and sent after you confirm;
+- **Settings → LAN sync**: lets the iOS client read the read-only configuration.
 
 ### 5.2 CLI
 
-TTY 下默认全屏 TUI：`Enter` 提交、`↑↓ / PgUp / PgDn` 滚动、`Esc` 退出。
+In a TTY, the full-screen TUI is the default: `Enter` submits, `↑↓ / PgUp / PgDn` scrolls, `Esc` exits.
 
-常用斜杠命令：
+Common slash commands:
 
-| 命令 | 作用 |
+| Command | Purpose |
 | :--- | :--- |
-| `/sessions` | 列出会话；支持关键词与 `--pinned` / `--low` / `--recent` / `--sort` / `--limit` |
-| `/restore` | 恢复某个会话 |
-| `/topic` | 切换话题 |
-| `/pin` / `/unpin` | 置顶 / 取消置顶 |
-| `/rename` / `/delete` | 重命名 / 删除 |
-| `/export` | 导出 Markdown / JSON |
-| `/review` | 错题本 |
-| `/trail` | 练习轨迹 |
-| `/pick` | 交互式选择会话 |
-| `/chat` | 自由对话 |
-| `/configure` / `/config` | 配置 / 查看配置 |
-| `/quit` | 退出 |
+| `/sessions` | List sessions; supports keywords and `--pinned` / `--low` / `--recent` / `--sort` / `--limit` |
+| `/restore` | Restore a session |
+| `/topic` | Switch topic |
+| `/pin` / `/unpin` | Pin / unpin |
+| `/rename` / `/delete` | Rename / delete |
+| `/export` | Export Markdown / JSON |
+| `/review` | Mistakes notebook |
+| `/trail` | Practice trail |
+| `/pick` | Interactively select a session |
+| `/chat` | Free chat |
+| `/configure` / `/config` | Configure / view configuration |
+| `/quit` | Quit |
 
-行模式（`--no-tui`）提供同一组命令，适合管道与 CI。
+Line mode (`--no-tui`) provides the same set of commands and is suited to pipelines and CI.
 
 ---
 
-## 6. 常见问题
+## 6. Common issues
 
-| 现象 | 原因与处理 |
+| Symptom | Cause and resolution |
 | :--- | :--- |
-| `HTTP 401: Token not provided` | 请求没带 Authorization：API Key 没填、没保存成功，或主密钥与密文不匹配。重新在设置里填一次 API Key。 |
-| `HTTP 401` 且 Key 明明填了 | 确认 `~/.config/opensay/master.key` 存在且权限 600；删除该文件后重新配置会生成新主密钥。 |
-| 换服务后 404 | 检查 `base_url` 是否以 `/v1` 结尾、模型名与服务商控制台一致。 |
-| macOS 提示无法验证开发者 | 未签名版本：右键「打开」，或 `xattr -cr /Applications/OpenSay.app`。 |
-| 麦克风无反应 | 浏览器识别依赖 WebView 的 SpeechRecognition；不支持时在配置中把 `asr.engine` 改为 `http` 并填写 `base_url`。 |
-| 局域网地址打不开 | 确认手机与电脑在同一网段、服务已开启、配对码正确；服务只接受私有地址。 |
+| `HTTP 401: Token not provided` | The request did not carry Authorization: the API key was not filled in or not saved successfully, or the master key does not match the ciphertext. Re-enter the API key once in settings. |
+| `HTTP 401` even though the key is filled in | Confirm that `~/.config/opensay/master.key` exists with permissions 600; deleting that file and reconfiguring generates a new master key. |
+| 404 after switching services | Check whether `base_url` ends with `/v1` and whether the model name matches the provider console. |
+| macOS says the developer cannot be verified | Unsigned build: right-click "Open", or `xattr -cr /Applications/OpenSay.app`. |
+| Microphone does not respond | Browser recognition relies on the WebView's SpeechRecognition; if unsupported, change `asr.engine` to `http` in the configuration and fill in `base_url`. |
+| LAN address does not open | Confirm that the phone and computer are on the same subnet, the service is enabled, and the pairing code is correct; the service only accepts private addresses. |
 
-更多排查见 [DEVELOPMENT.md](DEVELOPMENT.md#7-已知边界)。
+For more troubleshooting, see [DEVELOPMENT.md](DEVELOPMENT.md#7-known-boundaries).
