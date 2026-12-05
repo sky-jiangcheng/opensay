@@ -1,3 +1,5 @@
+<p align="right"><b>简体中文</b> · <a href="README.en.md">English</a></p>
+
 <p align="center">
   <a href="https://github.com/sky-jiangcheng/opensay"><img src="brand/opensay-icon.svg" width="96" alt="OpenSay" /></a>
 </p>
@@ -15,6 +17,8 @@
   <img src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux-111827" alt="macOS | Windows | Linux" />
   <img src="https://img.shields.io/badge/Storage-Local%20SQLite%20%2B%20Ollama-003B57" alt="Local SQLite + Ollama" />
   <img src="https://img.shields.io/badge/Stack-Rust%20%2B%20Tauri%20v2-DEA584" alt="Rust + Tauri v2" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="PRs welcome" />
 </p>
 
 <p align="center">
@@ -22,7 +26,8 @@
   <a href="#核心能力">核心能力</a> ·
   <a href="#架构一眼">架构</a> ·
   <a href="#文档">文档</a> ·
-  <a href="#路线图">路线图</a>
+  <a href="#路线图">路线图</a> ·
+  <a href="#许可证">许可证</a>
 </p>
 
 ---
@@ -47,6 +52,16 @@
 | **桌面 App** | 日常练习 | 对话 / 轨迹双视图、四维评分卡、会话搜索与置顶、错题本、自由对话、TTS 朗读、语音输入、局域网只读同步。 |
 | **CLI** | 键盘流 / 远程环境 | 全屏 TUI 与轻量行模式，`/sessions` `/restore` `/review` `/trail` `/chat` 等会话命令，与桌面共用配置。 |
 | **评测 CLI** | 模型选型 / 回归 | 金标集回放、均分与方差报告、期望判定、CI 退出码。 |
+
+---
+
+## 界面一览
+
+| 练习与四维评分卡 | 模型与语音设置 |
+| :---: | :---: |
+| <img src="docs/assets/practice.png" alt="练习界面与四维评分卡" width="420" /> | <img src="docs/assets/settings.png" alt="模型与语音设置" width="420" /> |
+
+> 深色、低干扰的桌面界面；评分卡直接给出每个维度的分数、权重与修改建议。
 
 ---
 
@@ -158,14 +173,14 @@ opensay/
 
 ## 文档
 
-| 文档 | 内容 |
-| :--- | :--- |
-| [QUICKSTART.md](docs/QUICKSTART.md) | 安装、首次配置、桌面 / CLI 用法、常见问题 |
-| [CONFIGURATION.md](docs/CONFIGURATION.md) | 配置契约、供应商预设、双模型、密钥、TTS / ASR |
-| [FEATURES.md](docs/FEATURES.md) | 练习闭环、状态机、会话 / 错题本、语音、局域网、命令表 |
-| [DEVELOPMENT.md](docs/DEVELOPMENT.md) | 目录结构、测试矩阵、金标回归、发版流程 |
-| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层、ADR、数据模型、Actor 并发、迁移记录 |
-| [PHASE0-MEASUREMENT.md](docs/PHASE0-MEASUREMENT.md) | 多模型打分稳定性实测方法与决策标准 |
+| 文档 | 内容 | English |
+| :--- | :--- | :--- |
+| [QUICKSTART.md](docs/QUICKSTART.md) | 安装、首次配置、桌面 / CLI 用法、常见问题 | [QUICKSTART.en.md](docs/QUICKSTART.en.md) |
+| [CONFIGURATION.md](docs/CONFIGURATION.md) | 配置契约、供应商预设、双模型、密钥、TTS / ASR | [CONFIGURATION.en.md](docs/CONFIGURATION.en.md) |
+| [FEATURES.md](docs/FEATURES.md) | 练习闭环、状态机、会话 / 错题本、语音、局域网、命令表 | [FEATURES.en.md](docs/FEATURES.en.md) |
+| [DEVELOPMENT.md](docs/DEVELOPMENT.md) | 目录结构、测试矩阵、金标回归、发版流程 | [DEVELOPMENT.en.md](docs/DEVELOPMENT.en.md) |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层、ADR、数据模型、Actor 并发、迁移记录 | [ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) |
+| [PHASE0-MEASUREMENT.md](docs/PHASE0-MEASUREMENT.md) | 多模型打分稳定性实测方法与决策标准 | [PHASE0-MEASUREMENT.en.md](docs/PHASE0-MEASUREMENT.en.md) |
 
 ---
 
@@ -215,6 +230,31 @@ npm --prefix frontend run build
 
 ---
 
+## 参与贡献
+
+- 如果 OpenSay 对你有帮助，欢迎点一个 **Star**，或分享给正在练口语的朋友。
+- 遇到问题请开 Issue；提交 PR 前建议跑一遍 `cargo test` 与 `node scripts/check-parity.mjs`。
+- 贡献代码即表示同意以 MIT 许可发布。
+
+---
+
+## 许可证
+
+OpenSay 以 [MIT License](LICENSE) 发布。简单说：
+
+| 你可以 | 你需要 | 你不必 |
+| :--- | :--- | :--- |
+| 商用、修改、分发、私有部署、再授权 | 保留版权声明与 MIT 许可文本 | 公开修改后的源码 |
+| 个人或团队内部使用 | 在分发副本中附上许可证 | 提供担保或技术支持 |
+
+- **公司内部培训、商业产品集成**都可以免费使用。
+- **二次开发可以闭源**，只要保留原始版权与许可声明。
+- 第三方依赖分别遵循各自许可证；完整条款以 [LICENSE](LICENSE) 为准。
+
+Copyright © 2026 OpenSay contributors.
+
+---
+
 <p align="center">
-  品牌规范见 <a href="brand/BRAND.md">brand/BRAND.md</a> · 架构决策见 <a href="docs/ARCHITECTURE.md">docs/ARCHITECTURE.md</a>
+  品牌规范见 <a href="brand/BRAND.md">brand/BRAND.md</a> · 架构决策见 <a href="docs/ARCHITECTURE.md">docs/ARCHITECTURE.md</a> · 许可证 <a href="LICENSE">MIT</a>
 </p>

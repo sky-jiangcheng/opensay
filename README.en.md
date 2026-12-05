@@ -1,0 +1,260 @@
+<p align="right"><a href="README.md">简体中文</a> · <b>English</b></p>
+
+<p align="center">
+  <a href="https://github.com/sky-jiangcheng/opensay"><img src="brand/opensay-icon.svg" width="96" alt="OpenSay" /></a>
+</p>
+
+<h1 align="center">OpenSay</h1>
+
+<p align="center">
+  <b>A local-first speaking coach for English and IELTS.</b><br/>
+  Pick a topic → speak your answer → get a four-dimension rubric score → revise until you pass.<br/>
+  The desktop app and CLI share one config file and one SQLite session store; run models on Ollama or any OpenAI-compatible endpoint.
+</p>
+
+<p align="center">
+  <a href="https://github.com/sky-jiangcheng/opensay/releases"><img src="https://img.shields.io/github/v/release/sky-jiangcheng/opensay?color=6366f1" alt="Release" /></a>
+  <img src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux-111827" alt="macOS | Windows | Linux" />
+  <img src="https://img.shields.io/badge/Storage-Local%20SQLite%20%2B%20Ollama-003B57" alt="Local SQLite + Ollama" />
+  <img src="https://img.shields.io/badge/Stack-Rust%20%2B%20Tauri%20v2-DEA584" alt="Rust + Tauri v2" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/PRs-welcome-brightgreen" alt="PRs welcome" />
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#core-capabilities">Capabilities</a> ·
+  <a href="#architecture-at-a-glance">Architecture</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="#roadmap">Roadmap</a> ·
+  <a href="#license">License</a>
+</p>
+
+---
+
+## Why OpenSay?
+
+Most speaking tools stop at input. What learners actually lack is a loop that **forces output, gives specific feedback, and makes them say it again until it passes**.
+
+| The problem today | What OpenSay does |
+| :--- | :--- |
+| 🗣️ **Input without output**: vocabulary and sample answers do not make you speak. | **A forced output loop**: every turn requires an answer; below the pass threshold, you revise and resubmit until you pass or hit the attempt limit. |
+| 🎯 **Black-box scoring**: one total score tells you nothing about what to fix. | **Explainable scoring**: grammar / idiomatic word choice / sentence variety / coherence, with weights, comments, and concrete suggestions. |
+| 🔒 **Cloud by default**: practice history, voice, and API keys go to a third party. | **Local-first**: Ollama + SQLite by default; API keys are encrypted at rest; LAN sync returns a read-only snapshot with secrets stripped. |
+| 🧩 **Desktop and CLI drift apart**: config, sessions, and rules diverge. | **One core**: business rules live only in `core/`; the desktop app, CLI, and eval CLI share the same implementation and config. |
+
+---
+
+## Three entry points, one core
+
+| Entry point | Best for | What you get |
+| :--- | :--- | :--- |
+| **Desktop app** | Daily practice | Chat / trail views, four-dimension scorecard, session search and pinning, mistakes notebook, free chat, TTS, voice input, read-only LAN sync. |
+| **CLI** | Keyboard-first and remote environments | Full-screen TUI and a lightweight line mode, with `/sessions` `/restore` `/review` `/trail` `/chat` and more, sharing config with the desktop app. |
+| **Eval CLI** | Model selection and regression | Gold-set replay, mean / variance reports, expected-verdict checks, and CI exit codes. |
+
+---
+
+## Screenshots
+
+| Practice and scorecard | Model and voice settings |
+| :---: | :---: |
+| <img src="docs/assets/practice.png" alt="Practice view with a four-dimension scorecard" width="420" /> | <img src="docs/assets/settings.png" alt="Model and voice settings" width="420" /> |
+
+> A dark, low-distraction desktop UI. The scorecard shows each dimension's score, weight, and revision advice.
+
+---
+
+## Quick Start
+
+### Option A: download a desktop build (recommended)
+
+Get the installer for your platform from [GitHub Releases](https://github.com/sky-jiangcheng/opensay/releases):
+
+| Platform | Package |
+| :--- | :--- |
+| macOS (Apple Silicon / Intel) | `*.dmg` (universal) |
+| Windows | `*.msi` or `*-setup.exe` |
+| Linux | `*.AppImage` or `*.deb` |
+
+Builds are unsigned by default: on macOS, right-click → Open or run `xattr -cr /Applications/OpenSay.app`; on Windows, choose "More info → Run anyway" in SmartScreen; on Linux, `chmod +x` the AppImage first.
+
+### Option B: install the CLI
+
+```bash
+./scripts/install-cli.sh              # install to ~/.local/bin
+opensay                               # first run guides you through provider setup
+opensay --topic "Describe your weekend"
+opensay --no-tui                      # lightweight line mode (auto-used in pipes / CI)
+./scripts/install-cli.sh --uninstall  # uninstall
+```
+
+### Option C: build from source
+
+Requires Rust stable and Node.js 20+; macOS needs Xcode Command Line Tools, Linux needs webkit2gtk and related system libraries.
+
+```bash
+./scripts/build-desktop.sh --check    # check dependencies
+./scripts/build-desktop.sh            # build + bundle into src-tauri/target/release/bundle/
+./scripts/build-desktop.sh --no-bundle # compile only
+```
+
+The desktop app and CLI share `~/.config/opensay/config.json`: save in one and the other picks it up on next launch. See [DEVELOPMENT.md](docs/DEVELOPMENT.en.md) for the full development and test workflow.
+
+---
+
+## The practice loop
+
+```mermaid
+flowchart LR
+    T["Pick a topic"] --> A["Speak / voice input"]
+    A --> S["Four-dimension scoring"]
+    S -->|"Below threshold"| C["Read feedback · revise · resubmit"]
+    C --> S
+    S -->|"Passed"| N["Next turn"]
+    N --> A
+```
+
+The state machine has four states: `idle → awaiting_score → needs_correction / turn_complete`. Every submission counts as an attempt; if you hit the maximum without passing, OpenSay "best-effort releases" the turn so you are never stuck. Full rules: [FEATURES.md](docs/FEATURES.en.md#1-practice-loop).
+
+---
+
+## Core capabilities
+
+| Capability | What it does | Status |
+| :--- | :--- | :--- |
+| **Practice loop** | Topic → answer → score → revise / next turn; recoverable and replayable state machine. | ✅ |
+| **Explainable scoring** | Four-dimension rubric, weights, per-dimension comments, pass threshold; verdicts: auto-pass / pass confirmation / needs revision. | ✅ |
+| **Session management** | Search, filter, sort, pin, rename, delete, export to Markdown / JSON. | ✅ |
+| **Mistakes notebook** | Aggregates turns below the pass threshold; jump back into the original session. | ✅ |
+| **Free chat** | Chat only, no scoring, no state transitions. Good for warm-ups. | ✅ |
+| **Text-to-speech** | `browser` works with zero setup; `openai` / `azure` use `/audio/speech`. | ✅ (`edge` pending) |
+| **Speech-to-text** | `browser` recognizes inside the WebView; `http` records audio and calls `/audio/transcriptions`, then fills the input box. | ✅ |
+| **LAN sync** | Manual read-only server with a 6-digit pairing code, private addresses only, secrets stripped. | ✅ |
+| **Model evaluation** | Gold-set regression, variance and pass-rate reports, stub / replay / live models. | ✅ |
+
+Models can be local or hosted: scoring and chat are configured separately, e.g. "DeepSeek for scoring, local Ollama for chat". See [CONFIGURATION.md](docs/CONFIGURATION.en.md).
+
+---
+
+## Architecture at a glance
+
+```mermaid
+flowchart TB
+    UI["Desktop app<br/>Tauri v2 + TypeScript"] --> CMD["Tauri commands<br/>thin forwarding layer"]
+    CLI["CLI<br/>TUI + line mode"] --> SVC["app::CoachService"]
+    CMD --> SVC
+    SVC --> ACT["CoachActor<br/>mpsc serial · sole state owner"]
+    ACT --> CORE["opensay-core<br/>state machine / scoring / config contract"]
+    SVC --> MODEL["opensay-model<br/>OpenAI-compatible + SSE + retry"]
+    SVC --> STORE["opensay-store<br/>SQLite persistence"]
+```
+
+**One implementation of the rules.** Rust core is the only implementation; Tauri only forwards, and the frontend mirror exists only for types and timing. Any rule change must land in `core/`.
+
+```text
+opensay/
+├── core/        # pure Rust: config / scoring / state machine / ASR·TTS ports
+├── model/       # OpenAI-compatible client: blocking, streaming, TTS / ASR, retry
+├── store/       # SQLite: sessions / turns / messages / scores
+├── app/         # CoachActor + CoachService: serial state and persistence orchestration
+├── eval/        # gold-set regression CLI
+├── cli/         # opensay TUI / line mode
+├── src-tauri/   # Tauri v2 layer + read-only LAN server
+├── frontend/    # desktop UI: TS type mirror, scorecard, voice
+├── examples/    # config / gold set / multi-model examples
+├── docs/        # architecture, config, features, development (zh + en)
+└── scripts/     # install, build, parity check, Phase 0 measurement
+```
+
+For the full layering, ADRs, data model, and concurrency design, see [ARCHITECTURE.md](docs/ARCHITECTURE.en.md).
+
+---
+
+## Documentation
+
+| Document | Contents | Chinese |
+| :--- | :--- | :--- |
+| [QUICKSTART.en.md](docs/QUICKSTART.en.md) | Install, first config, desktop / CLI usage, FAQ | [QUICKSTART.md](docs/QUICKSTART.md) |
+| [CONFIGURATION.en.md](docs/CONFIGURATION.en.md) | Config contract, provider presets, dual models, secrets, TTS / ASR | [CONFIGURATION.md](docs/CONFIGURATION.md) |
+| [FEATURES.en.md](docs/FEATURES.en.md) | Practice loop, state machine, sessions / mistakes, voice, LAN, commands | [FEATURES.md](docs/FEATURES.md) |
+| [DEVELOPMENT.en.md](docs/DEVELOPMENT.en.md) | Project layout, test matrix, gold-set regression, release | [DEVELOPMENT.md](docs/DEVELOPMENT.md) |
+| [ARCHITECTURE.en.md](docs/ARCHITECTURE.en.md) | Layering, ADRs, data model, Actor concurrency, migration | [ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| [PHASE0-MEASUREMENT.en.md](docs/PHASE0-MEASUREMENT.en.md) | Multi-model scoring stability method and decision criteria | [PHASE0-MEASUREMENT.md](docs/PHASE0-MEASUREMENT.md) |
+
+---
+
+## Development and verification
+
+```bash
+cd core && cargo test --offline        # 73: config / state machine / scoring / secrets
+cd model && cargo test --offline       # 34: retry / streaming / TTS / ASR / live HTTP
+cd store && cargo test --offline       # 21: persistence / restore / search / mistakes
+cd app && cargo test --offline         # 22: Actor serialization / rollback
+cd eval && cargo test --offline        #  9: statistics / variance / verdicts
+cd cli && cargo test --offline         # 12: command parsing / rendering
+cd src-tauri && cargo test             #  9: LAN unit + end-to-end
+node scripts/check-parity.mjs          # CLI / App capability parity (15 items)
+```
+
+Frontend type-check and build:
+
+```bash
+npm --prefix frontend run check
+npm --prefix frontend run build
+```
+
+To release, bump the version in `src-tauri/tauri.conf.json` and push a `v*` tag; [release.yml](.github/workflows/release.yml) builds on all three platforms and creates the GitHub Release. Full details: [DEVELOPMENT.md](docs/DEVELOPMENT.en.md#6-release).
+
+---
+
+## Roadmap
+
+| Phase | Scope | Status |
+| :--- | :--- | :--- |
+| Phase 0 | Multi-model scoring measurement and decision criteria | ✅ |
+| Phase 1 | Config contract, scoring parser, practice state machine | ✅ |
+| Phase 2 | TTS (browser / openai / azure) | ✅ |
+| Phase 2.5 | Voice input (browser / http ASR) | ✅ |
+| Phase 3 | Read-only LAN config sync + pairing code | ✅ |
+| Next | Edge TTS, iOS client, system keychain, frontend test runner | ⏳ |
+
+---
+
+## Known limits
+
+- Installers are unsigned; configure macOS signing / notarization and Windows code signing before broad distribution.
+- Secrets are currently stream-obfuscated with a master key: this prevents plaintext exposure but does not provide integrity protection. Put the master key in the system keychain for production.
+- Browser speech recognition depends on the WebView's SpeechRecognition support; use `http` ASR when unavailable.
+- Model calls need a working OpenAI-compatible endpoint; integration tests use local fake servers and do not require internet access.
+
+---
+
+## Contributing
+
+- If OpenSay helps you, a **Star** or a share with someone practicing speaking is appreciated.
+- Open an issue for bugs; before a PR, run `cargo test` and `node scripts/check-parity.mjs`.
+- By contributing, you agree that your contribution is released under the MIT License.
+
+---
+
+## License
+
+OpenSay is released under the [MIT License](LICENSE). In plain English:
+
+| You can | You must | You don't have to |
+| :--- | :--- | :--- |
+| Use commercially, modify, distribute, self-host, sublicense | Keep the copyright notice and MIT license text | Publish your modified source |
+| Use it personally or inside a team | Include the license in distributed copies | Provide a warranty or support |
+
+- **Internal training and commercial integration** are free.
+- **Forks can stay closed-source**, as long as the original copyright and license notice are kept.
+- Third-party dependencies keep their own licenses; the full terms are in [LICENSE](LICENSE).
+
+Copyright © 2026 OpenSay contributors.
+
+---
+
+<p align="center">
+  Brand guidelines: <a href="brand/BRAND.md">brand/BRAND.md</a> · Architecture: <a href="docs/ARCHITECTURE.en.md">docs/ARCHITECTURE.en.md</a> · License: <a href="LICENSE">MIT</a>
+</p>

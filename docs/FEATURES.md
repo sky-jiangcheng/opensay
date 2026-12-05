@@ -1,5 +1,7 @@
 # 功能说明
 
+> **简体中文** · [English](FEATURES.en.md)
+
 从一轮练习到会话管理、语音与局域网同步的完整行为说明。
 
 > 返回 [README](../README.md) · 配置见 [CONFIGURATION.md](CONFIGURATION.md) · 实现见 [ARCHITECTURE.md](ARCHITECTURE.md)

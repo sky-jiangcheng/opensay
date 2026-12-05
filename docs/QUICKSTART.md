@@ -1,5 +1,7 @@
 # 快速开始
 
+> **简体中文** · [English](QUICKSTART.en.md)
+
 从零安装 OpenSay，配置一个模型，然后完成第一轮练习。
 
 > 返回 [README](../README.md) · 配置细节见 [CONFIGURATION.md](CONFIGURATION.md) · 功能说明见 [FEATURES.md](FEATURES.md)

@@ -1,5 +1,7 @@
 # 架构设计 · 开口 OpenSay
 
+> **简体中文** · [English](ARCHITECTURE.en.md)
+
 > 状态：v0.2.0 as-built（Phase 0–3 已落地）+ 目标架构（to-be）。
 > 本文描述**为什么这样分层**、**关键决策**与**迁移过程**。实现细节见 [`README.md`](../README.md) / [`FEATURES.md`](FEATURES.md)。
 

@@ -2,6 +2,7 @@
 name = "opensay-app"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "用例编排与 Actor"
 
 [dependencies]

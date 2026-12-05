@@ -1,5 +1,7 @@
 # 配置
 
+> **简体中文** · [English](CONFIGURATION.en.md)
+
 OpenSay 的桌面端、CLI、局域网同步共用同一份配置契约。
 
 > 权威定义：[`config.schema.json`](../config.schema.json) · TS 镜像：[`frontend/src/config/schema.ts`](../frontend/src/config/schema.ts) · Rust 实现：[`core/src/config.rs`](../core/src/config.rs)

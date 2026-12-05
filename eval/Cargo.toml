@@ -2,6 +2,7 @@
 name = "opensay-eval"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "金标集回归：打分稳定性与一致性报告"
 
 [[bin]]

@@ -2,6 +2,7 @@
 name = "opensay"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "AI 表达陪练桌面端（Tauri v2）"
 
 [lib]

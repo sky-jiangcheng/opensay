@@ -1,5 +1,7 @@
 # 开发与发布
 
+> **简体中文** · [English](DEVELOPMENT.en.md)
+
 面向贡献者：目录结构、测试矩阵、评测、发版与已知边界。
 
 > 返回 [README](../README.md) · 架构见 [ARCHITECTURE.md](ARCHITECTURE.md)
