@@ -1,5 +1,5 @@
 mod commands;
-mod lan_server;
+pub mod lan_server;
 
 use opensay_app::App;
 use std::sync::{Arc, Mutex};

@@ -127,7 +127,7 @@ cd store && cargo test --offline   # 21 个测试：落库 / 恢复 / 搜索 / �
 cd app   && cargo test --offline   # 22 个测试：Actor 串行、会话管理、错题本、失败撤销、落库回滚
 cd eval  && cargo test --offline   #  9 个测试：统计量、方差识别、期望判定
 cd cli   && cargo test --offline   # 12 个测试：会话命令解析、列表/历史/轨迹渲染
-cd src-tauri && cargo test --lib   #  3 个测试：局域网私有地址 / 配对码 / 快照剥离密钥
+cd src-tauri && cargo test       #  9 个测试：3 单元 + 6 局域网端到端（健康检查/配对码/快照/热更新/启停）
 node scripts/check-parity.mjs      # CLI / App 功能对齐检查（15 项能力，三端覆盖）
 ```
 
