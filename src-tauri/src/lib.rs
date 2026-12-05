@@ -50,6 +50,8 @@ pub fn run() {
             commands::configure_provider,
             commands::get_snapshot,
             commands::submit_answer,
+            commands::cancel_submit,
+            commands::record_message,
             commands::apply_score,
             commands::apply_raw_score,
             commands::score_answer,
@@ -59,6 +61,7 @@ pub fn run() {
             commands::reset_practice,
             commands::start_session,
             commands::restore_session,
+            commands::get_session_history,
             commands::list_sessions,
             commands::low_score_turns,
         ])

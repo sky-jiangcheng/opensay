@@ -5,8 +5,8 @@
 use opensay_app::CoachService;
 use opensay_core::{
     build_provider_config, ensure_master_key, expand_tilde, ChatOverride, CoachError, Config,
-    ErrorPayload, MachineSnapshot, ProviderId, ScoreReport, Session, TtsEngine, TtsRequest,
-    TtsSynthesizer, TurnRecord,
+    ErrorPayload, MachineSnapshot, ProviderId, ScoreReport, Session, SessionHistory, TtsEngine,
+    TtsRequest, TtsSynthesizer, TurnRecord,
 };
 use opensay_model::{ChatMessage, HttpTtsEngine};
 use tauri::State;
@@ -140,6 +140,22 @@ pub async fn submit_answer(state: State<'_, AppState>) -> Result<MachineSnapshot
     Ok(state.service.submit().await?)
 }
 
+/// 评分链路失败时撤销提交，让用户可以直接重试。
+#[tauri::command]
+pub async fn cancel_submit(state: State<'_, AppState>) -> Result<MachineSnapshot, ErrorPayload> {
+    Ok(state.service.cancel_submit().await?)
+}
+
+/// 记录一条对话消息（用户自由对话或老师回复），供恢复会话使用。
+#[tauri::command]
+pub async fn record_message(
+    state: State<'_, AppState>,
+    role: String,
+    content: String,
+) -> Result<(), ErrorPayload> {
+    Ok(state.service.record_message(role, content).await?)
+}
+
 #[tauri::command]
 pub async fn next_turn(state: State<'_, AppState>) -> Result<MachineSnapshot, ErrorPayload> {
     Ok(state.service.next_turn().await?)
@@ -223,6 +239,15 @@ pub async fn restore_session(
     session_id: String,
 ) -> Result<MachineSnapshot, ErrorPayload> {
     Ok(state.service.restore(session_id).await?)
+}
+
+/// 恢复会话时读取完整历史（轮次 / 消息 / 打分）。
+#[tauri::command]
+pub async fn get_session_history(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<SessionHistory, ErrorPayload> {
+    Ok(state.service.session_history(session_id).await?)
 }
 
 #[tauri::command]

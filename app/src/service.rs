@@ -6,7 +6,8 @@
 
 use opensay_core::{
     chat_system_prompt, parse_report, score_system_prompt, score_user_message, CoachError, Config,
-    MachineSnapshot, ModelEndpoint, ScoreReport, Secret, Session, Thresholds, TurnRecord,
+    MachineSnapshot, ModelEndpoint, ScoreReport, Secret, Session, SessionHistory, Thresholds,
+    TurnRecord,
 };
 use opensay_model::{score_with_retry, ChatMessage, OpenAiClient, RetryPolicy};
 
@@ -79,6 +80,18 @@ impl CoachService {
 
     pub async fn submit(&self) -> Result<MachineSnapshot, CoachError> {
         self.coach.submit().await
+    }
+
+    pub async fn cancel_submit(&self) -> Result<MachineSnapshot, CoachError> {
+        self.coach.cancel_submit().await
+    }
+
+    pub async fn record_message(&self, role: String, content: String) -> Result<(), CoachError> {
+        self.coach.record_message(role, content).await
+    }
+
+    pub async fn session_history(&self, session_id: String) -> Result<SessionHistory, CoachError> {
+        self.coach.session_history(session_id).await
     }
 
     pub async fn next_turn(&self) -> Result<MachineSnapshot, CoachError> {

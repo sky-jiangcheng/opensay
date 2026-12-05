@@ -5,23 +5,45 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Config, ProviderId } from './types/config';
-import type { ChatMessage, ErrorPayload, MachineSnapshot, Session } from './types/desktop';
+import type {
+  ChatMessage,
+  ErrorPayload,
+  MachineSnapshot,
+  Session,
+  SessionHistory,
+} from './types/desktop';
 import type { TtsRequest } from './types/tts';
 
 type CommandArgs = Record<string, unknown>;
 
-function errText(e: unknown): string {
-  if (e && typeof e === 'object' && 'message' in e) {
-    return String((e as ErrorPayload).message);
+/** 保留后端错误码与可重试标记，UI 可据此决定是否显示“重试”。 */
+export class ApiError extends Error {
+  readonly code: string;
+  readonly retryable: boolean;
+
+  constructor(message: string, code = 'internal', retryable = false) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+    this.retryable = retryable;
   }
-  return String(e);
+}
+
+function toError(e: unknown): ApiError {
+  if (e && typeof e === 'object') {
+    const payload = e as Partial<ErrorPayload>;
+    if (typeof payload.message === 'string') {
+      return new ApiError(payload.message, payload.code ?? 'internal', !!payload.retryable);
+    }
+  }
+  return new ApiError(String(e), 'internal', false);
 }
 
 async function call<T>(name: string, args: CommandArgs = {}): Promise<T> {
   try {
     return await invoke<T>(name, args);
   } catch (e) {
-    throw new Error(errText(e));
+    throw toError(e);
   }
 }
 
@@ -37,10 +59,16 @@ export const api = {
     call<MachineSnapshot>('restore_session', { sessionId }),
 
   submit: () => call<MachineSnapshot>('submit_answer'),
+  cancelSubmit: () => call<MachineSnapshot>('cancel_submit'),
+  recordMessage: (role: 'user' | 'assistant', content: string) =>
+    call<void>('record_message', { role, content }),
+  sessionHistory: (sessionId: string) =>
+    call<SessionHistory>('get_session_history', { sessionId }),
   score: (topic: string, answer: string) =>
     call<MachineSnapshot>('score_answer', { topic, answer }),
   chat: (history: ChatMessage[]) => call<string>('chat_stream', { history }),
   nextTurn: () => call<MachineSnapshot>('next_turn'),
+  reset: () => call<MachineSnapshot>('reset_practice'),
 
   configure: (args: {
     provider: ProviderId;

@@ -91,6 +91,8 @@ pub struct Transition {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MachineSnapshot {
     pub state: PracticeState,
+    /// 当前轮次，从 1 开始。由 Actor 结合持久化轮次注入。
+    pub round: u32,
     pub attempts: u32,
     pub max_attempts: u32,
     pub attempts_remaining: u32,
@@ -167,6 +169,7 @@ impl PracticeMachine {
     pub fn snapshot(&self) -> MachineSnapshot {
         MachineSnapshot {
             state: self.state,
+            round: 1,
             attempts: self.attempts,
             max_attempts: self.thresholds.max_attempts,
             attempts_remaining: self.attempts_remaining(),
@@ -209,6 +212,31 @@ impl PracticeMachine {
                 action: PracticeAction::SubmitAnswer,
             }),
         }
+    }
+
+    /// 撤销一次尚未打分的提交。
+    ///
+    /// 模型链路失败时使用：把状态机退回提交前的状态，用户无需新建会话即可重试。
+    pub fn cancel_submit(&mut self) -> Result<(), StateError> {
+        if self.state != PracticeState::AwaitingScore {
+            return Err(StateError::InvalidTransition {
+                from: self.state,
+                action: PracticeAction::SubmitAnswer,
+            });
+        }
+        match self.history.pop() {
+            Some(t) => {
+                self.state = t.from;
+                self.attempts = self.attempts.saturating_sub(1);
+                self.seq = self.seq.saturating_sub(1);
+            }
+            None => {
+                // 恢复出来的状态机没有转移记录，直接回到可作答状态。
+                self.state = PracticeState::Idle;
+                self.attempts = 0;
+            }
+        }
+        Ok(())
     }
 
     /// 打分结果回来。允许从 AwaitingScore 进入。
@@ -478,6 +506,31 @@ mod tests {
 
         m.undo_last_apply_score();
         assert_eq!(m.history().len(), 1, "空机器上的撤销同样无副作用");
+    }
+
+    #[test]
+    fn cancel_submit_returns_to_previous_state() {
+        let mut m = machine();
+        m.submit_answer().unwrap();
+        assert_eq!(m.state(), PracticeState::AwaitingScore);
+        m.cancel_submit().unwrap();
+        assert_eq!(m.state(), PracticeState::Idle);
+        assert_eq!(m.attempts(), 0);
+        assert!(m.history().is_empty());
+
+        // 修改后重试失败：应回到 NeedsCorrection，attempts 也退回。
+        m.submit_answer().unwrap();
+        m.apply_score(report(60)).unwrap();
+        assert_eq!(m.state(), PracticeState::NeedsCorrection);
+        m.submit_answer().unwrap();
+        assert_eq!(m.attempts(), 2);
+        m.cancel_submit().unwrap();
+        assert_eq!(m.state(), PracticeState::NeedsCorrection);
+        assert_eq!(m.attempts(), 1);
+        assert_eq!(m.history().len(), 2, "提交记录应被撤销");
+
+        // 未在评分中时不可撤销。
+        assert!(m.cancel_submit().is_err());
     }
 
     #[test]

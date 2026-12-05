@@ -43,6 +43,14 @@ pub struct MessageRecord {
     pub created_at: i64,
 }
 
+/// 恢复会话所需的完整历史：轮次、消息与打分。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionHistory {
+    pub turns: Vec<TurnRecord>,
+    pub messages: Vec<MessageRecord>,
+    pub scores: Vec<ScoreRecord>,
+}
+
 /// 一次打分。**不可变**：只追加，不覆盖。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScoreRecord {
@@ -96,6 +104,15 @@ pub trait SessionRepo {
 
     /// 会话下最新的一轮，用于恢复。
     fn latest_turn(&self, session_id: &str) -> Result<Option<TurnRecord>, RepoError>;
+
+    /// 会话的全部轮次，按 ordinal 升序。
+    fn list_turns(&self, session_id: &str) -> Result<Vec<TurnRecord>, RepoError>;
+
+    /// 会话的全部消息，按时间升序。
+    fn list_messages(&self, session_id: &str) -> Result<Vec<MessageRecord>, RepoError>;
+
+    /// 会话的全部打分，按时间升序。
+    fn list_scores(&self, session_id: &str) -> Result<Vec<ScoreRecord>, RepoError>;
 
     /// 某轮最新一次打分。
     fn last_score(&self, turn_id: &str) -> Result<Option<ScoreRecord>, RepoError>;

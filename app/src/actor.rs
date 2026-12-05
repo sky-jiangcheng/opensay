@@ -7,12 +7,21 @@
 //! - 仓储与状态机在同一个所有者里，不可能出现两者不一致。
 
 use opensay_core::{
-    CoachError, MachineSnapshot, MessageRecord, PracticeMachine, ScoreRecord, ScoreReport, Session,
-    SessionRepo, Thresholds, TurnRecord,
+    CoachError, MachineSnapshot, MessageRecord, PracticeAction, PracticeMachine, PracticeState,
+    ScoreRecord, ScoreReport, Session, SessionHistory, SessionRepo, Thresholds, Transition,
+    TurnRecord, Verdict,
 };
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot};
 
 pub type Reply<T> = oneshot::Sender<Result<T, CoachError>>;
+
+/// 同一毫秒内可能连续写多条消息/打分，追加计数器避免主键冲突。
+static RECORD_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn record_seq() -> u64 {
+    RECORD_SEQ.fetch_add(1, Ordering::Relaxed)
+}
 
 /// 落库所需、但领域层不该知道的上下文。
 #[derive(Debug, Clone)]
@@ -33,6 +42,18 @@ pub struct CurrentContext {
 pub enum CoachCommand {
     Submit {
         reply: Reply<MachineSnapshot>,
+    },
+    CancelSubmit {
+        reply: Reply<MachineSnapshot>,
+    },
+    RecordMessage {
+        role: String,
+        content: String,
+        reply: Reply<()>,
+    },
+    SessionHistory {
+        session_id: String,
+        reply: Reply<SessionHistory>,
     },
     ApplyScore {
         report: ScoreReport,
@@ -107,6 +128,19 @@ impl CoachActor {
             CoachCommand::Submit { reply } => {
                 let _ = reply.send(self.submit());
             }
+            CoachCommand::CancelSubmit { reply } => {
+                let _ = reply.send(self.cancel_submit());
+            }
+            CoachCommand::RecordMessage {
+                role,
+                content,
+                reply,
+            } => {
+                let _ = reply.send(self.record_message(&role, &content));
+            }
+            CoachCommand::SessionHistory { session_id, reply } => {
+                let _ = reply.send(self.session_history(&session_id));
+            }
             CoachCommand::ApplyScore {
                 report,
                 meta,
@@ -121,7 +155,7 @@ impl CoachActor {
                 let _ = reply.send(Ok(self.reset()));
             }
             CoachCommand::Snapshot { reply } => {
-                let _ = reply.send(Ok(self.machine.snapshot()));
+                let _ = reply.send(Ok(self.snap()));
             }
             CoachCommand::StartSession {
                 topic,
@@ -162,22 +196,86 @@ impl CoachActor {
         }
     }
 
+    /// 状态机快照 + 当前轮次（由 Actor 的持久化上下文补充）。
+    fn snap(&self) -> MachineSnapshot {
+        let mut snap = self.machine.snapshot();
+        snap.round = if self.current.turn_id.is_some() {
+            self.current.ordinal.max(1)
+        } else {
+            self.current.ordinal + 1
+        };
+        snap
+    }
+
     fn submit(&mut self) -> Result<MachineSnapshot, CoachError> {
         self.machine.submit_answer()?;
-        Ok(self.machine.snapshot())
+        Ok(self.snap())
+    }
+
+    fn cancel_submit(&mut self) -> Result<MachineSnapshot, CoachError> {
+        self.machine.cancel_submit()?;
+        Ok(self.snap())
+    }
+
+    fn record_message(&mut self, role: &str, content: &str) -> Result<(), CoachError> {
+        if content.trim().is_empty() {
+            return Ok(());
+        }
+        let Some(session_id) = self.current.session_id.clone() else {
+            return Ok(());
+        };
+        let turn_id = match &self.current.turn_id {
+            Some(id) => id.clone(),
+            None => {
+                let ordinal = self.current.ordinal + 1;
+                let turn = self.repo.create_turn(&session_id, ordinal, "", now_millis())?;
+                self.current.turn_id = Some(turn.id.clone());
+                self.current.ordinal = ordinal;
+                turn.id
+            }
+        };
+        let now = now_millis();
+        self.repo.append_message(&MessageRecord {
+            id: format!("msg_{turn_id}_{role}_{now}_{}", record_seq()),
+            turn_id,
+            role: role.to_string(),
+            content: content.to_string(),
+            created_at: now,
+        })?;
+        Ok(())
+    }
+
+    fn session_history(&self, session_id: &str) -> Result<SessionHistory, CoachError> {
+        Ok(SessionHistory {
+            turns: self.repo.list_turns(session_id)?,
+            messages: self.repo.list_messages(session_id)?,
+            scores: self.repo.list_scores(session_id)?,
+        })
     }
 
     fn next_turn(&mut self) -> Result<MachineSnapshot, CoachError> {
-        self.machine.next_turn()?;
-        self.current.turn_id = None;
-        Ok(self.machine.snapshot())
+        if self.machine.state() != PracticeState::TurnComplete {
+            // 交给状态机返回原有的非法转移错误。
+            self.machine.next_turn()?;
+        }
+
+        if let Some(session_id) = self.current.session_id.clone() {
+            let ordinal = self.current.ordinal + 1;
+            let turn = self.repo.create_turn(&session_id, ordinal, "", now_millis())?;
+            self.machine.next_turn()?;
+            self.current.turn_id = Some(turn.id);
+            self.current.ordinal = ordinal;
+        } else {
+            self.machine.next_turn()?;
+            self.current.turn_id = None;
+        }
+        Ok(self.snap())
     }
 
     fn reset(&mut self) -> MachineSnapshot {
+        // 重新开始“本轮”：保留轮次与轮次记录，只把状态机退回待作答。
         self.machine.reset();
-        self.current.turn_id = None;
-        self.current.ordinal = 0;
-        self.machine.snapshot()
+        self.snap()
     }
 
     fn apply_score(
@@ -191,7 +289,7 @@ impl CoachActor {
         self.machine.apply_score(report.clone())?;
 
         match self.persist(&report, &meta) {
-            Ok(()) => Ok(self.machine.snapshot()),
+            Ok(()) => Ok(self.snap()),
             Err(e) => {
                 // 回滚：撤销这次 apply_score 的状态转移，并恢复转移前的上下文。
                 self.machine.undo_last_apply_score();
@@ -237,7 +335,7 @@ impl CoachActor {
         let attempt = self.machine.attempts();
 
         self.repo.append_message(&MessageRecord {
-            id: format!("msg_{turn_id}_{attempt}"),
+            id: format!("msg_{turn_id}_u_{now}_{}", record_seq()),
             turn_id: turn_id.clone(),
             role: "user".to_string(),
             content: meta.answer.clone(),
@@ -245,7 +343,7 @@ impl CoachActor {
         })?;
 
         self.repo.append_score(&ScoreRecord {
-            id: format!("scr_{turn_id}_{attempt}"),
+            id: format!("scr_{turn_id}_{attempt}_{now}_{}", record_seq()),
             turn_id: turn_id.clone(),
             attempt,
             total: report.total,
@@ -276,40 +374,140 @@ impl CoachActor {
             .repo
             .create_session(topic, config_version, now_millis())?;
         self.machine = PracticeMachine::new(self.thresholds);
+        // 会话一建立就落一条轮次，消息与打分才有稳定的归属。
+        let turn = self
+            .repo
+            .create_turn(&session.id, 1, topic, now_millis())?;
         self.current = CurrentContext {
             session_id: Some(session.id.clone()),
-            turn_id: None,
-            ordinal: 0,
+            turn_id: Some(turn.id),
+            ordinal: 1,
         };
         Ok(session)
     }
 
     fn restore(&mut self, session_id: &str) -> Result<MachineSnapshot, CoachError> {
-        let turn = self.repo.latest_turn(session_id)?;
+        let mut turns = self.repo.list_turns(session_id)?;
+
+        // 上一轮已完成但还没点“下一轮”（例如应用在打分后退出）：恢复时直接进入新一轮，
+        // 否则用户会卡在 TurnComplete 无法提交。
+        if turns
+            .last()
+            .map(|t| t.state == PracticeState::TurnComplete)
+            .unwrap_or(false)
+        {
+            let ordinal = turns.last().map(|t| t.ordinal).unwrap_or(0) + 1;
+            let turn = self.repo.create_turn(session_id, ordinal, "", now_millis())?;
+            turns.push(turn);
+        }
+
+        let turn = turns.last().cloned();
         let last = match &turn {
             Some(t) => self.repo.last_score(&t.id)?,
             None => None,
         };
 
-        self.machine = match &turn {
-            Some(t) => {
-                let report = last.map(|s| ScoreReport {
-                    dimensions: s.dimensions,
-                    total: s.total,
-                    comments: vec![],
-                });
-                PracticeMachine::restore(self.thresholds, t.state, t.attempts, report)
-            }
-            None => PracticeMachine::new(self.thresholds),
+        // 评分请求本身不可跨进程恢复：停留在 AwaitingScore 时退回可作答状态。
+        let (state, attempts) = match &turn {
+            Some(t) if t.state == PracticeState::AwaitingScore => (PracticeState::Idle, 0),
+            Some(t) => (t.state, t.attempts),
+            None => (PracticeState::Idle, 0),
         };
 
+        let report = last.map(|s| ScoreReport {
+            dimensions: s.dimensions,
+            total: s.total,
+            comments: vec![],
+        });
+
+        self.machine = PracticeMachine::restore(self.thresholds, state, attempts, report);
         self.current = CurrentContext {
             session_id: Some(session_id.to_string()),
             turn_id: turn.as_ref().map(|t| t.id.clone()),
             ordinal: turn.as_ref().map(|t| t.ordinal).unwrap_or(0),
         };
 
-        Ok(self.machine.snapshot())
+        let mut snap = self.snap();
+        snap.history = self.rebuild_history(session_id, &turns)?;
+        Ok(snap)
+    }
+
+    /// 从落库的轮次与打分重建轨迹，供重启后的「练习轨迹」视图展示。
+    fn rebuild_history(
+        &self,
+        session_id: &str,
+        turns: &[TurnRecord],
+    ) -> Result<Vec<Transition>, CoachError> {
+        if turns.is_empty() {
+            return Ok(vec![]);
+        }
+        let scores = self.repo.list_scores(session_id)?;
+        let mut out: Vec<Transition> = Vec::new();
+        let mut seq = 0u64;
+        let mut from = PracticeState::Idle;
+
+        seq += 1;
+        out.push(Transition {
+            seq,
+            from: PracticeState::Idle,
+            action: PracticeAction::Reset,
+            to: PracticeState::Idle,
+            attempts: 0,
+            total: None,
+            verdict: None,
+            note: format!("开始会话：{}", turns[0].prompt),
+        });
+
+        for (i, turn) in turns.iter().enumerate() {
+            let turn_scores: Vec<_> = scores.iter().filter(|s| s.turn_id == turn.id).collect();
+            for score in &turn_scores {
+                seq += 1;
+                out.push(Transition {
+                    seq,
+                    from,
+                    action: PracticeAction::SubmitAnswer,
+                    to: PracticeState::AwaitingScore,
+                    attempts: score.attempt,
+                    total: None,
+                    verdict: None,
+                    note: format!("提交第 {} 次回答", score.attempt),
+                });
+                let to = if score.verdict == Verdict::NeedsCorrection {
+                    PracticeState::NeedsCorrection
+                } else {
+                    PracticeState::TurnComplete
+                };
+                seq += 1;
+                out.push(Transition {
+                    seq,
+                    from: PracticeState::AwaitingScore,
+                    action: PracticeAction::ApplyScore,
+                    to,
+                    attempts: score.attempt,
+                    total: Some(score.total),
+                    verdict: Some(score.verdict),
+                    note: format!("模型打分 {}", score.total),
+                });
+                from = to;
+            }
+
+            if i + 1 < turns.len() && !turn_scores.is_empty() {
+                seq += 1;
+                out.push(Transition {
+                    seq,
+                    from,
+                    action: PracticeAction::NextTurn,
+                    to: PracticeState::Idle,
+                    attempts: 0,
+                    total: None,
+                    verdict: None,
+                    note: "进入下一轮".to_string(),
+                });
+                from = PracticeState::Idle;
+            }
+        }
+
+        Ok(out)
     }
 }
 
@@ -357,6 +555,27 @@ impl CoachHandle {
 
     pub async fn submit(&self) -> Result<MachineSnapshot, CoachError> {
         self.call(|reply| CoachCommand::Submit { reply }).await
+    }
+
+    pub async fn cancel_submit(&self) -> Result<MachineSnapshot, CoachError> {
+        self.call(|reply| CoachCommand::CancelSubmit { reply }).await
+    }
+
+    pub async fn record_message(&self, role: String, content: String) -> Result<(), CoachError> {
+        self.call(|reply| CoachCommand::RecordMessage {
+            role,
+            content,
+            reply,
+        })
+        .await
+    }
+
+    pub async fn session_history(
+        &self,
+        session_id: String,
+    ) -> Result<SessionHistory, CoachError> {
+        self.call(|reply| CoachCommand::SessionHistory { session_id, reply })
+            .await
     }
 
     pub async fn apply_score(

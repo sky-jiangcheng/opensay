@@ -17,6 +17,7 @@ export interface ScoreReport {
 
 export interface MachineSnapshot {
   state: PracticeState;
+  round: number;
   attempts: number;
   max_attempts: number;
   attempts_remaining: number;
@@ -37,6 +38,41 @@ export interface Session {
   topic: string;
   config_version: string;
   started_at: number;
+}
+
+export interface TurnRecord {
+  id: string;
+  session_id: string;
+  ordinal: number;
+  prompt: string;
+  state: PracticeState;
+  attempts: number;
+  created_at: number;
+}
+
+export interface MessageRecord {
+  id: string;
+  turn_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at: number;
+}
+
+export interface ScoreRecord {
+  id: string;
+  turn_id: string;
+  attempt: number;
+  total: number;
+  verdict: string;
+  dimensions: DimensionScore[];
+  model_id: string;
+  created_at: number;
+}
+
+export interface SessionHistory {
+  turns: TurnRecord[];
+  messages: MessageRecord[];
+  scores: ScoreRecord[];
 }
 
 export interface ErrorPayload {

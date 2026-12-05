@@ -75,6 +75,21 @@ impl SessionRepo for FailingRepo {
         Ok(None)
     }
 
+    fn list_turns(&self, _session_id: &str) -> Result<Vec<TurnRecord>, RepoError> {
+        Ok(vec![])
+    }
+
+    fn list_messages(
+        &self,
+        _session_id: &str,
+    ) -> Result<Vec<opensay_core::MessageRecord>, RepoError> {
+        Ok(vec![])
+    }
+
+    fn list_scores(&self, _session_id: &str) -> Result<Vec<ScoreRecord>, RepoError> {
+        Ok(vec![])
+    }
+
     fn last_score(&self, _turn_id: &str) -> Result<Option<ScoreRecord>, RepoError> {
         Ok(None)
     }

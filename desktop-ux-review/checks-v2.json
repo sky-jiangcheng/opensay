@@ -1,0 +1,39 @@
+{
+  "firstRunPill": "就绪",
+  "firstRunSendDisabled": true,
+  "welcomeCentered": true,
+  "errorText": "模型返回格式不符合评分规范（缺少 dimensions 字段）",
+  "errorButtons": [
+    "重试评分",
+    "重新开始本轮",
+    "打开设置"
+  ],
+  "pillAfterError": "待作答",
+  "afterPassHeader": "第 2 轮\n·\n达标线 85 分",
+  "afterPassGoal": "本轮目标\n用英文作答\n·\n≥ 85 分通过\n·\n评分维度 语法 / 用词地道性 / 句式多样性 / 连贯性",
+  "afterPassPill": "待作答",
+  "roundFromBackend": 2,
+  "restoreUserBubbles": 2,
+  "restoreScoreCards": 2,
+  "restoreCardOrder": [
+    "bubble",
+    "score-card",
+    "msg-actions"
+  ],
+  "restoreTimelineRows": 6,
+  "loadingTyping": 1,
+  "loadingPill": "处理中…",
+  "narrowTab": {
+    "w": 42,
+    "h": 28
+  },
+  "narrowSidebar": 188,
+  "sidebarAfterCollapse": 76,
+  "sidebarBefore": 188,
+  "settingsError": "请填写打分模型 ID",
+  "privacyNote": "云端模型 · 内容会离开本机",
+  "a11yFirstRun": 0,
+  "a11yScore": 0,
+  "a11yError": 0,
+  "a11ySettings": 0
+}

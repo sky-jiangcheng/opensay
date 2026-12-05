@@ -301,6 +301,68 @@ impl SessionRepo for SqliteRepo {
         raw.map(RawTurn::into_record).transpose()
     }
 
+    fn list_turns(&self, session_id: &str) -> Result<Vec<TurnRecord>, RepoError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT {TURN_COLS} FROM turns WHERE session_id = ?1 ORDER BY ordinal ASC"
+            ))
+            .map_err(backend)?;
+        let rows = stmt
+            .query_map(params![session_id], RawTurn::from_row)
+            .map_err(backend)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?;
+        rows.into_iter().map(RawTurn::into_record).collect()
+    }
+
+    fn list_messages(&self, session_id: &str) -> Result<Vec<MessageRecord>, RepoError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT m.id, m.turn_id, m.role, m.content, m.created_at
+                 FROM messages m
+                 JOIN turns t ON t.id = m.turn_id
+                 WHERE t.session_id = ?1
+                 ORDER BY m.created_at ASC, m.id ASC",
+            )
+            .map_err(backend)?;
+        let rows = stmt
+            .query_map(params![session_id], |r| {
+                Ok(MessageRecord {
+                    id: r.get(0)?,
+                    turn_id: r.get(1)?,
+                    role: r.get(2)?,
+                    content: r.get(3)?,
+                    created_at: r.get(4)?,
+                })
+            })
+            .map_err(backend)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?;
+        Ok(rows)
+    }
+
+    fn list_scores(&self, session_id: &str) -> Result<Vec<ScoreRecord>, RepoError> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!(
+                "SELECT s.id, s.turn_id, s.attempt, s.total, s.verdict,
+                        s.dimensions_json, s.model_id, s.created_at
+                 FROM scores s
+                 JOIN turns t ON t.id = s.turn_id
+                 WHERE t.session_id = ?1
+                 ORDER BY s.created_at ASC, s.attempt ASC"
+            ))
+            .map_err(backend)?;
+        let rows = stmt
+            .query_map(params![session_id], RawScore::from_row)
+            .map_err(backend)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?;
+        rows.into_iter().map(RawScore::into_record).collect()
+    }
+
     fn last_score(&self, turn_id: &str) -> Result<Option<ScoreRecord>, RepoError> {
         let raw = self
             .conn

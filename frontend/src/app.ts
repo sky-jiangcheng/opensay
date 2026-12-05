@@ -5,11 +5,19 @@
  * 顶部可切「对话 / 轨迹」两个视图。
  * 业务规则不在这里：打分/判定/落库全在 Rust core，UI 只负责呈现与调用命令。
  */
-import { api, desktopReady, onToken, onTts } from './bridge';
+import { ApiError, api, desktopReady, onToken, onTts } from './bridge';
 import { verdictOf } from './state/scoring';
 import { createBrowserTts } from './tts/browser';
 import type { Config, ProviderId } from './types/config';
-import type { ChatMessage, MachineSnapshot, ScoreReport, Session } from './types/desktop';
+import type {
+  ChatMessage,
+  MachineSnapshot,
+  MessageRecord,
+  ScoreRecord,
+  ScoreReport,
+  Session,
+  SessionHistory,
+} from './types/desktop';
 
 type Role = 'user' | 'coach' | 'system';
 type View = 'chat' | 'timeline';
@@ -27,7 +35,7 @@ const PROVIDERS: Array<{ id: ProviderId; label: string }> = [
 ];
 
 const STATE_LABEL: Record<string, string> = {
-  idle: '准备中',
+  idle: '待作答',
   awaiting_score: '评分中',
   needs_correction: '待修改',
   turn_complete: '本轮完成',
@@ -66,6 +74,7 @@ let busy = false;
 let streamTarget: HTMLElement | null = null;
 let mode: Mode = 'coach';
 let autoSpeak = false;
+let collapsed = false;
 /** 对话上下文：陪练与自由模式共用，保证多轮连贯。 */
 let chatHistory: ChatMessage[] = [];
 
@@ -104,27 +113,27 @@ function mountShell(): void {
           <span class="brand-name">OpenSay</span>
           <span class="brand-ver">v0.1</span>
           <div class="side-icons">
-            <button class="side-btn" id="btn-collapse" title="收起侧栏">▤</button>
+            <button class="side-btn" id="btn-collapse" title="收起侧栏" aria-label="收起侧栏" aria-expanded="true">▤</button>
           </div>
         </div>
 
-        <button class="new-chat" id="btn-new"><span>✦ 新对话</span><span class="kbd">⌘T</span></button>
+        <button class="new-chat" id="btn-new" title="新对话 ⌘T" aria-label="新对话"><span class="new-label">✦ 新对话</span><span class="kbd">⌘T</span></button>
 
         <nav class="side-nav">
-          <button class="nav-item active" id="nav-chat"><span class="nav-icon">◈</span>对话记录</button>
-          <button class="nav-item" id="nav-timeline"><span class="nav-icon">⎔</span>练习轨迹</button>
-          <button class="nav-item" id="nav-settings"><span class="nav-icon">⚙</span>模型与语音</button>
+          <button class="nav-item active" id="nav-chat" title="对话记录" aria-label="对话记录"><span class="nav-icon">◈</span><span class="nav-label">对话记录</span></button>
+          <button class="nav-item" id="nav-timeline" title="练习轨迹" aria-label="练习轨迹"><span class="nav-icon">⎔</span><span class="nav-label">练习轨迹</span></button>
+          <button class="nav-item" id="nav-settings" title="模型设置" aria-label="模型设置"><span class="nav-icon">⚙</span><span class="nav-label">模型设置</span></button>
         </nav>
 
         <div class="side-scroll" id="session-list"></div>
 
         <div class="side-foot">
           <div class="avatar-me">练</div>
-          <div>
+          <div class="me-info">
             <div class="me-name">练习者</div>
-            <div class="me-sub">本地运行 · 数据不出本机</div>
+            <div class="me-sub" id="privacy-note">本地运行 · 数据不出本机</div>
           </div>
-          <button class="side-btn" id="btn-settings-foot" title="设置">⚙</button>
+          <button class="side-btn" id="btn-settings-foot" title="设置" aria-label="设置">⚙</button>
         </div>
       </aside>
 
@@ -134,11 +143,11 @@ function mountShell(): void {
             <h1 id="topic-title">新的练习</h1>
             <div class="top-sub" id="topic-sub">设定一个话题，开始开口练习</div>
           </div>
-          <div class="viewtabs">
-            <button class="viewtab active" id="tab-chat">对话</button>
-            <button class="viewtab" id="tab-timeline">轨迹</button>
+          <div class="viewtabs" role="tablist" aria-label="视图切换">
+            <button class="viewtab active" id="tab-chat" role="tab" aria-selected="true">对话</button>
+            <button class="viewtab" id="tab-timeline" role="tab" aria-selected="false">轨迹</button>
           </div>
-          <span class="pill" id="state-pill">就绪</span>
+          <span class="pill" id="state-pill" aria-live="polite">就绪</span>
         </header>
 
         <div class="messages" id="messages"></div>
@@ -156,7 +165,7 @@ function mountShell(): void {
               </div>
               <span class="model-chip" id="model-chip">模型加载中…</span>
               <button class="tool-btn" id="btn-speak" title="自动朗读老师反馈">🔊 自动朗读</button>
-              <button class="send" id="btn-send" title="发送 (Enter)">↑</button>
+              <button class="send" id="btn-send" title="发送 (Enter)" aria-label="发送回答">↑</button>
             </div>
           </div>
         </div>
@@ -164,12 +173,13 @@ function mountShell(): void {
     </div>
 
     <div class="modal-mask hidden" id="settings-mask">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="modal-head">
-          <h2>模型与语音</h2>
-          <button class="icon-btn" id="btn-close-settings">✕</button>
+          <h2 id="settings-title">模型设置</h2>
+          <button class="icon-btn" id="btn-close-settings" aria-label="关闭设置">✕</button>
         </div>
         <div class="modal-body">
+          <div class="form-error hidden" id="f-error" role="alert"></div>
           <label>供应商<select id="f-provider"></select></label>
           <label>打分模型 ID<input id="f-model" placeholder="deepseek-chat" /></label>
           <label>API Key（留空表示不修改）<input id="f-key" type="password" placeholder="sk-…" /></label>
@@ -186,6 +196,7 @@ function mountShell(): void {
         </div>
       </div>
     </div>
+    <div class="sr-only" id="live" aria-live="polite" aria-atomic="true"></div>
   `;
 
   const select = byId<HTMLSelectElement>('f-provider');
@@ -227,6 +238,7 @@ function renderSessions(): void {
       list.append(head);
     }
     const row = el('button', 'session-row');
+    row.title = s.topic;
     if (session?.id === s.id) row.classList.add('active');
     row.append(el('span', 'session-topic', s.topic));
     row.append(el('span', 'session-meta', clockOf(s.started_at)));
@@ -256,12 +268,11 @@ function renderHeader(): void {
   sub.replaceChildren();
 
   const parts: string[] = [];
-  if (snapshot) {
-    parts.push(`第 ${Math.max(1, snapshot.attempts)} 轮`);
+  if (session) {
+    parts.push(`第 ${snapshot?.round ?? 1} 轮`);
     parts.push(`达标线 ${thresholds().confirm} 分`);
+    if (mode === 'free') parts.push('自由对话');
   }
-  if (config) parts.push(`${config.model.provider ?? 'custom'} · ${config.model.model_id}`);
-  if (session) parts.push(session.id);
   parts.forEach((text, i) => {
     if (i > 0) sub.append(el('span', 'sep', '·'));
     sub.append(el('span', undefined, text));
@@ -271,19 +282,34 @@ function renderHeader(): void {
   const pill = byId('state-pill');
   pill.textContent = busy
     ? '处理中…'
-    : (snapshot ? (STATE_LABEL[snapshot.state] ?? snapshot.state) : '就绪');
+    : (!session ? '就绪' : (STATE_LABEL[snapshot?.state ?? 'idle'] ?? snapshot?.state ?? '就绪'));
   pill.classList.toggle('busy', busy);
   pill.classList.toggle('good', !busy && snapshot?.state === 'turn_complete');
 
   const input = byId<HTMLTextAreaElement>('input');
   input.placeholder = session ? '用英文写出你的回答…' : '输入练习话题，例如 Describe your weekend';
   input.disabled = busy;
-  byId<HTMLButtonElement>('btn-send').disabled = busy;
+  updateSendState();
+}
+
+function updateSendState(): void {
+  const input = byId<HTMLTextAreaElement>('input');
+  byId<HTMLButtonElement>('btn-send').disabled = busy || input.value.trim().length === 0;
 }
 
 function renderGoal(): void {
   const bar = byId('goal-bar');
   bar.replaceChildren();
+  const dims = config?.correction?.rubric.dimensions ?? [];
+  const dimsText = dims.map((d) => d.name).join(' / ') || '语法 / 用词地道性 / 句式多样性 / 连贯性';
+
+  if (!session) {
+    bar.append(el('span', undefined, '选定话题后开始练习'));
+    bar.append(el('span', 'sep goal-dim-sep', '·'));
+    bar.append(el('span', 'goal-dims', `评分维度 ${dimsText}`));
+    return;
+  }
+
   if (mode === 'free') {
     bar.append(el('span', undefined, '自由对话'));
     bar.append(el('span', 'sep', '·'));
@@ -291,15 +317,12 @@ function renderGoal(): void {
     return;
   }
   const t = thresholds();
-  const dims = config?.correction?.rubric.dimensions ?? [];
   bar.append(el('span', undefined, '本轮目标'));
   bar.append(el('b', undefined, '用英文作答'));
   bar.append(el('span', 'sep', '·'));
   bar.append(el('b', undefined, `≥ ${t.confirm} 分通过`));
-  bar.append(el('span', 'sep', '·'));
-  bar.append(
-    el('span', undefined, `评分维度 ${dims.map((d) => d.name).join(' / ') || '语法·地道性·句式·连贯性'}`),
-  );
+  bar.append(el('span', 'sep goal-dim-sep', '·'));
+  bar.append(el('span', 'goal-dims', `评分维度 ${dimsText}`));
   if (snapshot && snapshot.attempts > 0) {
     bar.append(el('span', 'sep', '·'));
     bar.append(el('span', undefined, `已尝试 ${snapshot.attempts}/${t.max}`));
@@ -315,6 +338,22 @@ function renderModel(): void {
   const provider = config.model.provider ?? 'custom';
   chip.textContent = `${provider} · ${config.model.model_id}`;
   chip.title = chip.textContent;
+  renderPrivacy();
+}
+
+function renderPrivacy(): void {
+  const note = byId('privacy-note');
+  if (!config) {
+    note.textContent = '本地运行 · 数据不出本机';
+    return;
+  }
+  const provider = config.model.provider ?? 'custom';
+  const base = config.model.base_url ?? '';
+  const local =
+    provider === 'ollama' ||
+    /(^|\/\/)(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(base);
+  note.textContent = local ? '本地运行 · 数据不出本机' : '云端模型 · 内容会离开本机';
+  note.title = local ? '' : `请求将发送至 ${provider} 配置的端点`;
 }
 
 function renderTimeline(): void {
@@ -421,16 +460,16 @@ function scoreCard(report: ScoreReport): HTMLElement {
 
 function addMessage(role: Role, text: string, report?: ScoreReport): HTMLElement {
   const box = byId('messages');
+  box.classList.remove('welcome-mode');
   box.querySelector('.welcome')?.remove();
 
   const row = el('div', `msg msg-${role}`);
   if (role === 'coach') row.append(el('div', 'avatar-coach', '开'));
 
   const body = el('div', 'msg-body');
-  if (report) body.append(scoreCard(report));
-
   const bubble = el('div', 'bubble', text);
-  body.append(bubble);
+  if (text || !report) body.append(bubble);
+  if (report) body.append(scoreCard(report));
   row.append(body);
 
   if (role === 'coach') {
@@ -443,7 +482,7 @@ function addMessage(role: Role, text: string, report?: ScoreReport): HTMLElement
     if (text.trim()) {
       const speak = el('button', 'act-btn', '🔊 朗读');
       speak.addEventListener('click', () => {
-        void api.speak(text).catch((e: unknown) => system(String(e)));
+        void api.speak(text).catch((e: unknown) => system(`朗读失败：${errorMessage(e)}`));
       });
       actions.append(speak);
     }
@@ -459,6 +498,7 @@ function addMessage(role: Role, text: string, report?: ScoreReport): HTMLElement
 function showWelcome(): void {
   const box = byId('messages');
   box.replaceChildren();
+  box.classList.add('welcome-mode');
   const wrap = el('div', 'welcome');
   wrap.append(el('div', 'welcome-mark', '开'));
   wrap.append(el('h2', undefined, '今天想练什么？'));
@@ -490,34 +530,169 @@ function showWelcome(): void {
 
 function system(text: string): void {
   const box = byId('messages');
+  box.classList.remove('welcome-mode');
   box.querySelector('.welcome')?.remove();
   const row = el('div', 'msg msg-system');
   row.append(el('div', 'sys', text));
   box.append(row);
   scrollBottom();
+  announce(text);
+}
+
+function announce(text: string): void {
+  const live = document.getElementById('live');
+  if (live) live.textContent = text;
+}
+
+/** 评分/对话中的行内指示，避免用户只看到右上角的小 pill。 */
+function showThinking(label: string): HTMLElement {
+  const box = byId('messages');
+  box.classList.remove('welcome-mode');
+  box.querySelector('.welcome')?.remove();
+  const row = el('div', 'msg msg-coach thinking-row');
+  row.append(el('div', 'avatar-coach', '开'));
+  const body = el('div', 'msg-body');
+  const bubble = el('div', 'bubble');
+  fillTyping(bubble, label);
+  body.append(bubble);
+  row.append(body);
+  box.append(row);
+  scrollBottom();
+  announce(label);
+  return row;
+}
+
+interface ErrorAction {
+  label: string;
+  onClick: () => void;
+}
+
+/** 可操作的行内错误卡，替代灰色的一行系统提示。 */
+function showError(title: string, message: string, actions: ErrorAction[] = []): void {
+  const box = byId('messages');
+  box.classList.remove('welcome-mode');
+  box.querySelector('.welcome')?.remove();
+  box.querySelector('.error-card')?.closest('.msg')?.remove();
+
+  const row = el('div', 'msg msg-system');
+  const card = el('div', 'error-card');
+  card.setAttribute('role', 'alert');
+  card.append(el('div', 'error-title', `⚠ ${title}`));
+  card.append(el('div', 'error-message', message));
+  if (actions.length > 0) {
+    const bar = el('div', 'error-actions');
+    for (const action of actions) {
+      const btn = el('button', 'error-btn', action.label);
+      btn.addEventListener('click', action.onClick);
+      bar.append(btn);
+    }
+    card.append(bar);
+  }
+  row.append(card);
+  box.append(row);
+  scrollBottom();
+  announce(`${title}：${message}`);
+}
+
+function clearError(): void {
+  byId('messages').querySelector('.error-card')?.closest('.msg')?.remove();
+}
+
+function errorMessage(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  const text = String(e);
+  return text.replace(/^Error:\s*/, '');
 }
 
 // --- flow ------------------------------------------------------------------
 
+function fillTyping(node: HTMLElement, label: string): void {
+  node.classList.add('typing');
+  node.setAttribute('aria-label', label);
+  for (let i = 0; i < 3; i += 1) node.append(el('span', 'typing-dot'));
+}
+
+function reportFromScore(score: ScoreRecord): ScoreReport {
+  return { dimensions: score.dimensions, total: score.total, comments: [] };
+}
+
+/** 恢复会话时按时间顺序重放完整对话与评分卡。 */
+function renderRestoredHistory(history: SessionHistory): void {
+  const box = byId('messages');
+  box.replaceChildren();
+  box.classList.remove('welcome-mode');
+  const ordinalOf = new Map(history.turns.map((t) => [t.id, t.ordinal]));
+
+  type Item = { ts: number; order: number; render: () => void };
+  const items: Item[] = [];
+
+  for (const msg of history.messages) {
+    items.push({
+      ts: msg.created_at,
+      order: msg.role === 'user' ? 0 : 2,
+      render: () => addMessage(msg.role === 'user' ? 'user' : 'coach', msg.content),
+    });
+  }
+  for (const score of history.scores) {
+    items.push({
+      ts: score.created_at,
+      order: 1,
+      render: () =>
+        addMessage(
+          'coach',
+          `第 ${ordinalOf.get(score.turn_id) ?? 1} 轮 · 第 ${score.attempt} 次评分`,
+          reportFromScore(score),
+        ),
+    });
+  }
+
+  items.sort((a, b) => a.ts - b.ts || a.order - b.order);
+  for (const item of items) item.render();
+
+  if (items.length === 0) {
+    box.append(el('div', 'restore-empty', '这个会话还没有消息记录，直接开始作答吧。'));
+  }
+}
+
 async function openSession(s: Session): Promise<void> {
   if (busy) return;
+  busy = true;
+  renderHeader();
   try {
     session = s;
     chatHistory = [];
     localStorage.setItem(ACTIVE_KEY, s.id);
     snapshot = await api.restoreSession(s.id);
-    showWelcome();
+
+    let history: SessionHistory | null = null;
+    try {
+      history = await api.sessionHistory(s.id);
+    } catch {
+      history = null;
+    }
+    if (history) {
+      renderRestoredHistory(history);
+      chatHistory = history.messages
+        .filter((m: MessageRecord) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => ({ role: m.role, content: m.content }));
+    } else {
+      showWelcome();
+      if (snapshot.last_report) {
+        addMessage('coach', '上一轮的打分结果：', snapshot.last_report);
+      }
+    }
+
     renderSessions();
     renderHeader();
     renderGoal();
-    system(`已恢复会话「${s.topic}」`);
-    if (snapshot.last_report) {
-      addMessage('coach', '上一轮的打分结果：', snapshot.last_report);
-    }
-    system(`当前状态：${STATE_LABEL[snapshot.state] ?? snapshot.state}`);
     renderTimeline();
+    system(`已恢复会话「${s.topic}」，第 ${snapshot.round} 轮`);
   } catch (e) {
-    system(`恢复会话失败：${String(e)}`);
+    system(`恢复会话失败：${errorMessage(e)}`);
+  } finally {
+    busy = false;
+    renderHeader();
+    updateSendState();
   }
 }
 
@@ -532,26 +707,207 @@ async function newSession(): Promise<void> {
   renderHeader();
   renderGoal();
   renderTimeline();
+  updateSendState();
   byId<HTMLTextAreaElement>('input').focus();
 }
 
-async function streamCoachReply(prompt: string): Promise<string> {
-  chatHistory.push({ role: 'user', content: prompt });
+async function streamCoachReply(
+  prompt: string,
+  opts: { pushUser?: boolean } = {},
+): Promise<string> {
+  const { pushUser = true } = opts;
+  if (pushUser) chatHistory.push({ role: 'user', content: prompt });
   const target = addMessage('coach', '');
+  fillTyping(target, '老师正在回复…');
   streamTarget = target;
   let full = '';
   try {
     full = await api.chat(chatHistory);
+  } catch (e) {
+    target.closest('.msg')?.remove();
+    throw e;
   } finally {
     streamTarget = null;
   }
-  const text = target.textContent ?? full;
-  if (!text && full) target.textContent = full;
+  const streamed = target.textContent ?? '';
+  const text = full || streamed;
+  target.classList.remove('typing');
+  target.replaceChildren();
+  target.textContent = text;
   chatHistory.push({ role: 'assistant', content: text });
+  if (text.trim()) {
+    // 先落库再返回，保证下一轮创建前回复已经归属当前轮次。
+    await api.recordMessage('assistant', text).catch(() => undefined);
+  }
   if (autoSpeak && text.trim()) {
     void api.speak(text).catch(() => undefined);
   }
+  if (text.trim()) announce(text);
   return text;
+}
+
+async function restartRound(seedText = ''): Promise<void> {
+  if (busy) return;
+  busy = true;
+  renderHeader();
+  try {
+    snapshot = await api.reset();
+    clearError();
+    if (seedText) {
+      const input = byId<HTMLTextAreaElement>('input');
+      input.value = seedText;
+      input.focus();
+    }
+    system('已重新开始本轮，请重新作答。');
+    renderHeader();
+    renderGoal();
+    renderTimeline();
+  } catch (e) {
+    showError('重新开始失败', errorMessage(e), [{ label: '打开设置', onClick: openSettings }]);
+  } finally {
+    busy = false;
+    renderHeader();
+    updateSendState();
+  }
+}
+
+async function continueTurn(): Promise<void> {
+  if (busy) return;
+  busy = true;
+  renderHeader();
+  try {
+    snapshot = await api.nextTurn();
+    clearError();
+    system('本轮完成，已进入下一轮。');
+    renderHeader();
+    renderGoal();
+    renderTimeline();
+  } catch (e) {
+    showError('进入下一轮失败', errorMessage(e), [
+      { label: '重试', onClick: () => void continueTurn() },
+    ]);
+  } finally {
+    busy = false;
+    renderHeader();
+    updateSendState();
+  }
+}
+
+async function runFreeChat(text: string, opts: { appendUser?: boolean } = {}): Promise<void> {
+  if (!session || busy) return;
+  const { appendUser = true } = opts;
+  clearError();
+  busy = true;
+  renderHeader();
+  if (appendUser) {
+    addMessage('user', text);
+    await api.recordMessage('user', text).catch(() => undefined);
+  }
+  try {
+    await streamCoachReply(text, { pushUser: appendUser });
+  } catch (e) {
+    showError('对话失败', errorMessage(e), [
+      {
+        label: '重试',
+        onClick: () => {
+          clearError();
+          void runFreeChat(text, { appendUser: false });
+        },
+      },
+      { label: '打开设置', onClick: openSettings },
+    ]);
+  } finally {
+    busy = false;
+    renderHeader();
+    updateSendState();
+  }
+}
+
+async function runScore(text: string, opts: { appendUser?: boolean } = {}): Promise<void> {
+  if (!session || busy) return;
+  const { appendUser = true } = opts;
+  const topic = session.topic;
+  clearError();
+  busy = true;
+  renderHeader();
+  updateSendState();
+  if (appendUser) addMessage('user', text);
+  const thinking = showThinking('正在评分…');
+
+  let scored: MachineSnapshot;
+  try {
+    await api.submit();
+    scored = await api.score(topic, text);
+  } catch (e) {
+    thinking.remove();
+    try {
+      snapshot = await api.cancelSubmit();
+    } catch {
+      try {
+        snapshot = await api.snapshot();
+      } catch {
+        // 保持原快照，至少让 UI 可继续操作。
+      }
+    }
+    busy = false;
+    renderHeader();
+    renderGoal();
+    updateSendState();
+    const actions: ErrorAction[] = [];
+    if (!(e instanceof ApiError) || e.retryable) {
+      actions.push({
+        label: '重试评分',
+        onClick: () => {
+          clearError();
+          void runScore(text, { appendUser: false });
+        },
+      });
+    }
+    actions.push({ label: '重新开始本轮', onClick: () => void restartRound(text) });
+    actions.push({ label: '打开设置', onClick: openSettings });
+    showError('评分失败', errorMessage(e), actions);
+    return;
+  }
+
+  thinking.remove();
+  snapshot = scored;
+  if (scored.last_report) addMessage('coach', '', scored.last_report);
+  renderHeader();
+  renderGoal();
+  renderTimeline();
+  const total = scored.last_report?.total;
+  announce(
+    total != null
+      ? `评分完成：${total} 分，${STATE_LABEL[scored.state] ?? scored.state}`
+      : `评分完成：${STATE_LABEL[scored.state] ?? scored.state}`,
+  );
+
+  if (scored.state === 'turn_complete') {
+    try {
+      await streamCoachReply(`话题：${topic}\n我的回答：${text}`);
+      snapshot = await api.nextTurn();
+      system('本轮完成，已进入下一轮。');
+      renderHeader();
+      renderGoal();
+      renderTimeline();
+    } catch (e) {
+      showError('评分已完成，但收尾失败', errorMessage(e), [
+        { label: '继续下一轮', onClick: () => void continueTurn() },
+      ]);
+    }
+  } else if (scored.state === 'needs_correction') {
+    system(`还需要修改（${scored.attempts}/${scored.max_attempts} 次），请改进后重新发送。`);
+  }
+
+  try {
+    sessions = await api.listSessions(50);
+    renderSessions();
+  } catch {
+    // 列表刷新失败不影响本轮结果。
+  }
+  busy = false;
+  renderHeader();
+  updateSendState();
 }
 
 async function send(): Promise<void> {
@@ -560,88 +916,55 @@ async function send(): Promise<void> {
   if (!text || busy) return;
   input.value = '';
   input.style.height = 'auto';
+  updateSendState();
 
   if (!session) {
+    busy = true;
+    renderHeader();
     try {
       const created = await api.startSession(text);
       session = created;
       sessions.unshift(created);
       localStorage.setItem(ACTIVE_KEY, created.id);
+      snapshot = await api.snapshot();
+      const intro = `话题已设定：「${text}」。\n请用英文回答，我会从语法、用词地道性、句式多样性和连贯性四个维度打分。`;
+      addMessage('user', text);
+      addMessage('coach', intro);
+      chatHistory = [
+        { role: 'user', content: `话题：${text}` },
+        { role: 'assistant', content: intro },
+      ];
+      await api.recordMessage('assistant', intro).catch(() => undefined);
       renderSessions();
       renderHeader();
       renderGoal();
-      addMessage('user', text);
-      addMessage(
-        'coach',
-        `话题已设定：「${text}」。\n请用英文回答，我会从语法、用词地道性、句式多样性和连贯性四个维度打分。`,
-      );
-      chatHistory = [
-        { role: 'user', content: `话题：${text}` },
-        {
-          role: 'assistant',
-          content: `话题已设定：「${text}」。请用英文回答，我会从语法、用词地道性、句式多样性和连贯性四个维度打分。`,
-        },
-      ];
+      announce(`会话已开始：${text}`);
     } catch (e) {
-      system(`创建会话失败：${String(e)}`);
-    }
-    return;
-  }
-
-  const topic = session.topic;
-
-  // 自由对话：只聊天，不推进状态机、不打分。
-  if (mode === 'free') {
-    busy = true;
-    renderHeader();
-    addMessage('user', text);
-    try {
-      await streamCoachReply(text);
-    } catch (e) {
-      system(`对话失败：${String(e)}`);
+      input.value = text;
+      updateSendState();
+      showError('创建会话失败', errorMessage(e), [{ label: '打开设置', onClick: openSettings }]);
     } finally {
       busy = false;
       renderHeader();
+      updateSendState();
     }
     return;
   }
 
-  busy = true;
-  renderHeader();
-  addMessage('user', text);
-
-  try {
-    await api.submit();
-    const scored = await api.score(topic, text);
-    snapshot = scored;
-    if (scored.last_report) {
-      addMessage('coach', '', scored.last_report);
-    }
-    renderHeader();
-    renderGoal();
-
-    if (scored.state === 'turn_complete') {
-      await streamCoachReply(`话题：${topic}\n我的回答：${text}`);
-      await api.nextTurn();
-      snapshot = await api.snapshot();
-      system('本轮完成，已进入下一轮。');
-    } else if (scored.state === 'needs_correction') {
-      system(`还需要修改（${scored.attempts}/${scored.max_attempts} 次），请改进后重新发送。`);
-    }
-
-    sessions = await api.listSessions(50);
-    renderSessions();
-    renderTimeline();
-  } catch (e) {
-    system(`处理失败：${String(e)}`);
-    streamTarget = null;
-  } finally {
-    busy = false;
-    renderHeader();
+  if (mode === 'free') {
+    await runFreeChat(text);
+    return;
   }
+  await runScore(text);
 }
 
 // --- settings --------------------------------------------------------------
+
+function setFormError(text: string): void {
+  const node = byId('f-error');
+  node.textContent = text;
+  node.classList.toggle('hidden', !text);
+}
 
 function openSettings(): void {
   byId<HTMLSelectElement>('f-provider').value = config?.model.provider ?? 'custom';
@@ -651,18 +974,21 @@ function openSettings(): void {
   byId<HTMLInputElement>('f-temp').value = String(config?.model.temperature ?? 0.3);
   byId<HTMLInputElement>('f-chat-model').value = config?.model.chat?.model_id ?? '';
   byId<HTMLInputElement>('f-chat-temp').value = '';
+  setFormError('');
   byId('settings-mask').classList.remove('hidden');
+  byId<HTMLInputElement>('f-model').focus();
 }
 
 function closeSettings(): void {
   byId('settings-mask').classList.add('hidden');
+  setFormError('');
 }
 
 async function saveSettings(): Promise<void> {
   const provider = byId<HTMLSelectElement>('f-provider').value as ProviderId;
   const modelId = byId<HTMLInputElement>('f-model').value.trim();
   if (!modelId) {
-    system('请填写打分模型 ID');
+    setFormError('请填写打分模型 ID');
     return;
   }
   const num = (id: string): number | null => {
@@ -686,9 +1012,10 @@ async function saveSettings(): Promise<void> {
     closeSettings();
     renderModel();
     renderGoal();
+    renderHeader();
     system('模型配置已更新并保存');
   } catch (e) {
-    system(`保存配置失败：${String(e)}`);
+    setFormError(errorMessage(e));
   }
 }
 
@@ -699,6 +1026,8 @@ function switchView(next: View): void {
   byId('timeline').classList.toggle('hidden', next !== 'timeline');
   byId('tab-chat').classList.toggle('active', next === 'chat');
   byId('tab-timeline').classList.toggle('active', next === 'timeline');
+  byId('tab-chat').setAttribute('aria-selected', String(next === 'chat'));
+  byId('tab-timeline').setAttribute('aria-selected', String(next === 'timeline'));
   byId('nav-chat').classList.toggle('active', next === 'chat');
   byId('nav-timeline').classList.toggle('active', next === 'timeline');
   if (next === 'timeline') renderTimeline();
@@ -708,12 +1037,26 @@ function setMode(next: Mode): void {
   mode = next;
   byId('mode-coach').classList.toggle('active', next === 'coach');
   byId('mode-free').classList.toggle('active', next === 'free');
+  byId('mode-coach').setAttribute('aria-pressed', String(next === 'coach'));
+  byId('mode-free').setAttribute('aria-pressed', String(next === 'free'));
   renderGoal();
+  renderHeader();
+}
+
+function setCollapsed(next: boolean): void {
+  collapsed = next;
+  document.querySelector('.shell')?.classList.toggle('collapsed', next);
+  const btn = byId('btn-collapse');
+  btn.textContent = next ? '▥' : '▤';
+  btn.title = next ? '展开侧栏' : '收起侧栏';
+  btn.setAttribute('aria-label', btn.title);
+  btn.setAttribute('aria-expanded', String(!next));
+  localStorage.setItem('opensay.sidebarCollapsed', next ? '1' : '0');
 }
 
 function showTemplates(): void {
   const bar = byId('goal-bar');
-  const existing = bar.querySelector('.template-row');
+  const existing = document.querySelector('.template-row');
   if (existing) {
     existing.remove();
     return;
@@ -722,8 +1065,10 @@ function showTemplates(): void {
   for (const topic of TEMPLATES) {
     const chip = el('button', 'chip', topic);
     chip.addEventListener('click', () => {
-      byId<HTMLTextAreaElement>('input').value = topic;
-      byId<HTMLTextAreaElement>('input').focus();
+      const input = byId<HTMLTextAreaElement>('input');
+      input.value = topic;
+      input.focus();
+      updateSendState();
     });
     row.append(chip);
   }
@@ -732,7 +1077,14 @@ function showTemplates(): void {
 
 async function boot(): Promise<void> {
   mountShell();
+  setCollapsed(localStorage.getItem('opensay.sidebarCollapsed') === '1');
+  autoSpeak = localStorage.getItem('opensay.autoSpeak') === '1';
+  byId('btn-speak').classList.toggle('on', autoSpeak);
+  byId('btn-speak').setAttribute('aria-pressed', String(autoSpeak));
+  byId('mode-coach').setAttribute('aria-pressed', 'true');
+  byId('mode-free').setAttribute('aria-pressed', 'false');
 
+  byId('btn-collapse').addEventListener('click', () => setCollapsed(!collapsed));
   byId('btn-send').addEventListener('click', () => void send());
   byId('btn-new').addEventListener('click', () => void newSession());
   byId('btn-settings-foot').addEventListener('click', openSettings);
@@ -754,6 +1106,8 @@ async function boot(): Promise<void> {
   byId('btn-speak').addEventListener('click', () => {
     autoSpeak = !autoSpeak;
     byId('btn-speak').classList.toggle('on', autoSpeak);
+    byId('btn-speak').setAttribute('aria-pressed', String(autoSpeak));
+    localStorage.setItem('opensay.autoSpeak', autoSpeak ? '1' : '0');
   });
 
   const input = byId<HTMLTextAreaElement>('input');
@@ -766,9 +1120,30 @@ async function boot(): Promise<void> {
   input.addEventListener('input', () => {
     input.style.height = 'auto';
     input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+    updateSendState();
   });
 
   document.addEventListener('keydown', (e) => {
+    const mask = byId('settings-mask');
+    const settingsOpen = !mask.classList.contains('hidden');
+    if (settingsOpen && e.key === 'Escape') {
+      closeSettings();
+      return;
+    }
+    if (settingsOpen && e.key === 'Tab') {
+      const nodes = Array.from(
+        mask.querySelectorAll<HTMLElement>('select, input, button'),
+      ).filter((node) => !node.hasAttribute('disabled') && node.offsetParent !== null);
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
+      }
+    }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 't') {
       e.preventDefault();
       void newSession();
@@ -779,6 +1154,10 @@ async function boot(): Promise<void> {
     const tts = createBrowserTts();
     void onToken((delta) => {
       if (streamTarget) {
+        if (streamTarget.classList.contains('typing')) {
+          streamTarget.classList.remove('typing');
+          streamTarget.replaceChildren();
+        }
         streamTarget.textContent = (streamTarget.textContent ?? '') + delta;
         scrollBottom();
       }
@@ -801,14 +1180,14 @@ async function boot(): Promise<void> {
     renderGoal();
   } catch (e) {
     renderModel();
-    system(`配置加载失败：${String(e)}`);
+    system(`配置加载失败：${errorMessage(e)}`);
   }
 
   try {
     sessions = await api.listSessions(50);
     renderSessions();
   } catch (e) {
-    system(`会话列表加载失败：${String(e)}`);
+    system(`会话列表加载失败：${errorMessage(e)}`);
   }
 
   const activeId = localStorage.getItem(ACTIVE_KEY);
@@ -826,6 +1205,7 @@ async function boot(): Promise<void> {
   }
   renderHeader();
   renderGoal();
+  updateSendState();
   input.focus();
 }
 
