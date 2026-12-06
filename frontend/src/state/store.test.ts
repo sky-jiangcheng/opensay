@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { thresholds } from './store';
+import { isSnapshot, thresholds } from './store';
 import type { Config } from '../types/config';
+import type { MachineSnapshot } from '../types/desktop';
 
 /** 造一份只关心阈值的配置；其余字段与阈值读取无关。 */
 function configWith(confirm: number, auto: number, max: number): Config {
@@ -40,5 +41,46 @@ describe('thresholds', () => {
     expect(fallback.confirm).toBe(85);
     expect(fallback.auto).toBe(90);
     expect(fallback.max).toBe(3);
+  });
+});
+
+/**
+ * 快照校验。
+ *
+ * 这条守卫挡住的是一类真实的卡死：IPC 回传 null 或结构不对的值时，
+ * 下一行读 `last_report` 会抛未捕获异常，整个回合静默停住。
+ */
+describe('isSnapshot', () => {
+  function snapshot(): MachineSnapshot {
+    return {
+      state: 'needs_correction',
+      round: 1,
+      prompt: 'hello',
+      attempts: 1,
+      max_attempts: 3,
+      attempts_remaining: 2,
+      last_report: null,
+      history: [],
+    };
+  }
+
+  it('正常快照通过校验', () => {
+    expect(isSnapshot(snapshot())).toBe(true);
+  });
+
+  it('null 与 undefined 不通过', () => {
+    expect(isSnapshot(null)).toBe(false);
+    expect(isSnapshot(undefined)).toBe(false);
+  });
+
+  it('非对象不通过', () => {
+    expect(isSnapshot(42)).toBe(false);
+    expect(isSnapshot('state')).toBe(false);
+  });
+
+  it('结构不对不通过', () => {
+    expect(isSnapshot({})).toBe(false);
+    expect(isSnapshot({ state: 'idle' })).toBe(false);
+    expect(isSnapshot({ state: 'idle', history: 'nope' })).toBe(false);
   });
 });

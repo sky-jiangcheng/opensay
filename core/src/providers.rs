@@ -222,6 +222,35 @@ pub fn lookup_str(id: &str) -> Option<&'static ProviderSpec> {
     ProviderId::parse(id).and_then(lookup)
 }
 
+/// 供桌面端渲染供应商下拉的只读视图。
+///
+/// 后端注册表是唯一事实来源：展示名、默认端点、是否要 key、注意事项都从这里下发，
+/// 前端不再自带一份会过期的副本。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderInfo {
+    pub id: String,
+    pub display_name: String,
+    pub base_url: Option<String>,
+    pub api_key_required: bool,
+    pub supports_streaming: bool,
+    pub note: String,
+}
+
+/// 把注册表导出成前端可用的列表。
+pub fn provider_infos() -> Vec<ProviderInfo> {
+    registry()
+        .iter()
+        .map(|spec| ProviderInfo {
+            id: spec.id.as_str().to_string(),
+            display_name: spec.display_name.to_string(),
+            base_url: spec.base_url.map(str::to_string),
+            api_key_required: spec.api_key_required,
+            supports_streaming: spec.supports_streaming,
+            note: spec.note.to_string(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

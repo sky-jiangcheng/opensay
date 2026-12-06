@@ -8,8 +8,8 @@ import { el, byId, downloadFile, scrollBottom } from '../lib/dom';
 import { clockOf, isSameDay, monthDayLabel } from '../lib/format';
 import { authoritativeVerdict } from '../lib/verdict';
 import { setIcon } from '../icons';
-import { store } from '../state/store';
-import type { Session, SessionExport, SessionSort } from '../types/desktop';
+import { isSnapshot, store } from '../state/store';
+import type { MessageRecord, Session, SessionExport, SessionSort } from '../types/desktop';
 import {
   addMessage,
   announce,
@@ -19,9 +19,11 @@ import {
   showWelcome,
   system,
 } from './messages';
-import { renderGoal, renderHeader, updateSendState } from './shell';
+import { renderGoal, renderHeader, updateSendState, applyMode } from './shell';
 import { attachScore } from './score';
 import { renderTimeline } from './timeline';
+import { openReview } from './review';
+import type { Mode } from '../lib/types';
 
 export const ACTIVE_KEY = 'opensay.activeSession';
 export const SORT_KEY = 'opensay.sessionSort';
@@ -102,6 +104,10 @@ function sessionRow(s: Session): HTMLElement {
 
   const main = el('button', 'session-main');
   main.title = s.topic;
+  // 陪练与自由对话是两段对话，徽标让它们在列表里一眼分得开。
+  const badge = el('span', `session-mode session-mode--${s.mode ?? 'coach'}`);
+  badge.textContent = t(s.mode === 'free' ? 'mode.free' : 'mode.coach');
+  main.append(badge);
   main.append(el('span', 'session-topic', s.topic));
   main.append(el('span', 'session-meta', clockOf(s.started_at)));
   main.addEventListener('click', () => void openSession(s));
@@ -149,6 +155,7 @@ function sessionActions(s: Session): HTMLElement {
   });
 
   menu.append(item(s.pinned ? t('session.unpin') : t('session.pin'), () => void togglePin(s)));
+  menu.append(item(t('session.review'), () => void openReview(s)));
   menu.append(item(t('session.rename'), () => startRename(s)));
   menu.append(item(t('session.exportMarkdown'), () => void exportSession(s, 'markdown')));
   menu.append(item(t('session.exportJson'), () => void exportSession(s, 'json')));
@@ -293,6 +300,8 @@ export async function openSession(s: Session): Promise<void> {
     store.chatHistory = [];
     store.lastAnswerRow = null;
     localStorage.setItem(ACTIVE_KEY, s.id);
+    // 会话自带模式：点开一段自由对话，界面就该切到自由对话。
+    applyMode((s.mode ?? 'coach') as Mode);
     store.snapshot = await api.restoreSession(s.id);
 
     let history = null;
@@ -304,15 +313,22 @@ export async function openSession(s: Session): Promise<void> {
     if (history) {
       renderRestoredHistory(history);
       store.chatHistory = history.messages
-        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        // 只把用户与对方的英文回复放回上下文：
+        // 中文提示（小译）是插在旁边的话，不进英语对话。
+        .filter(
+          (m): m is MessageRecord & { role: 'user' | 'assistant' } =>
+            m.role === 'user' || m.role === 'assistant',
+        )
         .map((m) => ({ role: m.role, content: m.content }));
     } else {
       showWelcome();
-      if (store.snapshot.last_report) {
+      // 快照可能为空（后端没给或命令失败），这时就没有上一轮可以补展示。
+      const snapshot = store.snapshot;
+      if (snapshot && isSnapshot(snapshot) && snapshot.last_report) {
         const bubble = addMessage('user', t('walk.prevAnswer'));
         // 历史消息不可用，但状态机快照里仍有后端给出的判定，照样展示。
-        attachScore(bubble.closest<HTMLElement>('.msg'), store.snapshot.last_report, {
-          verdict: authoritativeVerdict(store.snapshot),
+        attachScore(bubble.closest<HTMLElement>('.msg'), snapshot.last_report, {
+          verdict: authoritativeVerdict(snapshot),
         });
       }
     }
@@ -321,9 +337,14 @@ export async function openSession(s: Session): Promise<void> {
     renderHeader();
     renderGoal();
     renderTimeline();
-    system(t('restore.done', { topic: s.topic, round: store.snapshot.round }));
-    if (store.mode !== 'free' && store.snapshot.state !== 'turn_complete') {
-      const prompt = store.snapshot.prompt.trim() || s.topic.trim();
+    const restored = store.snapshot;
+    if (!restored || !isSnapshot(restored)) {
+      system(t('restore.failed', { msg: t('restore.noSnapshot') }));
+      return;
+    }
+    system(t('restore.done', { topic: s.topic, round: restored.round }));
+    if (store.mode !== 'free' && restored.state !== 'turn_complete') {
+      const prompt = restored.prompt.trim() || s.topic.trim();
       if (prompt) currentPromptCard(prompt);
     }
     scrollBottom();

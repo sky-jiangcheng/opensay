@@ -2,16 +2,21 @@
  * 静态外壳：DOM 骨架模板 + 顶栏/目标条的渲染。
  * 只负责呈现，不含业务规则。
  */
-import { FAMILY_MEMBERS, familyMemberHtml, mascotImg } from '../mascots';
-import { desktopReady, appVersion, APP_VERSION } from '../bridge';
+import { desktopReady } from '../bridge';
 import { el, byId } from '../lib/dom';
-import { dimensionLabel, providerLabel, PROVIDERS, stateLabel } from '../lib/labels';
+import { dimensionLabel, providerLabel, stateLabel } from '../lib/labels';
+import { clampSideWidth, parseSideWidth, SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN } from '../lib/sidebar';
 import { thresholds, store } from '../state/store';
 import { t } from '../i18n';
 import { icon, setIcon } from '../icons';
-import type { Theme } from '../lib/types';
+import type { Mode, Theme } from '../lib/types';
+import { profileBlock, renderAwards } from './family';
+import { coachLabel } from './roles';
 
 export const THEME_KEY = 'opensay.theme';
+
+/** 侧栏宽度的存储键。 */
+export const SIDE_WIDTH_KEY = 'opensay.sidebarWidth';
 
 const systemThemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -42,8 +47,12 @@ export function applyTheme(): void {
     btn.title = t('theme.label', { label: t(`theme.${store.theme}`) }) + suffix;
     btn.setAttribute('aria-label', t('theme.clickToSwitch', { title: btn.title }));
   }
-  const select = document.getElementById('f-theme') as HTMLSelectElement | null;
-  if (select) select.value = store.theme;
+  // 设置页的主题是分段控件，不是下拉：同步高亮当前项。
+  for (const item of document.querySelectorAll<HTMLElement>('#f-theme .segmented-item')) {
+    const on = item.dataset.value === store.theme;
+    item.classList.toggle('active', on);
+    item.setAttribute('aria-checked', String(on));
+  }
 }
 
 export function setTheme(next: Theme): void {
@@ -66,32 +75,141 @@ export function setToolsOpen(open: boolean): void {
   btn.setAttribute('aria-expanded', String(open));
 }
 
-/** 折叠 / 展开侧栏，并记住用户的选择。 */
+/**
+ * 折叠 / 展开侧栏，并记住用户的选择。
+ *
+ * 折叠就是**整个藏起来**，不留图标窄条：窄条里那几个图标既点不准，
+ * 又和标题栏的按钮重复。收起后想回来，点标题栏交通灯右边那颗按钮即可。
+ */
 export function setCollapsed(next: boolean): void {
   store.collapsed = next;
   document.querySelector('.shell')?.classList.toggle('collapsed', next);
   const btn = byId('btn-collapse');
-  const mark = btn.querySelector('.brand-mark');
-  if (mark) mark.innerHTML = mascotImg('kou-avatar', 'brand-mark-img');
+  setIcon(btn, next ? 'panel-right' : 'panel');
   btn.title = next ? t('side.expand') : t('side.collapse');
   btn.setAttribute('aria-label', btn.title);
   btn.setAttribute('aria-expanded', String(!next));
   localStorage.setItem('opensay.sidebarCollapsed', next ? '1' : '0');
 }
 
+/**
+ * 用户拖出来的侧栏宽度偏好。
+ *
+ * 它只是「偏好」，实际宽度还要再过一道**视口上限**（`--side-cap`）：
+ * 窄屏时上限由 CSS 断点压低，所以用户拖过的宽度不会把主区挤没。
+ */
+let sideWidthPref = SIDE_WIDTH_DEFAULT;
+
+/** 读取保存过的侧栏宽度；没有或越界就回落到默认值。 */
+export function loadSideWidth(): number {
+  sideWidthPref = parseSideWidth(localStorage.getItem(SIDE_WIDTH_KEY));
+  applySideWidth();
+  return sideWidthPref;
+}
+
+/** 把宽度夹到可用范围内：拖得太狠不能把界面拖崩。 */
+export { clampSideWidth } from '../lib/sidebar';
+
+/** 当前窗口宽度下侧栏的上限（由 CSS 断点决定）。 */
+function sideCap(): number {
+  const sidebar = document.querySelector('.sidebar') as HTMLElement | null;
+  if (!sidebar) return SIDE_WIDTH_MAX;
+  const raw = Number.parseFloat(getComputedStyle(sidebar).getPropertyValue('--side-cap'));
+  return Number.isFinite(raw) && raw > 0 ? raw : SIDE_WIDTH_MAX;
+}
+
+/** 把偏好落到实际宽度：偏好与视口上限取小。 */
+function applySideWidth(): void {
+  const shell = document.querySelector('.shell') as HTMLElement | null;
+  if (!shell) return;
+  const effective = Math.round(Math.min(sideWidthPref, sideCap()));
+  shell.style.setProperty('--side-w', `${effective}px`);
+}
+
+/** 应用侧栏宽度：写到 CSS 变量上，主区自己让位。 */
+export function setSideWidth(width: number, persist = true): void {
+  sideWidthPref = clampSideWidth(width);
+  if (persist) localStorage.setItem(SIDE_WIDTH_KEY, String(sideWidthPref));
+  applySideWidth();
+}
+
+/**
+ * 拖动侧栏边缘改宽度。
+ *
+ * 限位有两道：用户偏好夹在 [220, 440]，实际宽度再受视口上限约束——
+ * 窗口窄的时候侧栏不会把主区挤没，界面不会崩。
+ * 键盘方向键也能调，不给鼠标用的人留死角。
+ */
+export function bindSideResize(): void {
+  const handle = byId('side-resize');
+  const sidebar = document.querySelector('.sidebar') as HTMLElement | null;
+  if (!handle || !sidebar) return;
+
+  let startX = 0;
+  let startWidth = 264;
+  let dragging = false;
+
+  const currentWidth = (): number => sidebar.getBoundingClientRect().width;
+
+  handle.addEventListener('pointerdown', (event) => {
+    dragging = true;
+    startX = event.clientX;
+    startWidth = currentWidth();
+    handle.classList.add('dragging');
+    handle.setPointerCapture(event.pointerId);
+    document.body.classList.add('resizing');
+    event.preventDefault();
+  });
+
+  handle.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    const limit = sideCap();
+    const lower = Math.min(SIDE_WIDTH_MIN, limit);
+    const next = Math.min(limit, Math.max(lower, startWidth + (event.clientX - startX)));
+    const shell = document.querySelector('.shell') as HTMLElement | null;
+    shell?.style.setProperty('--side-w', `${Math.round(next)}px`);
+  });
+
+  const stop = (event: PointerEvent): void => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove('dragging');
+    document.body.classList.remove('resizing');
+    if (handle.hasPointerCapture(event.pointerId)) {
+      handle.releasePointerCapture(event.pointerId);
+    }
+    setSideWidth(currentWidth());
+  };
+  handle.addEventListener('pointerup', stop);
+  handle.addEventListener('pointercancel', stop);
+
+  handle.addEventListener('keydown', (event) => {
+    const step = event.shiftKey ? 32 : 8;
+    if (event.key === 'ArrowLeft') {
+      setSideWidth(currentWidth() - step);
+      event.preventDefault();
+    } else if (event.key === 'ArrowRight') {
+      setSideWidth(currentWidth() + step);
+      event.preventDefault();
+    }
+  });
+
+  // 窗口变了，视口上限也变了：重新算一次实际宽度。
+  window.addEventListener('resize', () => applySideWidth());
+}
 
 export function mountShell(): void {
   byId('app').innerHTML = `
     <div class="shell">
-      <aside class="sidebar">
-        <button class="brand-toggle" id="btn-collapse" data-i18n-title="side.collapse" data-i18n-aria-label="side.collapse" aria-expanded="true">
-          <span class="brand-mark">${mascotImg('kou-avatar', 'brand-mark-img')}</span>
-          <span class="brand-copy">
-            <span class="brand-name">OpenSay</span>
-            <span class="brand-ver">v${APP_VERSION}</span>
-          </span>
+      <header class="titlebar" data-tauri-drag-region="deep">
+        <button class="tb-btn" id="btn-collapse" type="button" data-i18n-title="side.collapse" data-i18n-aria-label="side.collapse" aria-expanded="true">
+          ${icon('panel')}
         </button>
+        <span class="tb-title" data-i18n="app.title">开口 OpenSay</span>
+      </header>
 
+      <div class="shell-body">
+      <aside class="sidebar">
         <button class="new-chat" id="btn-new" data-i18n-title="nav.newTitle" data-i18n-aria-label="nav.new">
           ${icon('plus')}
           <span class="new-label" data-i18n="nav.newLabel">新对话</span>
@@ -104,6 +222,8 @@ export function mountShell(): void {
           <button class="nav-item" id="nav-mistakes" data-i18n-title="nav.mistakes" data-i18n-aria-label="nav.mistakes">${icon('book')}<span class="nav-label" data-i18n="nav.mistakes">错题本</span></button>
           <button class="nav-item" id="nav-progress" data-i18n-title="nav.progress" data-i18n-aria-label="nav.progress">${icon('chart')}<span class="nav-label" data-i18n="nav.progress">长期进步</span></button>
         </nav>
+
+        <div id="assessment" class="assessment hidden"></div>
 
         <div class="side-section-title" data-i18n="side.history">会话</div>
         <div class="side-tools">
@@ -128,13 +248,14 @@ export function mountShell(): void {
         <div class="side-scroll" id="session-list"></div>
 
         <div class="side-foot">
-          <div class="avatar-me" aria-hidden="true">${icon('user')}</div>
-          <div class="me-info">
-            <div class="me-name" data-i18n="side.meName">练习者</div>
+          <div class="side-foot-body">
+            <div id="side-profile"></div>
             <div class="me-sub" id="privacy-note" data-i18n="privacy.local">本地运行 · 数据不出本机</div>
           </div>
           <button class="side-btn settings-btn" id="nav-settings" data-i18n-title="nav.settings" data-i18n-aria-label="nav.settings">${icon('settings')}</button>
         </div>
+
+        <div class="side-resize" id="side-resize" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-aria-label="side.resize" data-i18n-title="side.resize"></div>
       </aside>
 
       <main class="main">
@@ -147,6 +268,7 @@ export function mountShell(): void {
             <button class="viewtab active" id="tab-chat" role="tab" aria-selected="true">${icon('chat')}<span data-i18n="view.chat">对话</span></button>
             <button class="viewtab" id="tab-timeline" role="tab" aria-selected="false">${icon('history')}<span data-i18n="view.trail">轨迹</span></button>
           </div>
+          <button class="theme-btn" id="btn-dict" type="button" data-i18n-title="dict.open" data-i18n-aria-label="dict.open">${icon('book')}</button>
           <button class="theme-btn" id="btn-theme" type="button" data-i18n-title="theme.initial" data-i18n-aria-label="theme.toggleLabel">${icon('moon')}</button>
           <span class="pill" id="state-pill" aria-live="polite" data-i18n="state.ready">就绪</span>
         </header>
@@ -176,159 +298,99 @@ export function mountShell(): void {
           </div>
         </div>
       </main>
-    </div>
 
-    <div class="modal-mask hidden" id="settings-mask">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-        <div class="modal-head">
-          <h2 id="settings-title" data-i18n="settings.title">设置</h2>
-          <button class="icon-btn" id="btn-close-settings" data-i18n-aria-label="settings.close">${icon('close')}</button>
-        </div>
-        <div class="modal-body">
-          <div class="form-error hidden" id="f-error" role="alert"></div>
-          <div class="modal-divider" data-i18n="settings.appearance">外观</div>
-          <label><span data-i18n="settings.theme">主题</span>
-            <select id="f-theme">
-              <option value="system" data-i18n="theme.system">跟随系统</option>
-              <option value="light" data-i18n="theme.light">浅色</option>
-              <option value="dark" data-i18n="theme.dark">深色</option>
-            </select>
-          </label>
-          <div class="form-note" data-i18n="settings.themeNote">主题只影响本机桌面界面，不写入共享配置。</div>
-          <label>界面语言 / Interface language
-            <select id="f-ui-lang">
-              <option value="zh">中文</option>
-              <option value="en">English</option>
-            </select>
-          </label>
-          <div class="modal-divider" data-i18n="settings.model">模型</div>
-          <label><span data-i18n="settings.provider">供应商</span><select id="f-provider"></select></label>
-          <div class="form-note" data-i18n="settings.providerNote">切换供应商会清空端点与 API Key，避免把上一家的密钥带到新供应商。</div>
-          <label><span data-i18n="settings.scoreModel">打分模型 ID</span><input id="f-model" placeholder="deepseek-chat" /></label>
-          <label><span data-i18n="settings.apiKey">API Key（同一供应商留空不修改）</span><input id="f-key" type="password" placeholder="sk-…" /></label>
-          <label><span data-i18n="settings.baseUrl">base_url（custom / azure 必填）</span><input id="f-url" placeholder="http://127.0.0.1:11434/v1" /></label>
-          <label><span data-i18n="settings.temperature">打分温度</span><input id="f-temp" type="number" step="0.1" min="0" max="2" placeholder="0.3" /></label>
-          <div class="modal-divider" data-i18n="settings.chatModelSection">对话模型（可选，留空则沿用打分模型）</div>
-          <label><span data-i18n="settings.chatModel">对话模型 ID</span><input id="f-chat-model" placeholder="gpt-4o-mini" /></label>
-          <label><span data-i18n="settings.chatTemp">对话温度</span><input id="f-chat-temp" type="number" step="0.1" min="0" max="2" placeholder="0.7" /></label>
-          <div class="modal-divider" data-i18n="settings.practiceVoice">练习与语音</div>
-          <label><span data-i18n="settings.persona">老师风格</span>
-            <select id="f-persona">
-              <option value="encouraging" data-i18n="persona.encouraging">鼓励型</option>
-              <option value="strict" data-i18n="persona.strict">严谨型</option>
-            </select>
-          </label>
-          <label><span data-i18n="settings.confirmLine">达标线（0-100）</span><input id="f-confirm" type="number" min="0" max="100" step="1" /></label>
-          <label><span data-i18n="settings.autoLine">自动放行线（0-100）</span><input id="f-auto" type="number" min="0" max="100" step="1" /></label>
-          <label><span data-i18n="settings.maxAttempts">每轮最多提交次数</span><input id="f-max" type="number" min="1" max="10" step="1" /></label>
-          <label class="check-row"><input id="f-tts-enabled" type="checkbox" /> <span data-i18n="settings.ttsEnabled">启用语音朗读（关闭后隐藏朗读入口）</span></label>
-          <label><span data-i18n="settings.ttsEngine">朗读引擎</span>
-            <select id="f-tts-engine">
-              <option value="browser" data-i18n="settings.ttsBrowser">浏览器 / 系统语音</option>
-              <option value="openai">OpenAI TTS</option>
-              <option value="azure">Azure TTS</option>
-            </select>
-          </label>
-          <label class="check-row"><input id="f-asr-enabled" type="checkbox" /> <span data-i18n="settings.asrEnabled">启用语音输入</span></label>
-          <label><span data-i18n="settings.asrEngine">识别引擎</span>
-            <select id="f-asr-engine">
-              <option value="browser" data-i18n="settings.asrBrowser">浏览器识别</option>
-              <option value="http" data-i18n="settings.asrHttp">HTTP 端点</option>
-              <option value="custom" data-i18n="settings.asrCustom">自定义</option>
-            </select>
-          </label>
-          <label><span data-i18n="settings.asrLanguage">识别语言</span>
-            <select id="f-asr-lang">
-              <option value="" data-i18n="settings.asrFollow">跟随应用</option>
-              <option value="en-US">en-US</option>
-              <option value="en-GB">en-GB</option>
-              <option value="en">en</option>
-            </select>
-          </label>
-          <div class="form-note" data-i18n="settings.voiceNote">阈值与语音会写入共享配置，CLI 立即生效；语音服务地址仍在配置文件中维护。</div>
-          <div class="modal-divider" data-i18n="settings.lanTitle">局域网同步（只读，默认关闭）</div>
-          <div class="lan-box" id="lan-box">
-            <div class="lan-head">
-              <span id="lan-status" data-i18n="lan.off">未开启</span>
-              <span class="lan-state" id="lan-state">OFF</span>
-            </div>
-            <div class="lan-detail hidden" id="lan-detail">
-              <div class="lan-row"><span class="lan-label" data-i18n="lan.address">地址</span><code id="lan-url"></code></div>
-              <div class="lan-row"><span class="lan-label" data-i18n="lan.code">配对码</span><code id="lan-code"></code></div>
-            </div>
-            <div class="lan-actions">
-              <button class="ghost-btn" id="btn-lan-start" type="button" data-i18n="lan.start">开启</button>
-              <button class="ghost-btn" id="btn-lan-stop" type="button" data-i18n="lan.stop">关闭</button>
-              <button class="ghost-btn" id="btn-lan-copy" type="button" data-i18n="lan.copy">复制地址</button>
-            </div>
-            <div class="form-note" id="lan-note" data-i18n="lan.note">iOS 端需同时填写地址与配对码；只返回剔除密钥后的配置。</div>
-          </div>
-          <div class="form-note" data-i18n="settings.keyNote">API Key 加密保存到本地配置，不明文落盘；配置与 CLI 共用同一份文件。</div>
-          <div class="modal-divider" data-i18n="family.settings.title">开口家族</div>
-          <div class="family-strip">${FAMILY_MEMBERS.map(familyMemberHtml).join('')}</div>
-          <div class="form-note" data-i18n="family.settings.note">界面里的每个角色都有分工，认脸比记图标快。</div>
-        </div>
-        <div class="modal-foot">
-          <button class="ghost-btn" id="btn-cancel-settings" data-i18n="settings.cancel">取消</button>
-          <button class="primary-btn" id="btn-save-settings" data-i18n="settings.save">保存</button>
-        </div>
+      <aside class="dict-panel hidden" id="dict-panel" aria-label="dictionary"></aside>
       </div>
     </div>
+
+    <div class="modal-mask hidden" id="settings-mask"></div>
     <div class="modal-mask hidden" id="mistakes-mask">
-      <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="mistakes-title">
-        <div class="modal-head">
-          <h2 id="mistakes-title" data-i18n="mistakes.title">错题本</h2>
+      <div class="panel panel--wide" role="dialog" aria-modal="true" aria-labelledby="mistakes-title">
+        <div class="panel-head">
+          <div class="panel-head-text">
+            <h2 class="panel-title" id="mistakes-title" data-i18n="mistakes.title">错题本</h2>
+          </div>
           <button class="icon-btn" id="btn-close-mistakes" data-i18n-aria-label="mistakes.close">${icon('close')}</button>
         </div>
-        <div class="modal-body mistakes-body" id="mistakes-list"></div>
-        <div class="modal-foot">
-          <span class="form-note" id="mistakes-note"></span>
-          <button class="ghost-btn" id="btn-refresh-mistakes" data-i18n="mistakes.refresh">刷新</button>
+        <div class="panel-body mistakes-body" id="mistakes-list"></div>
+        <div class="panel-foot">
+          <span class="note" id="mistakes-note"></span>
+          <div class="panel-foot-actions">
+            <button class="btn btn--ghost" id="btn-refresh-mistakes" data-i18n="mistakes.refresh">刷新</button>
+          </div>
         </div>
       </div>
     </div>
     <div class="modal-mask hidden" id="progress-mask">
-      <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="progress-title">
-        <div class="modal-head">
-          <h2 id="progress-title" data-i18n="progress.title">长期进步</h2>
+      <div class="panel panel--wide" role="dialog" aria-modal="true" aria-labelledby="progress-title">
+        <div class="panel-head">
+          <div class="panel-head-text">
+            <h2 class="panel-title" id="progress-title" data-i18n="progress.title">长期进步</h2>
+          </div>
           <button class="icon-btn" id="btn-close-progress" data-i18n-aria-label="progress.close">${icon('close')}</button>
         </div>
-        <div class="modal-body progress-body" id="progress-body"></div>
-        <div class="modal-foot">
-          <span class="form-note" id="progress-note"></span>
-          <button class="ghost-btn" id="btn-backup" type="button" data-i18n="progress.backup">备份全部会话</button>
-          <button class="ghost-btn" id="btn-refresh-progress" data-i18n="progress.refresh">刷新</button>
+        <div class="panel-body progress-body" id="progress-body"></div>
+        <div class="panel-foot">
+          <span class="note" id="progress-note"></span>
+          <div class="panel-foot-actions">
+            <button class="btn btn--ghost" id="btn-backup" type="button" data-i18n="progress.backup">备份全部会话</button>
+            <button class="btn btn--ghost" id="btn-refresh-progress" data-i18n="mistakes.refresh">刷新</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-mask hidden" id="review-mask">
+      <div class="panel panel--wide" role="dialog" aria-modal="true" aria-labelledby="review-title">
+        <div class="panel-head">
+          <div class="panel-head-text">
+            <h2 class="panel-title" id="review-title" data-i18n="review.title">对话复盘</h2>
+            <div class="panel-sub" id="review-sub"></div>
+          </div>
+          <button class="icon-btn" id="btn-close-review" data-i18n-aria-label="review.close">${icon('close')}</button>
+        </div>
+        <div class="panel-body review-body" id="review-body"></div>
+        <div class="panel-foot">
+          <span class="note" id="review-note"></span>
+          <div class="panel-foot-actions">
+            <button class="btn btn--ghost" id="btn-refresh-review" data-i18n="review.refresh">重新复盘</button>
+          </div>
         </div>
       </div>
     </div>
     <div class="sr-only" id="live" aria-live="polite" aria-atomic="true"></div>
   `;
 
-  renderProviderOptions();
-  void renderVersion();
+  mountProfile();
 }
 
 /**
- * 侧边栏版本号：真机跟随安装包版本。
- * 先用兜底常量渲染，再异步换成运行时版本，避免闪一下旧号。
+ * 切换输入区模式并同步界面状态。
+ *
+ * 陪练与自由对话是**两段独立的对话**：模式一旦不同，当前会话就不再适用，
+ * 调用方要负责换成另一段会话（见 app.ts 的 switchMode）。
  */
-async function renderVersion(): Promise<void> {
-  const node = document.querySelector('.brand-ver');
-  if (!node) return;
-  const v = await appVersion();
-  node.textContent = `v${v}`;
+export function applyMode(next: Mode): void {
+  store.mode = next;
+  byId('mode-coach').classList.toggle('active', next === 'coach');
+  byId('mode-free').classList.toggle('active', next === 'free');
+  byId('mode-coach').setAttribute('aria-pressed', String(next === 'coach'));
+  byId('mode-free').setAttribute('aria-pressed', String(next === 'free'));
+  renderGoal();
+  renderHeader();
 }
 
-export function renderProviderOptions(): void {
-  const select = byId<HTMLSelectElement>('f-provider');
-  const value = select.value;
-  select.replaceChildren();
-  for (const p of PROVIDERS) {
-    const opt = el('option', undefined, providerLabel(p.id));
-    opt.value = p.id;
-    select.append(opt);
-  }
-  if (value) select.value = value;
+/**
+ * 侧栏个人信息区：阿叩本人 + 等级 + 奖牌。
+ *
+ * 这块得是主角的脸——用户在整个产品里就是「阿叩」这个角色，
+ * 侧栏、用户气泡、品牌标识是同一张脸。
+ */
+function mountProfile(): void {
+  const host = byId('side-profile');
+  if (!host) return;
+  host.replaceChildren(profileBlock());
+  renderAwards();
 }
 
 export function renderHeader(): void {
@@ -337,14 +399,20 @@ export function renderHeader(): void {
   sub.replaceChildren();
 
   const parts: string[] = [];
+  // 现在是谁在跟你说话——换角色后这一行会跟着变。
+  parts.push(t('header.partner', { name: coachLabel() }));
   if (store.session) {
-    parts.push(t('header.round', { round: store.snapshot?.round ?? 1 }));
-    const prompt = store.snapshot?.prompt.trim() || store.session.topic.trim();
-    if (prompt && prompt !== store.session.topic) {
-      parts.push(t('header.prompt', { prompt }));
+    if (store.mode === 'free') {
+      // 自由对话不打分：轮次、题目、达标线对它没有意义。
+      parts.push(t('mode.free'));
+    } else {
+      parts.push(t('header.round', { round: store.snapshot?.round ?? 1 }));
+      const prompt = store.snapshot?.prompt.trim() || store.session.topic.trim();
+      if (prompt && prompt !== store.session.topic) {
+        parts.push(t('header.prompt', { prompt }));
+      }
+      parts.push(t('header.passLine', { score: thresholds(store.config).confirm }));
     }
-    parts.push(t('header.passLine', { score: thresholds(store.config).confirm }));
-    if (store.mode === 'free') parts.push(t('mode.free'));
   }
   parts.forEach((text, i) => {
     if (i > 0) sub.append(el('span', 'sep', '·'));
@@ -386,6 +454,14 @@ export function renderGoal(): void {
   const dimsText =
     dims.map((d) => dimensionLabel(d.name)).join(' / ') || t('goal.dimsFallback');
 
+  // 自由对话不打分：目标栏说清楚这一点，不拿达标线去要求用户。
+  if (store.mode === 'free') {
+    bar.append(el('span', undefined, t('mode.free')));
+    bar.append(el('span', 'sep', '·'));
+    bar.append(el('span', undefined, t('goal.freeNote')));
+    return;
+  }
+
   if (!store.session) {
     bar.append(el('span', undefined, t('goal.selectTopic')));
     bar.append(el('span', 'sep goal-dim-sep', '·'));
@@ -393,12 +469,6 @@ export function renderGoal(): void {
     return;
   }
 
-  if (store.mode === 'free') {
-    bar.append(el('span', undefined, t('mode.free')));
-    bar.append(el('span', 'sep', '·'));
-    bar.append(el('span', undefined, t('goal.freeNote')));
-    return;
-  }
   const limits = thresholds(store.config);
   bar.append(el('span', undefined, t('goal.target')));
   bar.append(el('b', undefined, t('goal.answer')));

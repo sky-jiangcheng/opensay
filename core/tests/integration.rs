@@ -75,6 +75,7 @@ fn full_practice_turn_with_config() {
         dimensions: vec![],
         total: 91,
         comments: vec![],
+        ..Default::default()
     };
     let t = machine.apply_score(better).unwrap().clone();
     assert_eq!(t.verdict, Some(Verdict::AutoPassed));
@@ -106,6 +107,7 @@ fn thresholds_drive_verdict() {
         dimensions: vec![],
         total: 88,
         comments: vec![],
+        ..Default::default()
     };
     let strict = Thresholds {
         confirm_score: 90,

@@ -137,6 +137,8 @@ fn role_label(role: &str) -> &str {
     match role {
         "user" => "你",
         "assistant" => "老师",
+        // 中文提示助手小译：陪练里额外出现的那个说中文的角色。
+        crate::roles::HINT_ROLE => "小译",
         other => other,
     }
 }
@@ -203,6 +205,8 @@ mod tests {
             config_version: "1.0.0".to_string(),
             started_at: 1_735_732_800_000,
             pinned: false,
+            role: None,
+            mode: crate::session::SessionMode::Coach,
         }
     }
 
@@ -251,6 +255,8 @@ mod tests {
                 }],
                 model_id: "qwen2.5:7b".to_string(),
                 created_at: 1_735_732_802_500,
+                upgrade: None,
+                alternatives: vec![],
             }],
         }
     }

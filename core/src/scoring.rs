@@ -6,6 +6,7 @@
 //! 3. 用配置里的 rubric 权重重新计算总分，避免模型自己算错。
 
 use crate::config::{Rubric, Thresholds};
+use crate::json::extract_json;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -36,13 +37,22 @@ pub struct DimensionScore {
 }
 
 /// 一次打分的完整结果。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScoreReport {
     pub dimensions: Vec<DimensionScore>,
     /// 按 rubric 权重重算的总分，[0, 100]。
     pub total: u8,
     #[serde(default)]
     pub comments: Vec<String>,
+    /// 模型给的「更地道的一句话」：把用户这句改写成更自然的表达。
+    ///
+    /// 用户写不出更好的句子时，照着这句抄也能拿到高分——
+    /// 练习的意义在于见过好句子，不是每句都得原创。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<String>,
+    /// 另外几种风格的升级说法（更正式 / 更口语 / 更高级）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<String>,
 }
 
 /// 判定结果。
@@ -100,11 +110,23 @@ impl ScoreReport {
 /// - `{ "dimensions": [{"name":"语法","score":80,"comment":"..."}] }`
 /// - `{ "scores": [...] }`
 /// - 顶层直接是数组 `[ ... ]`
+/// - `{ "语法": 80, "用词地道性": 75 }`（省掉结构的简写）
+///
+/// 输出里夹着自然语言（"好的，这是评分："）或 Markdown 代码块也能解析。
 ///
 /// 权重一律以 `rubric` 为准，模型给什么权重都不采信。
 pub fn parse_report(raw: &str, rubric: &Rubric) -> Result<ScoreReport, ScoringError> {
     let cleaned = strip_code_fence(raw);
-    let value: Value = serde_json::from_str(cleaned)?;
+    // 先按整段解析；失败再从正文里抠出第一个完整的 JSON 片段。
+    let value: Value = match serde_json::from_str(cleaned) {
+        Ok(value) => value,
+        Err(first_err) => {
+            let Some(found) = extract_json(cleaned) else {
+                return Err(first_err.into());
+            };
+            serde_json::from_str(found)?
+        }
+    };
 
     let items = match &value {
         Value::Array(arr) => arr.clone(),
@@ -118,6 +140,17 @@ pub fn parse_report(raw: &str, rubric: &Rubric) -> Result<ScoreReport, ScoringEr
     };
 
     if items.is_empty() {
+        // 简写形态：{"语法": 80, "用词地道性": 75}。
+        if let Some(dimensions) = flat_dimension_map(&value, rubric) {
+            let total = weighted_total(&dimensions, rubric);
+            return Ok(ScoreReport {
+                dimensions,
+                total,
+                comments: Vec::new(),
+                upgrade: None,
+                alternatives: Vec::new(),
+            });
+        }
         return Err(ScoringError::Empty);
     }
 
@@ -129,7 +162,7 @@ pub fn parse_report(raw: &str, rubric: &Rubric) -> Result<ScoreReport, ScoringEr
             .unwrap_or("未命名维度")
             .trim()
             .to_string();
-        let score = clamp_score(item.get("score").and_then(Value::as_f64).unwrap_or(0.0));
+        let score = clamp_score(item.get("score").and_then(score_value).unwrap_or(0.0));
         let comment = item
             .get("comment")
             .and_then(Value::as_str)
@@ -158,7 +191,110 @@ pub fn parse_report(raw: &str, rubric: &Rubric) -> Result<ScoreReport, ScoringEr
         dimensions,
         total,
         comments: Vec::new(),
+        upgrade: pick_upgrade(&value),
+        alternatives: pick_alternatives(&value),
     })
+}
+
+/// 取「升级表达」。字段名各家模型写法不一，都认。
+fn pick_upgrade(value: &Value) -> Option<String> {
+    let obj = value.as_object()?;
+    for key in [
+        "upgrade",
+        "upgrade_sentence",
+        "better_version",
+        "better_sentence",
+        "polished",
+        "advanced",
+    ] {
+        if let Some(text) = obj.get(key).and_then(Value::as_str) {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 取备选说法。可能是字符串数组，也可能是一句话（按分号/换行拆开）。
+fn pick_alternatives(value: &Value) -> Vec<String> {
+    let Some(obj) = value.as_object() else {
+        return Vec::new();
+    };
+    for key in [
+        "alternatives",
+        "alternative_sentences",
+        "upgrades",
+        "variants",
+    ] {
+        let Some(raw) = obj.get(key) else { continue };
+        let items: Vec<String> = match raw {
+            Value::Array(arr) => arr
+                .iter()
+                .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                .map(str::to_string)
+                .collect(),
+            Value::String(s) => s
+                .split(['\n', ';', '；'])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+            _ => Vec::new(),
+        };
+        if !items.is_empty() {
+            return items;
+        }
+    }
+    Vec::new()
+}
+
+/// 分数既可能是数字，也可能是字符串（"88" 或 "88分"）。
+fn score_value(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => {
+            let cleaned: String = s
+                .chars()
+                .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+                .collect();
+            cleaned.parse::<f64>().ok()
+        }
+        _ => None,
+    }
+}
+
+/// 简写形态 `{"语法": 80, ...}`：键必须命中 rubric 维度名。
+///
+/// 输出顺序按 rubric 排，而不是 JSON 对象的键序——`serde_json` 默认按字典序存键，
+/// 直接返回会让界面上的维度顺序变成「用词地道性、语法、句式多样性」。
+fn flat_dimension_map(value: &Value, rubric: &Rubric) -> Option<Vec<DimensionScore>> {
+    let obj = value.as_object()?;
+    let mut dimensions = Vec::new();
+    for (name, raw) in obj {
+        if !rubric.has_dimension(name) {
+            return None;
+        }
+        let score = clamp_score(score_value(raw)?);
+        dimensions.push(DimensionScore {
+            name: name.clone(),
+            score,
+            weight: rubric.weight_for(name),
+            comment: None,
+        });
+    }
+    if dimensions.is_empty() {
+        return None;
+    }
+    dimensions.sort_by_key(|d| {
+        rubric
+            .dimensions
+            .iter()
+            .position(|dim| dim.name == d.name)
+            .unwrap_or(usize::MAX)
+    });
+    Some(dimensions)
 }
 
 fn strip_code_fence(raw: &str) -> &str {
@@ -298,12 +434,48 @@ mod tests {
     }
 
     #[test]
+    fn parses_json_embedded_in_prose() {
+        // 免费模型常带一句开场白：不能因此解析失败。
+        let raw =
+            "好的，这是评分：\n{\"dimensions\":[{\"name\":\"语法\",\"score\":80}]}\n希望有帮助";
+        let report = parse_report(raw, &rubric()).unwrap();
+        assert_eq!(report.dimensions[0].score, 80);
+    }
+
+    #[test]
+    fn parses_flat_dimension_map() {
+        // 省略结构的简写形态：键是维度名，值是分数。
+        let raw = r#"{"语法":80,"用词地道性":75}"#;
+        let report = parse_report(raw, &rubric()).unwrap();
+        assert_eq!(report.dimensions.len(), 2);
+        assert_eq!(report.dimensions[0].name, "语法");
+        assert_eq!(report.dimensions[0].score, 80);
+    }
+
+    #[test]
+    fn parses_string_scores() {
+        let raw = r#"[{"name":"语法","score":"82"}]"#;
+        let report = parse_report(raw, &rubric()).unwrap();
+        assert_eq!(report.dimensions[0].score, 82);
+    }
+
+    #[test]
+    fn flat_map_with_unknown_key_is_rejected() {
+        let raw = r#"{"语法":80,"宇宙观":75}"#;
+        assert!(matches!(
+            parse_report(raw, &rubric()).unwrap_err(),
+            ScoringError::Empty
+        ));
+    }
+
+    #[test]
     fn verdict_thresholds() {
         let t = Thresholds::default(); // 85 / 90
         let mk = |total| ScoreReport {
             dimensions: vec![],
             total,
             comments: vec![],
+            ..Default::default()
         };
         assert_eq!(mk(84).verdict(&t), Verdict::NeedsCorrection);
         assert_eq!(mk(85).verdict(&t), Verdict::Confirmed);

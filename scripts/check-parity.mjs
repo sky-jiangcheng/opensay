@@ -38,6 +38,7 @@ const bridgeSrc = read('frontend/src/bridge.ts');
 const coreConfigSrc = read('core/src/config.rs');
 const coreStateSrc = read('core/src/state.rs');
 const coreScoringSrc = read('core/src/scoring.rs');
+const coreRolesSrc = read('core/src/roles.rs');
 const tsConfigSrc = read('frontend/src/types/config.ts');
 const tsDesktopSrc = read('frontend/src/types/desktop.ts');
 
@@ -126,6 +127,20 @@ const capabilities = [
     tauri: ['chat_stream', 'record_message'],
     bridge: ['chat', 'recordMessage'],
     cli: ['/chat'],
+  },
+  {
+    label: '开场白 / 老师反馈消息',
+    tauri: ['chat_opening', 'coach_feedback_message'],
+    bridge: ['chatOpening', 'coachFeedbackMessage'],
+    cli: [],
+    note: '练习流程自动触发',
+  },
+  {
+    label: '中文提示（陪练）',
+    tauri: ['coach_hint'],
+    bridge: ['coachHint'],
+    cli: [],
+    note: '练习流程自动触发',
   },
   {
     label: '评分 / 下一轮 / 回滚',
@@ -251,6 +266,7 @@ const mirroredStructs = [
   ['Transition', coreStateSrc, tsDesktopSrc],
   ['ScoreReport', coreScoringSrc, tsDesktopSrc],
   ['DimensionScore', coreScoringSrc, tsDesktopSrc],
+  ['RoleInfo', coreRolesSrc, tsConfigSrc],
 ];
 
 const snake = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();

@@ -3,6 +3,7 @@
 //! 这里只定义「有什么」和「能做什么」，不关心底层是 SQLite、内存还是文件。
 //! 具体实现放在 `opensay-store`，测试时可用内存实现。
 
+use crate::roles::RoleId;
 use crate::scoring::{DimensionScore, Verdict};
 use crate::state::PracticeState;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,44 @@ pub struct Session {
     pub started_at: i64,
     /// 置顶：始终排在列表最前。
     pub pinned: bool,
+    /// 这段对话的对象（妈妈 / 爸爸 / 老师 / 同学 / 鹦鹉）。
+    ///
+    /// 记在会话上而不是只记在配置里：换人之后回头看旧记录，
+    /// 仍然知道当时是在跟谁说话。
+    pub role: Option<RoleId>,
+    /// 这段对话是陪练还是自由对话。
+    pub mode: SessionMode,
+}
+
+/// 会话模式：陪练（有打分、有修改）与自由对话（只聊天）。
+///
+/// 两种模式是**两段独立的对话**：切换模式不应该把上一段的上下文带过来，
+/// 所以模式要落在会话上，而不是界面上的一个开关。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionMode {
+    /// 陪练模式：打分、改写、达标续聊。
+    #[default]
+    Coach,
+    /// 自由对话：只做语言交换，不打分。
+    Free,
+}
+
+impl SessionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SessionMode::Coach => "coach",
+            SessionMode::Free => "free",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "coach" => Some(SessionMode::Coach),
+            "free" => Some(SessionMode::Free),
+            _ => None,
+        }
+    }
 }
 
 /// 会话列表排序方式。置顶会话始终优先于排序规则。
@@ -56,6 +95,10 @@ pub enum SessionFilter {
     LowScore(u8),
     /// 开始时间不早于该 Unix 毫秒。
     Since(i64),
+    /// 只看某种模式的会话（陪练 / 自由对话）。
+    ///
+    /// 两种模式是**两段独立的对话**，界面切模式时靠它找出那一段最近的历史。
+    Mode(SessionMode),
 }
 
 /// 一轮练习：用户说一句 → 打分 → 修改 → 达标。
@@ -76,7 +119,10 @@ pub struct TurnRecord {
 pub struct MessageRecord {
     pub id: Id,
     pub turn_id: Id,
-    /// `user` / `assistant`
+    /// `user` / `assistant` / `hint`。
+    ///
+    /// `hint` 是陪练里那个说中文的提示助手：它落库、能在历史里回看，
+    /// 但不属于英语对话上下文（恢复会话时只取 `user` / `assistant`）。
     pub role: String,
     pub content: String,
     pub created_at: i64,
@@ -97,6 +143,11 @@ pub struct ProgressScore {
     pub at: i64,
     pub total: u8,
     pub dimensions: Vec<DimensionScore>,
+    /// 判定：决定这一轮算不算「通关」。
+    ///
+    /// 达标线会随配置变动，所以历史皇冠数不能靠分数反推，
+    /// 必须带上当时落库的权威判定。
+    pub verdict: Verdict,
 }
 
 /// 跨会话的长期进步数据。`scores` 按时间升序。
@@ -120,6 +171,12 @@ pub struct ScoreRecord {
     /// 产生该分数的模型，用于 A/B 与归因。
     pub model_id: String,
     pub created_at: i64,
+    /// 当时给出的「升级表达」：回头看旧记录也能照抄。
+    #[serde(default)]
+    pub upgrade: Option<String>,
+    /// 当时给出的备选说法。
+    #[serde(default)]
+    pub alternatives: Vec<String>,
 }
 
 /// 错题本条目：低分轮次 + 该轮最近一次打分 + 所属话题。
@@ -144,6 +201,10 @@ pub struct SessionSpec<'a> {
     pub topic: &'a str,
     pub config_version: &'a str,
     pub at: i64,
+    /// 本次会话的对话对象；留空表示用默认角色。
+    pub role: Option<RoleId>,
+    /// 本次会话的模式（陪练 / 自由对话）。
+    pub mode: SessionMode,
 }
 
 /// 新建轮次所需的参数。
@@ -162,6 +223,10 @@ pub struct ScoreWrite<'a> {
     pub verdict: Verdict,
     pub dimensions: &'a [DimensionScore],
     pub model_id: &'a str,
+    /// 这一轮的「升级表达」；没有就留空。
+    pub upgrade: Option<&'a str>,
+    /// 这一轮的备选说法。
+    pub alternatives: &'a [String],
 }
 
 /// 一轮练习的落库请求。
@@ -207,7 +272,13 @@ pub trait SessionRepo {
         topic: &str,
         config_version: &str,
         at: i64,
+        role: Option<RoleId>,
+        mode: SessionMode,
     ) -> Result<Session, RepoError>;
+
+    /// 换陪练对象时同步更新当前会话的记录。
+    fn set_session_role(&mut self, session_id: &str, role: Option<RoleId>)
+        -> Result<(), RepoError>;
 
     fn create_turn(
         &mut self,
@@ -285,7 +356,7 @@ pub trait SessionRepo {
 
 #[cfg(test)]
 mod tests {
-    use super::SessionSort;
+    use super::{SessionMode, SessionSort};
 
     #[test]
     fn sort_parse_accepts_known_values_and_defaults_empty() {
@@ -294,5 +365,24 @@ mod tests {
         assert_eq!(SessionSort::parse("OLDEST"), Some(SessionSort::Oldest));
         assert_eq!(SessionSort::parse(" topic "), Some(SessionSort::Topic));
         assert_eq!(SessionSort::parse("unknown"), None);
+    }
+
+    /// 模式默认是陪练：旧库里没有 mode 列的记录都按陪练算。
+    #[test]
+    fn mode_defaults_to_coach() {
+        assert_eq!(SessionMode::default(), SessionMode::Coach);
+    }
+
+    #[test]
+    fn mode_round_trips_through_its_text_form() {
+        for mode in [SessionMode::Coach, SessionMode::Free] {
+            assert_eq!(SessionMode::parse(mode.as_str()), Some(mode));
+        }
+    }
+
+    #[test]
+    fn unknown_mode_text_is_rejected() {
+        assert_eq!(SessionMode::parse("chatting"), None);
+        assert_eq!(SessionMode::parse(""), None);
     }
 }

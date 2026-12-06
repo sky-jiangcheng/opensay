@@ -3,7 +3,7 @@
  * 只负责呈现；打分判定来自后端。
  */
 import { api, ApiError } from '../bridge';
-import { coachMascot, mascotEmpty, mascotImg } from '../mascots';
+import { mascotEmpty, mascotImg } from '../mascots';
 import { t } from '../i18n';
 import { el, byId, iconLabelButton, scrollBottom } from '../lib/dom';
 import { dimensionLabel } from '../lib/labels';
@@ -15,8 +15,22 @@ import type { ScoreRecord, SessionHistory } from '../types/desktop';
 import { setIcon } from '../icons';
 import { attachScore } from './score';
 import { setToolsOpen, updateSendState } from './shell';
+import { levelBadge } from './family';
+import {
+  coachLabel,
+  currentRole,
+  roleAvatar,
+  rolePicker,
+  roleRelation,
+  roleTopics,
+} from './roles';
 
-/** 模板话题：欢迎页与「模板」按钮共用。 */
+/**
+ * 模板话题：后端角色话题取不到时的兜底。
+ *
+ * 正常情况下话题来自 `core/src/roles.rs`——每个角色自带一套场景，
+ * 换人即换话题。
+ */
 export const TEMPLATES = [
   'Describe your weekend',
   'Introduce yourself',
@@ -30,6 +44,14 @@ export interface ErrorAction {
   onClick: () => void;
 }
 
+/**
+ * 每一侧都有一个人物：
+ * 左边是当前陪练角色（妈妈 / 爸爸 / 老师 / 同学 / 鹦鹉），
+ * 右边是用户本人——主角阿叩。
+ *
+ * 陪练里还多一个说中文的角色（小译）：她的气泡走 `hint`，
+ * 单独一张脸、单独一种底色，一眼能看出「这句是中文提示，不是对话」。
+ */
 export function addMessage(role: Role, text: string): HTMLElement {
   const box = byId('messages');
   box.classList.remove('welcome-mode');
@@ -38,21 +60,31 @@ export function addMessage(role: Role, text: string): HTMLElement {
   const row = el('div', `msg msg-${role}`);
   if (role === 'coach') {
     const avatar = el('div', 'avatar-coach');
-    avatar.innerHTML = mascotImg(
-      coachMascot(store.config?.correction?.persona),
-      'avatar-coach-img',
-    );
+    avatar.innerHTML = mascotImg(roleAvatar(), 'avatar-coach-img');
+    row.append(avatar);
+  }
+  if (role === 'hint') {
+    const avatar = el('div', 'avatar-hint');
+    avatar.innerHTML = mascotImg('yi-avatar', 'avatar-hint-img');
     row.append(avatar);
   }
 
   const body = el('div', 'msg-body');
   const meta = el('div', 'msg-meta');
-  meta.append(el('span', 'msg-role', role === 'coach' ? t('role.coach') : t('role.user')));
+  meta.append(el('span', 'msg-role', roleLabel(role)));
   meta.append(el('span', 'msg-time', clock()));
   body.append(meta);
   const bubble = el('div', 'bubble', text);
   body.append(bubble);
   row.append(body);
+
+  if (role === 'user') {
+    // 用户这一侧也有一张脸：阿叩——用户本人。
+    const avatar = el('div', 'avatar-user');
+    avatar.innerHTML = mascotImg('kou-avatar', 'avatar-user-img');
+    avatar.append(levelBadge());
+    row.append(avatar);
+  }
 
   if (role === 'coach') {
     const actions = el('div', 'msg-actions');
@@ -73,18 +105,69 @@ export function addMessage(role: Role, text: string): HTMLElement {
     body.append(actions);
   }
 
+  if (role === 'hint') {
+    // 中文提示里的英语示范可以照抄——这是最实用的一键操作。
+    const actions = el('div', 'msg-actions');
+    const copy = iconLabelButton('act-btn', 'copy', t('action.copy'));
+    copy.addEventListener('click', () => {
+      void navigator.clipboard?.writeText(text);
+    });
+    actions.append(copy);
+    body.append(actions);
+  }
+
   box.append(row);
   scrollBottom();
   return bubble;
 }
 
+/** 气泡上的角色名。 */
+function roleLabel(role: Role): string {
+  if (role === 'coach') return coachLabel();
+  if (role === 'hint') return t('family.who.yi');
+  return t('role.user');
+}
+
+/**
+ * 角色选择器：挑一个跟你说话的人。
+ *
+ * 换人不是换个头像而已——后端会换掉整套语气与场景话题，
+ * 所以这里每一张脸都要带名字，让人知道自己在换什么。
+ */
 export function showWelcome(): void {
   const box = byId('messages');
   box.replaceChildren();
   box.classList.add('welcome-mode');
   setToolsOpen(true);
   const wrap = el('div', 'welcome');
+
+  // 自由对话不打分：别摆评分维度，也别让人挑陪练对象——
+  // 这一段就是聊天，想说什么说什么。
+  if (store.mode === 'free') {
+    const art = el('div', 'welcome-art');
+    art.innerHTML = mascotImg('kou-listen', 'welcome-mark');
+    wrap.append(art);
+    wrap.append(el('h2', undefined, t('welcome.freeTitle')));
+    wrap.append(el('p', undefined, t('welcome.freeBody')));
+    const chips = el('div', 'chips');
+    for (const topic of TEMPLATES.slice(0, 3)) {
+      const chip = el('button', 'chip', topic);
+      chip.addEventListener('click', () => {
+        const input = byId<HTMLTextAreaElement>('input');
+        input.value = topic;
+        input.focus();
+        updateSendState();
+      });
+      chips.append(chip);
+    }
+    wrap.append(chips);
+    box.append(wrap);
+    return;
+  }
+
+  const role = currentRole();
   const art = el('div', 'welcome-art');
+  // 主视觉是主角阿叩（侧耳倾听）：你就是这个角色，主角得站在门口。
   art.innerHTML = mascotImg('kou-listen', 'welcome-mark');
   wrap.append(art);
   // 标题只留文字：品牌由上方那阿叩承担，再压一枚小印记只会糊成噪点。
@@ -94,6 +177,14 @@ export function showWelcome(): void {
   wrap.append(
     el('p', undefined, t('welcome.body')),
   );
+
+  // 选人：换一个人，语气和话题都跟着换。
+  const pick = el('div', 'welcome-pick');
+  pick.append(el('div', 'welcome-pick-label', t('role.pickLabel')));
+  pick.append(rolePicker());
+  pick.append(el('p', 'welcome-pick-rel', roleRelation(role)));
+  wrap.append(pick);
+
   const dims = el('div', 'welcome-dims');
   const names = store.config?.correction?.rubric.dimensions.map((d) => dimensionLabel(d.name)) ?? [
     t('dim.grammar'),
@@ -104,8 +195,11 @@ export function showWelcome(): void {
   for (const n of names) dims.append(el('span', undefined, n));
   wrap.append(dims);
 
+  // 话题来自当前角色：跟谁练，就聊谁的场景。
+  const topics = roleTopics(role);
+  const list = topics.length > 0 ? topics : TEMPLATES;
   const chips = el('div', 'chips');
-  for (const topic of TEMPLATES.slice(0, 3)) {
+  for (const topic of list.slice(0, 3)) {
     const chip = el('button', 'chip', topic);
     chip.addEventListener('click', () => {
       const input = byId<HTMLTextAreaElement>('input');
@@ -154,10 +248,7 @@ export function showThinking(label: string): HTMLElement {
   box.querySelector('.welcome')?.remove();
   const row = el('div', 'msg msg-coach thinking-row');
   const avatar = el('div', 'avatar-coach');
-  avatar.innerHTML = mascotImg(
-    coachMascot(store.config?.correction?.persona),
-    'avatar-coach-img',
-  );
+  avatar.innerHTML = mascotImg(roleAvatar(), 'avatar-coach-img');
   row.append(avatar);
   const body = el('div', 'msg-body');
   const bubble = el('div', 'bubble');
@@ -209,7 +300,7 @@ export function clearError(): void {
 }
 
 /**
- * 聆听态：噗噜在对话流里探头，说"正在听"。
+ * 聆听态：当前陪练在对话流里探头，说"正在听"。
  * 识别开始时插入、结束时移除，不占用对话历史的行。
  */
 export function showListening(): void {
@@ -217,7 +308,7 @@ export function showListening(): void {
   const box = byId('messages');
   const row = el('div', 'msg msg-system mascot-listen-row');
   const art = el('div', 'mascot-listen-art');
-  art.innerHTML = mascotImg('pulu-speak');
+  art.innerHTML = mascotImg(roleAvatar());
   row.append(art);
   row.append(el('div', 'sys', t('family.listening')));
   box.append(row);
@@ -268,6 +359,11 @@ export function renderRestoredHistory(history: SessionHistory): void {
   const used = new Map<string, number>();
   const messages = [...history.messages].sort((a, b) => a.created_at - b.created_at);
   for (const msg of messages) {
+    if (msg.role === 'hint') {
+      // 中文提示是陪练里的第二个角色，回看时也要还原成她自己的气泡。
+      addMessage('hint', msg.content);
+      continue;
+    }
     if (msg.role !== 'user') {
       addMessage('coach', msg.content);
       continue;

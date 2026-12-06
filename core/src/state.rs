@@ -413,6 +413,7 @@ mod tests {
             }],
             total,
             comments: vec![],
+            ..Default::default()
         }
     }
 

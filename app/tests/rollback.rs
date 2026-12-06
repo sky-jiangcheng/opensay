@@ -3,8 +3,8 @@
 
 use opensay_app::CoachHandle;
 use opensay_core::{
-    DimensionScore, PersistedTurn, PracticeState, RepoError, ScoreRecord, ScoreReport, Session,
-    SessionFilter, SessionRepo, SessionSort, Thresholds, TurnRecord, TurnWrite,
+    DimensionScore, PersistedTurn, PracticeState, RepoError, RoleId, ScoreRecord, ScoreReport,
+    Session, SessionFilter, SessionRepo, SessionSort, Thresholds, TurnRecord, TurnWrite,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -20,6 +20,8 @@ impl SessionRepo for FailingRepo {
         topic: &str,
         config_version: &str,
         at: i64,
+        role: Option<RoleId>,
+        mode: opensay_core::SessionMode,
     ) -> Result<Session, RepoError> {
         Ok(Session {
             id: "ses_test".to_string(),
@@ -27,7 +29,17 @@ impl SessionRepo for FailingRepo {
             config_version: config_version.to_string(),
             started_at: at,
             pinned: false,
+            role,
+            mode,
         })
+    }
+
+    fn set_session_role(
+        &mut self,
+        _session_id: &str,
+        _role: Option<RoleId>,
+    ) -> Result<(), RepoError> {
+        Ok(())
     }
 
     fn create_turn(
@@ -143,6 +155,8 @@ impl SessionRepo for FailingRepo {
             config_version: "1.0.0".to_string(),
             started_at: 0,
             pinned: false,
+            role: None,
+            mode: opensay_core::SessionMode::Coach,
         })
     }
 
@@ -153,6 +167,8 @@ impl SessionRepo for FailingRepo {
             config_version: "1.0.0".to_string(),
             started_at: 0,
             pinned,
+            role: None,
+            mode: opensay_core::SessionMode::Coach,
         })
     }
 
@@ -171,6 +187,7 @@ fn report(total: u8) -> ScoreReport {
         }],
         total,
         comments: vec![],
+        ..Default::default()
     }
 }
 
@@ -180,6 +197,8 @@ fn meta() -> opensay_app::PersistMeta {
         answer: "My hometown is a small city.".to_string(),
         model_id: "qwen2.5:7b".to_string(),
         config_version: "1.0.0".to_string(),
+        role: None,
+        mode: opensay_core::SessionMode::Coach,
     }
 }
 

@@ -2,8 +2,8 @@
 
 use opensay_app::{CoachHandle, PersistMeta};
 use opensay_core::{
-    DimensionScore, PracticeAction, PracticeState, ScoreReport, SessionFilter, SessionSort,
-    Thresholds, Verdict,
+    DimensionScore, PracticeAction, PracticeState, ScoreReport, SessionFilter, SessionMode,
+    SessionSort, Thresholds, Verdict,
 };
 use opensay_store::SqliteRepo;
 
@@ -22,6 +22,7 @@ fn report(total: u8) -> ScoreReport {
         }],
         total,
         comments: vec![],
+        ..Default::default()
     }
 }
 
@@ -31,6 +32,8 @@ fn meta() -> PersistMeta {
         answer: "My hometown is a small city.".to_string(),
         model_id: "qwen2.5:7b".to_string(),
         config_version: "1.0.0".to_string(),
+        role: None,
+        mode: SessionMode::Coach,
     }
 }
 
@@ -41,7 +44,12 @@ async fn mistakes_include_topic_and_last_score() {
         opensay_app::CoachService::new(opensay_model::OpenAiClient::new().unwrap(), coach.clone());
 
     coach
-        .start_session("Mistake topic".to_string(), "1.0.0".to_string())
+        .start_session(
+            "Mistake topic".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     coach.submit().await.unwrap();
@@ -61,7 +69,12 @@ async fn progress_overview_aggregates_recent_sessions() {
 
     for (topic, total) in [("First topic", 60u8), ("Second topic", 90u8)] {
         coach
-            .start_session(topic.to_string(), "1.0.0".to_string())
+            .start_session(
+                topic.to_string(),
+                "1.0.0".to_string(),
+                None,
+                SessionMode::Coach,
+            )
             .await
             .unwrap();
         coach.submit().await.unwrap();
@@ -106,7 +119,12 @@ async fn rejected_transition_is_reported() {
 async fn start_session_then_restore() {
     let coach = handle();
     let session = coach
-        .start_session("topic".to_string(), "1.0.0".to_string())
+        .start_session(
+            "topic".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     assert!(session.id.starts_with("ses_"));
@@ -128,7 +146,12 @@ async fn start_session_then_restore() {
 async fn cancel_submit_then_retry() {
     let coach = handle();
     let session = coach
-        .start_session("topic".to_string(), "1.0.0".to_string())
+        .start_session(
+            "topic".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
 
@@ -151,7 +174,12 @@ async fn cancel_submit_then_retry() {
 async fn restore_rebuilds_round_history_and_messages() {
     let coach = handle();
     let session = coach
-        .start_session("Describe your weekend".to_string(), "1.0.0".to_string())
+        .start_session(
+            "Describe your weekend".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
 
@@ -200,7 +228,12 @@ async fn restore_rebuilds_round_history_and_messages() {
 async fn reset_is_persisted_and_survives_restore() {
     let coach = handle();
     let session = coach
-        .start_session("Describe your weekend".to_string(), "1.0.0".to_string())
+        .start_session(
+            "Describe your weekend".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
 
@@ -233,7 +266,12 @@ async fn exhausted_attempts_replay_as_turn_complete() {
         },
     );
     let session = coach
-        .start_session("Describe your weekend".to_string(), "1.0.0".to_string())
+        .start_session(
+            "Describe your weekend".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
 
@@ -268,7 +306,12 @@ async fn exhausted_attempts_replay_as_turn_complete() {
 async fn low_score_turns_via_actor() {
     let coach = handle();
     coach
-        .start_session("t".to_string(), "1.0.0".to_string())
+        .start_session(
+            "t".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     coach.submit().await.unwrap();
@@ -300,7 +343,12 @@ async fn thresholds_update_changes_verdict() {
 async fn rename_session_reflects_in_list_and_restore() {
     let coach = handle();
     let session = coach
-        .start_session("old topic".to_string(), "1.0.0".to_string())
+        .start_session(
+            "old topic".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     coach.submit().await.unwrap();
@@ -340,11 +388,21 @@ async fn rename_session_reflects_in_list_and_restore() {
 async fn search_sessions_via_actor() {
     let coach = handle();
     let first = coach
-        .start_session("Describe your hometown".to_string(), "1.0.0".to_string())
+        .start_session(
+            "Describe your hometown".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     let second = coach
-        .start_session("Describe your weekend".to_string(), "1.0.0".to_string())
+        .start_session(
+            "Describe your weekend".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
 
@@ -389,7 +447,12 @@ async fn search_sessions_via_actor() {
 async fn export_session_markdown_and_json() {
     let coach = handle();
     let session = coach
-        .start_session("Describe your hometown".to_string(), "1.0.0".to_string())
+        .start_session(
+            "Describe your hometown".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     coach.submit().await.unwrap();
@@ -425,14 +488,24 @@ async fn export_session_markdown_and_json() {
 async fn delete_session_removes_record_and_resets_current_context() {
     let coach = handle();
     let doomed = coach
-        .start_session("doomed".to_string(), "1.0.0".to_string())
+        .start_session(
+            "doomed".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     coach.submit().await.unwrap();
     coach.apply_score(report(60), meta()).await.unwrap();
 
     let kept = coach
-        .start_session("kept".to_string(), "1.0.0".to_string())
+        .start_session(
+            "kept".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     coach.submit().await.unwrap();
@@ -474,11 +547,21 @@ async fn delete_session_removes_record_and_resets_current_context() {
 async fn pin_session_via_actor_orders_first() {
     let coach = handle();
     let older = coach
-        .start_session("alpha topic".to_string(), "1.0.0".to_string())
+        .start_session(
+            "alpha topic".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     let newer = coach
-        .start_session("beta topic".to_string(), "1.0.0".to_string())
+        .start_session(
+            "beta topic".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
 
@@ -542,14 +625,24 @@ async fn pin_session_via_actor_orders_first() {
 async fn filter_sessions_via_actor() {
     let coach = handle();
     coach
-        .start_session("good session".to_string(), "1.0.0".to_string())
+        .start_session(
+            "good session".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     coach.submit().await.unwrap();
     coach.apply_score(report(95), meta()).await.unwrap();
 
     let low = coach
-        .start_session("low session".to_string(), "1.0.0".to_string())
+        .start_session(
+            "low session".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     coach.submit().await.unwrap();
@@ -593,7 +686,12 @@ async fn filter_sessions_via_actor() {
 async fn pin_current_session_keeps_state_and_survives_restore() {
     let coach = handle();
     let session = coach
-        .start_session("pinned topic".to_string(), "1.0.0".to_string())
+        .start_session(
+            "pinned topic".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     coach.submit().await.unwrap();
@@ -626,11 +724,21 @@ async fn pin_current_session_keeps_state_and_survives_restore() {
 async fn pinned_filter_via_actor() {
     let coach = handle();
     let pinned = coach
-        .start_session("pinned one".to_string(), "1.0.0".to_string())
+        .start_session(
+            "pinned one".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     let plain = coach
-        .start_session("plain one".to_string(), "1.0.0".to_string())
+        .start_session(
+            "plain one".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
     coach
@@ -681,7 +789,12 @@ async fn pinned_filter_via_actor() {
 async fn get_session_returns_metadata() {
     let coach = handle();
     let session = coach
-        .start_session("metadata topic".to_string(), "1.0.0".to_string())
+        .start_session(
+            "metadata topic".to_string(),
+            "1.0.0".to_string(),
+            None,
+            SessionMode::Coach,
+        )
         .await
         .unwrap();
 
@@ -696,7 +809,12 @@ async fn filter_combines_with_search_and_sort() {
     let coach = handle();
     for (topic, total) in [("low alpha", 60u8), ("low beta", 70), ("high alpha", 95)] {
         coach
-            .start_session(topic.to_string(), "1.0.0".to_string())
+            .start_session(
+                topic.to_string(),
+                "1.0.0".to_string(),
+                None,
+                SessionMode::Coach,
+            )
             .await
             .unwrap();
         coach.submit().await.unwrap();

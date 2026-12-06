@@ -10,11 +10,16 @@
 
 pub mod asr;
 pub mod config;
+pub mod dictionary;
 pub mod error;
 pub mod export;
+pub mod insight;
+pub mod json;
 pub mod keychain;
+pub mod language;
 pub mod prompt;
 pub mod providers;
+pub mod roles;
 pub mod scoring;
 pub mod session;
 pub mod state;
@@ -29,18 +34,34 @@ pub use config::{
     PersistenceConfig, Persona, ProviderConfigRequest, Rubric, RubricDimension, Secret, Thresholds,
     TtsConfig, TtsEngine, CONFIG_VERSION, MASTER_ENV,
 };
+pub use dictionary::{parse_word_entry, DictionaryError, WordEntry};
 pub use error::{CoachError, ErrorPayload, Retryable};
 pub use export::{export_session, session_json, session_markdown, ExportFormat, SessionExport};
-pub use prompt::{
-    chat_system_prompt, coach_feedback_prompt, follow_up_question, score_system_prompt,
-    score_user_message, PROMPT_VERSION,
+pub use insight::{
+    parse_level_assessment, parse_session_review, InsightError, LevelAssessment, ReviewIssue,
+    SessionReview,
 };
-pub use providers::{lookup, lookup_str, ProviderId, ProviderOverride, ProviderSpec};
+pub use json::extract_json;
+pub use language::{cjk_count, cjk_ratio, is_cjk, looks_chinese};
+pub use prompt::{
+    chat_system_prompt, coach_feedback_fallback, coach_feedback_prompt, define_word_prompt,
+    define_word_user_message, follow_up_question, hint_system_prompt, hint_user_message,
+    level_assessment_prompt, level_assessment_user_message, score_system_prompt,
+    score_user_message, session_review_prompt, session_review_user_message, ENGLISH_ONLY_RULE,
+    ENGLISH_RETRY_HINT, PROMPT_VERSION,
+};
+pub use providers::{
+    lookup, lookup_str, provider_infos, ProviderId, ProviderInfo, ProviderOverride, ProviderSpec,
+};
+pub use roles::{
+    default_role, hint_companion, lookup as lookup_role, opening_line, role_infos, HintCompanion,
+    RoleId, RoleInfo, RoleSpec, HINT_ROLE,
+};
 pub use scoring::{parse_report, DimensionScore, ScoreReport, ScoringError, Verdict};
 pub use session::{
     Id, MessageRecord, MistakeItem, PersistedTurn, ProgressOverview, ProgressScore, RepoError,
-    ScoreRecord, ScoreWrite, Session, SessionFilter, SessionHistory, SessionRepo, SessionSort,
-    SessionSpec, TurnRecord, TurnSpec, TurnWrite,
+    ScoreRecord, ScoreWrite, Session, SessionFilter, SessionHistory, SessionMode, SessionRepo,
+    SessionSort, SessionSpec, TurnRecord, TurnSpec, TurnWrite,
 };
 pub use state::{
     is_released, state_after_score, MachineSnapshot, PracticeAction, PracticeMachine,

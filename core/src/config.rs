@@ -10,6 +10,7 @@
 
 use crate::keychain;
 use crate::providers::{self, ProviderId};
+use crate::roles::RoleId;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -445,6 +446,12 @@ pub struct AppConfig {
     pub name: String,
     pub persona: Persona,
     pub language: Language,
+    /// 当前选择的对话对象。留空时用默认角色（英语老师）。
+    ///
+    /// 选谁陪你练，决定了聊天的语气与默认话题：妈妈唠叨、爸爸稳重、
+    /// 老师严谨、同学活泼、鹦鹉天真。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<RoleId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -513,6 +520,24 @@ pub struct ChatOverride {
     /// 覆盖流式能力；不填则跟随供应商预设。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub streaming: Option<bool>,
+}
+
+impl ChatOverride {
+    /// 覆盖里是否没有任何实质字段。
+    ///
+    /// 用于「保存后清理」：当所有覆盖项都回到跟随打分模型时，整个覆盖对象就不该留在配置里，
+    /// 否则配置文件会堆出一堆语义为空的字段。
+    pub fn is_effectively_empty(&self) -> bool {
+        self.provider.is_none()
+            && self.source.is_none()
+            && self.base_url.is_none()
+            && self.model_id.is_none()
+            && self.api_key.is_none()
+            && self.temperature.is_none()
+            && self.max_tokens.is_none()
+            && self.timeout_secs.is_none()
+            && self.streaming.is_none()
+    }
 }
 
 impl ModelConfig {
@@ -773,6 +798,7 @@ impl Default for Config {
                 name: "开口 OpenSay".to_string(),
                 persona: Persona::Encouraging,
                 language: Language::En,
+                role: None,
             },
             model: ModelConfig {
                 source: ModelSource::Local,
@@ -1341,5 +1367,28 @@ mod tests {
         let asr: AsrConfig = serde_json::from_str(json).unwrap();
         assert_eq!(asr.engine, AsrEngine::Http);
         assert_eq!(serde_json::to_string(&asr.engine).unwrap(), "\"http\"");
+    }
+
+    #[test]
+    fn role_defaults_to_none_and_roundtrips() {
+        // 默认没有角色 = 用默认老师，而不是把老师硬写进配置。
+        assert_eq!(sample().app.role, None);
+
+        let mut cfg = sample();
+        cfg.app.role = Some(RoleId::Mum);
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains("\"role\":\"mum\""), "角色应写进配置：{json}");
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.app.role, Some(RoleId::Mum));
+    }
+
+    #[test]
+    fn config_without_role_key_still_loads() {
+        // 老配置文件里没有 role 字段，加载不能报错。
+        let cfg = sample();
+        let mut value = serde_json::to_value(&cfg).unwrap();
+        value["app"].as_object_mut().unwrap().remove("role");
+        let back: Config = serde_json::from_value(value).unwrap();
+        assert_eq!(back.app.role, None);
     }
 }

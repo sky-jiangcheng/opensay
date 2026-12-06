@@ -11,10 +11,27 @@ import type {
   ChatMessage,
   LanStatus,
   MachineSnapshot,
+  ProgressOverview,
   Session,
   SessionFilter,
   SessionSort,
 } from '../types/desktop';
+
+/**
+ * 校验后端返回的状态机快照。
+ *
+ * IPC 偶尔会带回 null 或结构不对的值（后端版本不一致、命令 panic 后返回空）。
+ * 这种值一旦被当成快照用，下一行读 `last_report` 就会抛未捕获异常，
+ * 整个回合静默卡死。校验后按失败处理，用户至少还能点「重试」。
+ */
+export function isSnapshot(value: unknown): value is MachineSnapshot {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'state' in (value as Record<string, unknown>) &&
+    Array.isArray((value as { history?: unknown }).history)
+  );
+}
 
 export interface StoreState {
   /** 后端共享配置。 */
@@ -59,6 +76,8 @@ export interface StoreState {
   recorder: Recorder | null;
   /** 局域网只读服务状态。 */
   lanStatus: LanStatus | null;
+  /** 长期进步汇总：等级、奖牌、最高分的来源。 */
+  progress: ProgressOverview | null;
 }
 
 export const store: StoreState = {
@@ -83,6 +102,7 @@ export const store: StoreState = {
   browserAsr: null,
   recorder: null,
   lanStatus: null,
+  progress: null,
 };
 
 export interface Thresholds {

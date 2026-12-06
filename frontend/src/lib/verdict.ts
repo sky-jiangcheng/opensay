@@ -51,7 +51,14 @@ export function reportFromScore(score: ScoreRecord): {
   verdict: Verdict;
 } {
   return {
-    report: { dimensions: score.dimensions, total: score.total, comments: [] },
+    report: {
+      dimensions: score.dimensions,
+      total: score.total,
+      comments: [],
+      // 升级表达随打分一起落库：旧记录里也能照抄当时那句更好的说法。
+      upgrade: score.upgrade ?? null,
+      alternatives: score.alternatives ?? [],
+    },
     verdict: score.verdict,
   };
 }

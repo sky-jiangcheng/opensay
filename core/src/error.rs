@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::asr::AsrError;
 use crate::config::ConfigError;
+use crate::dictionary::DictionaryError;
 use crate::scoring::ScoringError;
 use crate::session::RepoError;
 use crate::state::StateError;
@@ -63,6 +64,16 @@ impl CoachError {
             CoachError::Network { .. } => "network",
             CoachError::Model { .. } => "model",
             CoachError::Internal(_) => "internal",
+        }
+    }
+}
+
+/// 把词典解析失败翻译成统一的 `CoachError`。
+impl From<DictionaryError> for CoachError {
+    fn from(e: DictionaryError) -> Self {
+        CoachError::Model {
+            message: e.to_string(),
+            retryable: false,
         }
     }
 }
@@ -155,5 +166,6 @@ payload_from!(
     StateError,
     ScoringError,
     TtsError,
-    AsrError
+    AsrError,
+    DictionaryError
 );

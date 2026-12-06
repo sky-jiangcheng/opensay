@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { dailyAverages, dimensionAverages } from './progress';
 import type { ProgressScore } from '../types/desktop';
 
-function score(at: Date, total: number, dimensions: ProgressScore['dimensions'] = []) {
-  return { at: at.getTime(), total, dimensions };
+function score(at: Date, total: number, dimensions: ProgressScore['dimensions'] = []): ProgressScore {
+  return { at: at.getTime(), total, dimensions, verdict: 'confirmed' };
 }
 
 describe('dailyAverages', () => {

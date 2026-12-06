@@ -4,23 +4,25 @@
  * 这里只做三件事：持有共享状态、绑定事件、把各视图接到后端命令上。
  * 业务规则不在这里：打分/判定/落库全在 Rust core，UI 只负责呈现与调用命令。
  */
-import { api, desktopReady, onToken, onTts } from './bridge';
+import { api, desktopReady, onChatReset, onToken, onTts } from './bridge';
 import { createBrowserTts } from './tts/browser';
 import { applyI18n, getLang, loadLang, setLang, t, type Lang } from './i18n';
 import { el, byId } from './lib/dom';
 import type { Mode, View } from './lib/types';
 import { store } from './state/store';
-import type { ProviderId } from './types/config';
 import {
+  applyMode,
   applyTheme,
+  bindSideResize,
   cycleTheme,
+  loadSideWidth,
   loadTheme,
   mountShell,
   renderGoal,
   renderHeader,
   renderModel,
-  renderProviderOptions,
   setCollapsed,
+  setSideWidth,
   setTheme,
   setToolsOpen,
   updateSendState,
@@ -43,9 +45,20 @@ import {
   openProgress,
   refreshProgress,
 } from './ui/progress';
-import { closeSettings, onProviderChange, openSettings, saveSettings } from './ui/settings';
+import {
+  closeSettings,
+  mountSettingsPanel,
+  openSettings,
+  refreshRoleCard,
+} from './ui/settings';
+import { setProviderInfos } from './lib/labels';
 import { renderMic, setMicState, toggleMic } from './ui/voice';
 import { copyLan, renderLan, toggleLan } from './ui/lan';
+import { refreshCoachLabels, refreshRolePickers, setRoleInfos } from './ui/roles';
+import { refreshAwards, refreshProfileBlocks, renderAwards } from './ui/family';
+import { bindSelectionLookup, mountDictionary, refreshDictionary, toggleDictionary } from './ui/dictionary';
+import { closeReview, refreshReview } from './ui/review';
+import { mountAssessment, refreshAssessment, rerenderAssessment } from './ui/assessment';
 
 // --- 视图切换 ---------------------------------------------------------------
 
@@ -63,14 +76,27 @@ function switchView(next: View): void {
   if (next === 'timeline') renderTimeline();
 }
 
-function setMode(next: Mode): void {
-  store.mode = next;
-  byId('mode-coach').classList.toggle('active', next === 'coach');
-  byId('mode-free').classList.toggle('active', next === 'free');
-  byId('mode-coach').setAttribute('aria-pressed', String(next === 'coach'));
-  byId('mode-free').setAttribute('aria-pressed', String(next === 'free'));
-  renderGoal();
-  renderHeader();
+/**
+ * 切换模式：陪练与自由对话是**两段独立的对话**。
+ *
+ * 切过去时恢复那一段最近的历史；没有就开一段新的空对话。
+ * 关键是**不把上一段的上下文带过来**——否则两种模式又混回一段对话里了。
+ */
+async function switchMode(next: Mode): Promise<void> {
+  if (next === store.mode || store.busy) return;
+  applyMode(next);
+  try {
+    const sessions = await api.listSessions(1, 'recent', next);
+    const target = sessions[0];
+    if (target) {
+      await openSession(target);
+      // 真的换过去了才收工；否则回落成一段新的空对话。
+      if (store.session?.id === target.id) return;
+    }
+  } catch {
+    // 取不到历史就当没有：下面开一段新的。
+  }
+  await newSession();
 }
 
 function showTemplates(): void {
@@ -95,13 +121,12 @@ function showTemplates(): void {
 }
 
 /** 切换界面语言后立即重绘所有动态区域，无需刷新页面。 */
-function switchLang(lang: Lang): void {
+export function switchLang(lang: Lang): void {
   if (lang === getLang()) return;
   setLang(lang);
   applyI18n();
   applyTheme();
   setCollapsed(store.collapsed);
-  renderProviderOptions();
   renderHeader();
   renderGoal();
   renderSessions();
@@ -110,7 +135,17 @@ function switchLang(lang: Lang): void {
   renderMic();
   setMicState(store.micState);
   renderLan();
+  renderAwards();
   updateSendState();
+
+  // 动态拼出来的节点不受 applyI18n 管，得手动重来一遍，
+  // 否则英文界面里会留着中文的角色名与个人信息。
+  refreshProfileBlocks();
+  refreshRolePickers();
+  refreshCoachLabels();
+  refreshRoleCard();
+  refreshDictionary();
+  rerenderAssessment();
 
   // 欢迎页没有历史消息，可以随语言重绘；已追加的消息保持原样。
   if (document.querySelector('.welcome')) showWelcome();
@@ -122,13 +157,8 @@ function switchLang(lang: Lang): void {
 
 function bindShellEvents(): void {
   byId('btn-collapse').addEventListener('click', () => setCollapsed(!store.collapsed));
+  byId('btn-dict').addEventListener('click', () => toggleDictionary());
   byId('btn-theme').addEventListener('click', cycleTheme);
-  byId<HTMLSelectElement>('f-theme').addEventListener('change', (e) => {
-    setTheme((e.target as HTMLSelectElement).value as 'system' | 'light' | 'dark');
-  });
-  byId<HTMLSelectElement>('f-ui-lang').addEventListener('change', (e) => {
-    switchLang((e.target as HTMLSelectElement).value as Lang);
-  });
   byId('btn-tools').addEventListener('click', () => {
     setToolsOpen(!byId('composer-extra').classList.contains('open'));
   });
@@ -192,16 +222,6 @@ function bindSessionEvents(): void {
 
 function bindModalEvents(): void {
   byId('nav-settings').addEventListener('click', openSettings);
-  byId('btn-close-settings').addEventListener('click', closeSettings);
-  byId('btn-cancel-settings').addEventListener('click', closeSettings);
-  byId('btn-save-settings').addEventListener('click', () => void saveSettings());
-  byId('settings-mask').addEventListener('click', (e) => {
-    if (e.target === byId('settings-mask')) closeSettings();
-  });
-  // 切换供应商时清空端点与密钥输入，避免旧值被误当成新供应商的配置。
-  byId<HTMLSelectElement>('f-provider').addEventListener('change', (e) => {
-    onProviderChange((e.target as HTMLSelectElement).value as ProviderId);
-  });
 
   byId('nav-mistakes').addEventListener('click', () => void openMistakes());
   byId('btn-close-mistakes').addEventListener('click', closeMistakes);
@@ -217,6 +237,12 @@ function bindModalEvents(): void {
   byId('progress-mask').addEventListener('click', (e) => {
     if (e.target === byId('progress-mask')) closeProgress();
   });
+
+  byId('btn-close-review').addEventListener('click', closeReview);
+  byId('btn-refresh-review').addEventListener('click', () => void refreshReview());
+  byId('review-mask').addEventListener('click', (e) => {
+    if (e.target === byId('review-mask')) closeReview();
+  });
 }
 
 function bindViewEvents(): void {
@@ -224,8 +250,8 @@ function bindViewEvents(): void {
   byId('tab-timeline').addEventListener('click', () => switchView('timeline'));
   byId('nav-chat').addEventListener('click', () => switchView('chat'));
   byId('nav-timeline').addEventListener('click', () => switchView('timeline'));
-  byId('mode-coach').addEventListener('click', () => setMode('coach'));
-  byId('mode-free').addEventListener('click', () => setMode('free'));
+  byId('mode-coach').addEventListener('click', () => void switchMode('coach'));
+  byId('mode-free').addEventListener('click', () => void switchMode('free'));
 }
 
 function bindKeyboardEvents(): void {
@@ -247,6 +273,11 @@ function bindKeyboardEvents(): void {
     const settingsOpen = !mask.classList.contains('hidden');
     const mistakesOpen = !byId('mistakes-mask').classList.contains('hidden');
     const progressOpen = !byId('progress-mask').classList.contains('hidden');
+    const reviewOpen = !byId('review-mask').classList.contains('hidden');
+    if (reviewOpen && e.key === 'Escape') {
+      closeReview();
+      return;
+    }
     if (progressOpen && e.key === 'Escape') {
       closeProgress();
       return;
@@ -295,8 +326,15 @@ async function boot(): Promise<void> {
   setLang(loadLang());
   applyTheme();
   mountShell();
+  mountSettingsPanel();
+  mountDictionary();
+  mountAssessment();
+  bindSelectionLookup();
   applyI18n();
   applyTheme();
+  // 侧栏宽度：先落回上次的位置，再绑拖拽，起点才对得上。
+  setSideWidth(loadSideWidth(), false);
+  bindSideResize();
   store.sortMode = loadSortMode();
   byId<HTMLSelectElement>('session-sort').value = store.sortMode;
   const storedSide = localStorage.getItem('opensay.sidebarCollapsed');
@@ -308,6 +346,15 @@ async function boot(): Promise<void> {
   byId('mode-free').setAttribute('aria-pressed', 'false');
 
   bindEvents();
+  // 设置页切换界面语言时由设置模块派发事件，这里统一处理重绘。
+  document.addEventListener('opensay:ui-lang', (e) => {
+    switchLang((e as CustomEvent<string>).detail as Lang);
+  });
+  // 换陪练对象：重绘欢迎页与顶栏，让新角色立刻可见。
+  document.addEventListener('opensay:role-change', () => {
+    renderHeader();
+    if (document.querySelector('.welcome')) showWelcome();
+  });
   window
     .matchMedia('(prefers-color-scheme: dark)')
     .addEventListener('change', () => {
@@ -327,6 +374,14 @@ async function boot(): Promise<void> {
       const box = byId('messages');
       box.scrollTop = box.scrollHeight;
     });
+    void onChatReset(() => {
+      // 后端判定这段说成了中文，要重来一次：先把已经显示的半句清掉。
+      const target = store.streamTarget;
+      if (!target) return;
+      target.textContent = '';
+      const box = byId('messages');
+      box.scrollTop = box.scrollHeight;
+    });
     void onTts((req) => tts.speak(req));
   }
 
@@ -339,6 +394,25 @@ async function boot(): Promise<void> {
     renderMic();
     return;
   }
+
+  // 供应商注册表由后端下发；取不到就用界面里的兜底表，不阻断启动。
+  try {
+    setProviderInfos(await api.listProviders());
+  } catch {
+    /* 保留兜底表 */
+  }
+
+  // 角色注册表同理：谁在跟你说话、什么关系、可以聊什么。
+  try {
+    setRoleInfos(await api.listRoles());
+    // 欢迎页先于注册表渲染，这里补一次——否则开场话题会停在兜底模板上。
+    if (document.querySelector('.welcome')) showWelcome();
+  } catch {
+    /* 保留兜底表 */
+  }
+
+  // 等级与奖牌：启动就算一次，侧栏一开始就有东西看。
+  void refreshAwards();
 
   try {
     store.config = await api.config();
@@ -379,6 +453,10 @@ async function boot(): Promise<void> {
   renderGoal();
   updateSendState();
   byId<HTMLTextAreaElement>('input').focus();
+
+  // 侧栏的智能评估：启动就评估一次。还没练过时后端会直接拒绝，
+  // 那是正常状态，安静收起来，别在侧栏摆一条报错。
+  void refreshAssessment(false, true);
 }
 
 void boot();

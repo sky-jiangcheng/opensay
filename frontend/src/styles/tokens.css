@@ -1,0 +1,176 @@
+/* OpenSay 设计令牌（Design Tokens）。
+ *
+ * 全局唯一的视觉常量来源：颜色、字号、间距、圆角、阴影、动效。
+ * 页面与组件样式一律引用这里的变量，不允许再写死具体色值。
+ *
+ * 取向：暖色纸感、低饱和、几乎无渐变与高光，
+ * 靠留白、字重与 1px 细线建立层级；强调色是陶土橙，只用于「可交互」与「当前态」。
+ */
+
+:root {
+  /* ---------- 字体 ---------- */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text",
+    "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei",
+    sans-serif;
+  --font-read: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", "Sitka Text",
+    Charter, Georgia, "Songti SC", "Noto Serif CJK SC", "Noto Serif SC", serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  /* ---------- 字号阶梯 ---------- */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-base: 13.5px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
+  --fs-2xl: 22px;
+
+  /* ---------- 间距阶梯（4 的倍数，组件内只用这一套） ---------- */
+  --sp-1: 4px;
+  --sp-2: 6px;
+  --sp-3: 8px;
+  --sp-4: 12px;
+  --sp-5: 16px;
+  --sp-6: 20px;
+  --sp-7: 24px;
+  --sp-8: 32px;
+  --sp-9: 40px;
+
+  /* ---------- 圆角 ---------- */
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-full: 999px;
+
+  /* ---------- 动效 ---------- */
+  --dur-1: 120ms;
+  --dur-2: 180ms;
+  --dur-3: 280ms;
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  /* ---------- 暗色主题（默认） ---------- */
+  --bg: #1e1d1c;
+  --bg-side: #171614;
+  --bg-panel: #262624;
+  --bg-elevated: #30302e;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.095);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --line-soft: rgba(255, 255, 255, 0.045);
+  --text: #f6f5ef;
+  --text-dim: #bcbab0;
+  --text-faint: #8d8b82;
+  --accent: #d97757;
+  --accent-strong: #cd6845;
+  --accent-soft: rgba(217, 119, 87, 0.16);
+  --good: #63b487;
+  --warn: #d9a03c;
+  --bad: #e0564b;
+  --warn-soft: rgba(217, 160, 60, 0.14);
+  /* 中文提示（小译）：与暖色主调刻意拉开，一眼分清「这句是提示，不是对话」 */
+  --hint: #63a8a0;
+  --hint-soft: rgba(99, 168, 160, 0.14);
+  --border: rgba(255, 255, 255, 0.08);
+  --track: rgba(255, 255, 255, 0.1);
+  --user-bubble: #30302e;
+  --user-border: rgba(255, 255, 255, 0.06);
+  --on-accent: #fffaf5;
+  --overlay: rgba(10, 9, 8, 0.58);
+  --shadow-menu: 0 10px 28px rgba(0, 0, 0, 0.42);
+  --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.5);
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.16);
+  --shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.2), 0 8px 24px rgba(0, 0, 0, 0.18);
+  --scroll-thumb: rgba(255, 255, 255, 0.1);
+
+  /* ---------- 奖牌（金银铜 + 皇冠） ---------- */
+  --medal-gold: #e0b23c;
+  --medal-silver: #b6bac2;
+  --medal-bronze: #c98a5b;
+  --medal-crown: #e6b93f;
+
+  /* ---------- 语义别名（组件层只认这一组） ---------- */
+  --surface-app: var(--bg);
+  --surface-sunken: var(--bg-side);
+  --surface-panel: var(--bg-panel);
+  --surface-raise: var(--bg-elevated);
+  /* 输入控件比面板更「凹」，与面板拉开一档 */
+  --surface-control: #1a1918;
+  --surface-hover: var(--bg-hover);
+  --surface-active: var(--bg-active);
+  --text-strong: var(--text);
+  --text-base: var(--text-dim);
+  --text-muted: var(--text-faint);
+  --line-hair: var(--line-soft);
+  --line-border: var(--line);
+  --line-emphasis: var(--line-strong);
+  --focus-ring: 0 0 0 3px var(--accent-soft);
+  --good-soft: rgba(99, 180, 135, 0.14);
+  --bad-soft: rgba(224, 86, 75, 0.14);
+  --accent-wash: var(--accent-soft);
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #fbfaf6;
+  --bg-side: #f2f0e9;
+  --bg-panel: #ffffff;
+  --bg-elevated: #f7f5ef;
+  --bg-hover: rgba(31, 30, 29, 0.045);
+  --bg-active: rgba(31, 30, 29, 0.08);
+  --line: rgba(31, 30, 29, 0.1);
+  --line-strong: rgba(31, 30, 29, 0.17);
+  --line-soft: rgba(31, 30, 29, 0.055);
+  --text: #1f1e1d;
+  --text-dim: #5c5b55;
+  --text-faint: #8b8981;
+  --accent: #c96442;
+  --accent-strong: #b85535;
+  --accent-soft: rgba(201, 100, 66, 0.11);
+  --good: #2f7d52;
+  --warn: #976812;
+  --bad: #c0392f;
+  --warn-soft: rgba(151, 104, 18, 0.11);
+  --hint: #3d8880;
+  --hint-soft: rgba(61, 136, 128, 0.11);
+  --border: rgba(31, 30, 29, 0.1);
+  --track: rgba(31, 30, 29, 0.09);
+  --user-bubble: #f1eee6;
+  --user-border: rgba(31, 30, 29, 0.06);
+  --on-accent: #fffaf5;
+  --overlay: rgba(31, 30, 29, 0.34);
+  --shadow-menu: 0 10px 28px rgba(31, 30, 29, 0.12);
+  --shadow-modal: 0 24px 60px rgba(31, 30, 29, 0.16);
+  --shadow-soft: 0 1px 2px rgba(31, 30, 29, 0.05);
+  --shadow-composer: 0 1px 2px rgba(31, 30, 29, 0.05), 0 8px 24px rgba(31, 30, 29, 0.06);
+  --scroll-thumb: rgba(31, 30, 29, 0.14);
+
+  /* ---------- 奖牌（金银铜 + 皇冠） ---------- */
+  --medal-gold: #a8781a;
+  --medal-silver: #7f858f;
+  --medal-bronze: #9b5f30;
+  --medal-crown: #a8781a;
+
+  --surface-app: var(--bg);
+  --surface-sunken: var(--bg-side);
+  --surface-panel: var(--bg-panel);
+  --surface-raise: var(--bg-elevated);
+  --surface-control: #fdfcf9;
+  --surface-hover: var(--bg-hover);
+  --surface-active: var(--bg-active);
+  --text-strong: var(--text);
+  --text-base: var(--text-dim);
+  --text-muted: var(--text-faint);
+  --line-hair: var(--line-soft);
+  --line-border: var(--line);
+  --line-emphasis: var(--line-strong);
+  --focus-ring: 0 0 0 3px var(--accent-soft);
+  --good-soft: rgba(47, 125, 82, 0.11);
+  --bad-soft: rgba(192, 57, 47, 0.1);
+  --accent-wash: var(--accent-soft);
+
+  color-scheme: light;
+}

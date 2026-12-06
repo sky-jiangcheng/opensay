@@ -4,10 +4,10 @@
 //! （例如保存老师反馈失败时，一个提示了另一个静默吞掉）。
 //! 现在只有这一份实现，两个前端只负责「怎么显示」。
 
-use opensay_app::CoachService;
+use opensay_app::{CoachService, StreamEvent};
 use opensay_core::{
     coach_feedback_prompt, follow_up_question, is_released, Config, MachineSnapshot, ScoreReport,
-    Thresholds, Verdict,
+    SessionMode, Thresholds, Verdict, HINT_ROLE,
 };
 use opensay_model::ChatMessage;
 
@@ -23,8 +23,12 @@ pub enum TurnEvent {
     },
     /// 流式增量文本。
     Token(String),
+    /// 流式内容作废（模型说成中文，要重来一次）。
+    Reset,
     /// 打分报告（已渲染成纯文本）。出现在老师反馈之前。
     Report(String),
+    /// 中文提示助手小译的话（陪练模式专用）。
+    Hint(String),
     /// 下一轮的问题。前端用它更新话题栏。
     Prompt(String),
     /// 系统提示（失败原因等）。
@@ -85,7 +89,12 @@ where
     }
 
     let snapshot = match service
-        .score_answer(config, topic.to_string(), answer.to_string())
+        .score_answer(
+            config,
+            topic.to_string(),
+            answer.to_string(),
+            SessionMode::Coach,
+        )
         .await
     {
         Ok(s) => s,
@@ -131,6 +140,8 @@ where
 
     if snapshot.state != opensay_core::PracticeState::TurnComplete {
         outcome.finished = false;
+        // 本轮没过关也要给中文提示：这是最需要「用中文讲清楚」的时刻。
+        emit_chinese_hint(service, config, topic, answer, &mut on_event).await;
         on_event(TurnEvent::Status {
             hint: Some("输入回答".to_string()),
             busy: Some(false),
@@ -159,9 +170,15 @@ where
     let mut streamed = String::new();
     let mut coach_reply = String::new();
     match service
-        .chat_stream(config, history.clone(), |delta| {
-            streamed.push_str(delta);
-            on_event(TurnEvent::Token(delta.to_string()));
+        .chat_stream(config, history.clone(), |event| match event {
+            StreamEvent::Token(delta) => {
+                streamed.push_str(delta);
+                on_event(TurnEvent::Token(delta.to_string()));
+            }
+            StreamEvent::Reset => {
+                streamed.clear();
+                on_event(TurnEvent::Reset);
+            }
         })
         .await
     {
@@ -193,6 +210,9 @@ where
 
     outcome.coach_reply = coach_reply.clone();
 
+    // 老师的英语回话说完了，再由小译用中文补一句提示。
+    emit_chinese_hint(service, config, topic, answer, &mut on_event).await;
+
     let next_prompt = follow_up_question(&coach_reply).unwrap_or_else(|| session_topic.to_string());
     match service.next_turn(Some(next_prompt.clone())).await {
         Ok(next) => {
@@ -223,6 +243,31 @@ where
     });
 
     outcome
+}
+
+/// 生成中文提示并落库；失败只提示一句，不打断这一轮。
+///
+/// 中文提示是陪练里的第二个角色（小译）说的话：对方角色讲英语，
+/// 她讲中文。落库用独立的角色标识，恢复会话时不会混进英语上下文。
+async fn emit_chinese_hint<F>(
+    service: &CoachService,
+    config: &Config,
+    topic: &str,
+    answer: &str,
+    on_event: &mut F,
+) where
+    F: FnMut(TurnEvent),
+{
+    match service.coach_hint(config, topic, answer).await {
+        Ok(hint) if !hint.trim().is_empty() => {
+            on_event(TurnEvent::Hint(hint.clone()));
+            if let Err(e) = service.record_message(HINT_ROLE.to_string(), hint).await {
+                on_event(TurnEvent::Notice(format!("保存中文提示失败：{e}")));
+            }
+        }
+        Ok(_) => {}
+        Err(e) => on_event(TurnEvent::Notice(format!("生成中文提示失败：{e}"))),
+    }
 }
 
 /// 把快照里的状态渲染成「状态 / 次数」提示行。

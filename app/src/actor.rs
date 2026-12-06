@@ -8,9 +8,9 @@
 
 use opensay_core::{
     is_released, state_after_score, CoachError, ExportFormat, MachineSnapshot, MessageRecord,
-    PracticeAction, PracticeMachine, PracticeState, ScoreReport, ScoreWrite, Session,
-    SessionExport, SessionFilter, SessionHistory, SessionRepo, SessionSort, SessionSpec,
-    Thresholds, Transition, TurnRecord, TurnSpec, TurnWrite,
+    PracticeAction, PracticeMachine, PracticeState, RoleId, ScoreReport, ScoreWrite, Session,
+    SessionExport, SessionFilter, SessionHistory, SessionMode, SessionRepo, SessionSort,
+    SessionSpec, Thresholds, Transition, TurnRecord, TurnSpec, TurnWrite,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot};
@@ -31,6 +31,10 @@ pub struct PersistMeta {
     pub answer: String,
     pub model_id: String,
     pub config_version: String,
+    /// 本次会话的对话对象；留空表示用默认角色。
+    pub role: Option<RoleId>,
+    /// 本次会话的模式（陪练 / 自由对话）。
+    pub mode: SessionMode,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -58,6 +62,10 @@ pub enum CoachCommand {
         session_id: String,
         reply: Reply<SessionHistory>,
     },
+    /// 当前轮最近一次打分；中文提示助手据此拿到这一轮的素材。
+    CurrentReport {
+        reply: Reply<Option<ScoreReport>>,
+    },
     GetSession {
         session_id: String,
         reply: Reply<Session>,
@@ -80,7 +88,14 @@ pub enum CoachCommand {
     StartSession {
         topic: String,
         config_version: String,
+        role: Option<RoleId>,
+        mode: SessionMode,
         reply: Reply<Session>,
+    },
+    /// 换陪练对象：当前会话的记录同步跟着换。
+    SetRole {
+        role: Option<RoleId>,
+        reply: Reply<()>,
     },
     Restore {
         session_id: String,
@@ -177,6 +192,9 @@ impl CoachActor {
             CoachCommand::SessionHistory { session_id, reply } => {
                 let _ = reply.send(self.session_history(&session_id));
             }
+            CoachCommand::CurrentReport { reply } => {
+                let _ = reply.send(self.current_report());
+            }
             CoachCommand::GetSession { session_id, reply } => {
                 let _ = reply.send(self.get_session(&session_id));
             }
@@ -199,9 +217,14 @@ impl CoachActor {
             CoachCommand::StartSession {
                 topic,
                 config_version,
+                role,
+                mode,
                 reply,
             } => {
-                let _ = reply.send(self.start_session(&topic, &config_version));
+                let _ = reply.send(self.start_session(&topic, &config_version, role, mode));
+            }
+            CoachCommand::SetRole { role, reply } => {
+                let _ = reply.send(self.set_role(role));
             }
             CoachCommand::Restore { session_id, reply } => {
                 let _ = reply.send(self.restore(&session_id));
@@ -343,6 +366,26 @@ impl CoachActor {
         })
     }
 
+    /// 当前轮最近一次打分。
+    ///
+    /// 中文提示助手要拿到这一轮的评分与升级说法，
+    /// 但它不该由调用方转手传进来——落库的那份才是权威。
+    fn current_report(&self) -> Result<Option<ScoreReport>, CoachError> {
+        let Some(turn_id) = self.current.turn_id.as_ref() else {
+            return Ok(None);
+        };
+        let Some(score) = self.repo.last_score(turn_id)? else {
+            return Ok(None);
+        };
+        Ok(Some(ScoreReport {
+            dimensions: score.dimensions,
+            total: score.total,
+            comments: Vec::new(),
+            upgrade: score.upgrade,
+            alternatives: score.alternatives,
+        }))
+    }
+
     fn get_session(&self, session_id: &str) -> Result<Session, CoachError> {
         self.repo
             .get_session(session_id)?
@@ -434,6 +477,8 @@ impl CoachActor {
                 topic: &meta.topic,
                 config_version: &meta.config_version,
                 at: now,
+                role: meta.role,
+                mode: meta.mode,
             }),
             turn_id: self.current.turn_id.as_deref(),
             new_turn: need_turn.then_some(TurnSpec {
@@ -450,6 +495,8 @@ impl CoachActor {
                 verdict: report.verdict(&self.thresholds),
                 dimensions: &report.dimensions,
                 model_id: &meta.model_id,
+                upgrade: report.upgrade.as_deref(),
+                alternatives: &report.alternatives,
             },
             state: self.machine.state(),
             attempts: attempt,
@@ -476,10 +523,16 @@ impl CoachActor {
         Ok(())
     }
 
-    fn start_session(&mut self, topic: &str, config_version: &str) -> Result<Session, CoachError> {
+    fn start_session(
+        &mut self,
+        topic: &str,
+        config_version: &str,
+        role: Option<RoleId>,
+        mode: SessionMode,
+    ) -> Result<Session, CoachError> {
         let session = self
             .repo
-            .create_session(topic, config_version, now_millis())?;
+            .create_session(topic, config_version, now_millis(), role, mode)?;
         self.machine = PracticeMachine::new(self.thresholds);
         // 会话一建立就落一条轮次，消息与打分才有稳定的归属。
         let turn = self.repo.create_turn(&session.id, 1, topic, now_millis())?;
@@ -490,6 +543,14 @@ impl CoachActor {
             prompt: topic.to_string(),
         };
         Ok(session)
+    }
+
+    /// 换陪练对象。当前会话的角色列跟着更新，历史才解释得通。
+    fn set_role(&mut self, role: Option<RoleId>) -> Result<(), CoachError> {
+        if let Some(session_id) = self.current.session_id.as_deref() {
+            self.repo.set_session_role(session_id, role)?;
+        }
+        Ok(())
     }
 
     fn rename_session(&mut self, session_id: &str, topic: &str) -> Result<Session, CoachError> {
@@ -559,6 +620,7 @@ impl CoachActor {
             dimensions: s.dimensions,
             total: s.total,
             comments: vec![],
+            ..Default::default()
         });
 
         self.machine = PracticeMachine::restore(self.thresholds, state, attempts, report);
@@ -726,6 +788,12 @@ impl CoachHandle {
             .await
     }
 
+    /// 当前轮最近一次打分；没有轮次或还没打分时返回 `None`。
+    pub async fn current_report(&self) -> Result<Option<ScoreReport>, CoachError> {
+        self.call(|reply| CoachCommand::CurrentReport { reply })
+            .await
+    }
+
     pub async fn get_session(&self, session_id: String) -> Result<Session, CoachError> {
         self.call(|reply| CoachCommand::GetSession { session_id, reply })
             .await
@@ -761,13 +829,22 @@ impl CoachHandle {
         &self,
         topic: String,
         config_version: String,
+        role: Option<RoleId>,
+        mode: SessionMode,
     ) -> Result<Session, CoachError> {
         self.call(|reply| CoachCommand::StartSession {
             topic,
             config_version,
+            role,
+            mode,
             reply,
         })
         .await
+    }
+
+    pub async fn set_role(&self, role: Option<RoleId>) -> Result<(), CoachError> {
+        self.call(|reply| CoachCommand::SetRole { role, reply })
+            .await
     }
 
     pub async fn restore(&self, session_id: String) -> Result<MachineSnapshot, CoachError> {

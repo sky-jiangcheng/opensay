@@ -6,8 +6,8 @@
 //! - 时间戳统一用 Unix 毫秒，避免时区问题。
 
 use opensay_core::{
-    MessageRecord, PersistedTurn, PracticeState, RepoError, ScoreRecord, Session, SessionFilter,
-    SessionRepo, SessionSort, TurnRecord, TurnWrite, Verdict,
+    MessageRecord, PersistedTurn, PracticeState, RepoError, RoleId, ScoreRecord, Session,
+    SessionFilter, SessionMode, SessionRepo, SessionSort, TurnRecord, TurnWrite, Verdict,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
@@ -17,7 +17,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   topic          TEXT NOT NULL,
   config_version TEXT NOT NULL,
   started_at     INTEGER NOT NULL,
-  pinned         INTEGER NOT NULL DEFAULT 0
+  pinned         INTEGER NOT NULL DEFAULT 0,
+  role           TEXT,
+  mode           TEXT NOT NULL DEFAULT 'coach'
 );
 
 CREATE TABLE IF NOT EXISTS turns (
@@ -39,14 +41,16 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 CREATE TABLE IF NOT EXISTS scores (
-  id              TEXT PRIMARY KEY,
-  turn_id         TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
-  attempt         INTEGER NOT NULL,
-  total           INTEGER NOT NULL,
-  verdict         TEXT NOT NULL,
-  dimensions_json TEXT NOT NULL,
-  model_id        TEXT NOT NULL,
-  created_at      INTEGER NOT NULL
+  id                TEXT PRIMARY KEY,
+  turn_id           TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+  attempt           INTEGER NOT NULL,
+  total             INTEGER NOT NULL,
+  verdict           TEXT NOT NULL,
+  dimensions_json   TEXT NOT NULL,
+  model_id          TEXT NOT NULL,
+  created_at        INTEGER NOT NULL,
+  upgrade           TEXT,
+  alternatives_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id);
@@ -77,7 +81,56 @@ impl SqliteRepo {
 
     fn migrate(&self) -> Result<(), RepoError> {
         self.conn.execute_batch(SCHEMA).map_err(backend)?;
-        self.ensure_pinned_column()
+        self.ensure_pinned_column()?;
+        self.ensure_role_column()?;
+        self.ensure_mode_column()?;
+        self.ensure_upgrade_columns()
+    }
+
+    /// 老库没有「升级表达」这两列：补上，让旧记录也有地方存照抄句。
+    fn ensure_upgrade_columns(&self) -> Result<(), RepoError> {
+        for (column, ddl) in [
+            ("upgrade", "ALTER TABLE scores ADD COLUMN upgrade TEXT"),
+            (
+                "alternatives_json",
+                "ALTER TABLE scores ADD COLUMN alternatives_json TEXT NOT NULL DEFAULT '[]'",
+            ),
+        ] {
+            let exists: i64 = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('scores') WHERE name = ?1",
+                    [column],
+                    |r| r.get(0),
+                )
+                .map_err(backend)?;
+            if exists == 0 {
+                self.conn.execute(ddl, []).map_err(backend)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 老库没有 `mode` 列：补上，让「陪练 / 自由对话」分得开。
+    /// 旧记录一律算陪练模式——历史上只有陪练这一种。
+    fn ensure_mode_column(&self) -> Result<(), RepoError> {
+        let exists: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'mode'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(backend)?;
+        if exists == 0 {
+            self.conn
+                .execute(
+                    "ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'coach'",
+                    [],
+                )
+                .map_err(backend)?;
+        }
+        Ok(())
     }
 
     /// 老库没有 `pinned` 列，启动时补上，避免升级后列表查询失败。
@@ -96,6 +149,25 @@ impl SqliteRepo {
                     "ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
                     [],
                 )
+                .map_err(backend)?;
+        }
+        Ok(())
+    }
+
+    /// 老库没有 `role` 列：补上，让「这段对话是跟谁说的」能被记下来。
+    /// 旧记录留空，界面上按默认角色显示，不追溯猜测。
+    fn ensure_role_column(&self) -> Result<(), RepoError> {
+        let exists: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'role'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(backend)?;
+        if exists == 0 {
+            self.conn
+                .execute("ALTER TABLE sessions ADD COLUMN role TEXT", [])
                 .map_err(backend)?;
         }
         Ok(())
@@ -155,6 +227,10 @@ fn build_session_query(
             clauses.push("started_at >= ?");
             values.push(Value::Integer(at));
         }
+        SessionFilter::Mode(mode) => {
+            clauses.push("mode = ?");
+            values.push(Value::Text(mode.as_str().to_string()));
+        }
     }
 
     let where_sql = if clauses.is_empty() {
@@ -163,7 +239,7 @@ fn build_session_query(
         format!(" WHERE {}", clauses.join(" AND "))
     };
     let sql = format!(
-        "SELECT id, topic, config_version, started_at, pinned FROM sessions{where_sql}
+        "SELECT id, topic, config_version, started_at, pinned, role, mode FROM sessions{where_sql}
          ORDER BY {} LIMIT {limit}",
         order_clause(sort)
     );
@@ -177,6 +253,15 @@ fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
         config_version: r.get(2)?,
         started_at: r.get(3)?,
         pinned: r.get(4)?,
+        role: r
+            .get::<_, Option<String>>(5)?
+            .as_deref()
+            .and_then(RoleId::parse),
+        mode: r
+            .get::<_, Option<String>>(6)?
+            .as_deref()
+            .and_then(SessionMode::parse)
+            .unwrap_or_default(),
     })
 }
 
@@ -231,6 +316,8 @@ struct RawScore {
     dimensions_json: String,
     model_id: String,
     created_at: i64,
+    upgrade: Option<String>,
+    alternatives_json: String,
 }
 
 impl RawScore {
@@ -244,6 +331,8 @@ impl RawScore {
             dimensions_json: r.get(5)?,
             model_id: r.get(6)?,
             created_at: r.get(7)?,
+            upgrade: r.get(8)?,
+            alternatives_json: r.get(9)?,
         })
     }
 
@@ -252,6 +341,8 @@ impl RawScore {
             .ok_or_else(|| RepoError::Backend(format!("未知判定: {}", self.verdict)))?;
         let dimensions = serde_json::from_str(&self.dimensions_json)
             .map_err(|e| RepoError::Backend(format!("维度 JSON 损坏: {e}")))?;
+        let alternatives = serde_json::from_str(&self.alternatives_json)
+            .map_err(|e| RepoError::Backend(format!("备选说法 JSON 损坏: {e}")))?;
         Ok(ScoreRecord {
             id: self.id,
             turn_id: self.turn_id,
@@ -261,13 +352,15 @@ impl RawScore {
             dimensions,
             model_id: self.model_id,
             created_at: self.created_at,
+            upgrade: self.upgrade,
+            alternatives,
         })
     }
 }
 
 const TURN_COLS: &str = "id, session_id, ordinal, prompt, state, attempts, created_at";
 const SCORE_COLS: &str =
-    "id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at";
+    "id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at, upgrade, alternatives_json";
 
 impl SessionRepo for SqliteRepo {
     fn create_session(
@@ -275,6 +368,8 @@ impl SessionRepo for SqliteRepo {
         topic: &str,
         config_version: &str,
         at: i64,
+        role: Option<RoleId>,
+        mode: SessionMode,
     ) -> Result<Session, RepoError> {
         let session = Session {
             id: new_id("ses"),
@@ -282,14 +377,38 @@ impl SessionRepo for SqliteRepo {
             config_version: config_version.to_string(),
             started_at: at,
             pinned: false,
+            role,
+            mode,
         };
         self.conn
             .execute(
-                "INSERT INTO sessions (id, topic, config_version, started_at) VALUES (?1, ?2, ?3, ?4)",
-                params![&session.id, &session.topic, &session.config_version, session.started_at],
+                "INSERT INTO sessions (id, topic, config_version, started_at, role, mode)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    &session.id,
+                    &session.topic,
+                    &session.config_version,
+                    session.started_at,
+                    session.role.map(|r| r.as_str().to_string()),
+                    session.mode.as_str()
+                ],
             )
             .map_err(backend)?;
         Ok(session)
+    }
+
+    fn set_session_role(
+        &mut self,
+        session_id: &str,
+        role: Option<RoleId>,
+    ) -> Result<(), RepoError> {
+        self.conn
+            .execute(
+                "UPDATE sessions SET role = ?2 WHERE id = ?1",
+                params![session_id, role.map(|r| r.as_str().to_string())],
+            )
+            .map_err(backend)?;
+        Ok(())
     }
 
     fn create_turn(
@@ -348,10 +467,12 @@ impl SessionRepo for SqliteRepo {
     fn append_score(&mut self, score: &ScoreRecord) -> Result<(), RepoError> {
         let dims = serde_json::to_string(&score.dimensions)
             .map_err(|e| RepoError::Backend(format!("维度序列化失败: {e}")))?;
+        let alts = serde_json::to_string(&score.alternatives)
+            .map_err(|e| RepoError::Backend(format!("备选说法序列化失败: {e}")))?;
         self.conn
             .execute(
-                "INSERT INTO scores (id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO scores (id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at, upgrade, alternatives_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     &score.id,
                     &score.turn_id,
@@ -360,7 +481,9 @@ impl SessionRepo for SqliteRepo {
                     score.verdict.as_str(),
                     dims,
                     &score.model_id,
-                    score.created_at
+                    score.created_at,
+                    &score.upgrade,
+                    alts
                 ],
             )
             .map_err(backend)?;
@@ -449,9 +572,11 @@ impl SessionRepo for SqliteRepo {
 
         let dims = serde_json::to_string(write.score.dimensions)
             .map_err(|e| RepoError::Backend(format!("维度序列化失败: {e}")))?;
+        let alts = serde_json::to_string(write.score.alternatives)
+            .map_err(|e| RepoError::Backend(format!("备选说法序列化失败: {e}")))?;
         tx.execute(
-            "INSERT INTO scores (id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO scores (id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at, upgrade, alternatives_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 new_id("scr"),
                 &turn_id,
@@ -460,7 +585,9 @@ impl SessionRepo for SqliteRepo {
                 write.score.verdict.as_str(),
                 dims,
                 write.score.model_id,
-                write.at
+                write.at,
+                write.score.upgrade,
+                alts
             ],
         )
         .map_err(backend)?;
@@ -544,7 +671,7 @@ impl SessionRepo for SqliteRepo {
             .conn
             .prepare(
                 "SELECT s.id, s.turn_id, s.attempt, s.total, s.verdict,
-                        s.dimensions_json, s.model_id, s.created_at
+                        s.dimensions_json, s.model_id, s.created_at, s.upgrade, s.alternatives_json
                  FROM scores s
                  JOIN turns t ON t.id = s.turn_id
                  WHERE t.session_id = ?1
@@ -627,7 +754,7 @@ impl SessionRepo for SqliteRepo {
     fn get_session(&self, session_id: &str) -> Result<Option<Session>, RepoError> {
         self.conn
             .query_row(
-                "SELECT id, topic, config_version, started_at, pinned
+                "SELECT id, topic, config_version, started_at, pinned, role, mode
                  FROM sessions WHERE id = ?1",
                 params![session_id],
                 |r| {
@@ -637,6 +764,15 @@ impl SessionRepo for SqliteRepo {
                         config_version: r.get(2)?,
                         started_at: r.get(3)?,
                         pinned: r.get(4)?,
+                        role: r
+                            .get::<_, Option<String>>(5)?
+                            .as_deref()
+                            .and_then(RoleId::parse),
+                        mode: r
+                            .get::<_, Option<String>>(6)?
+                            .as_deref()
+                            .and_then(SessionMode::parse)
+                            .unwrap_or_default(),
                     })
                 },
             )

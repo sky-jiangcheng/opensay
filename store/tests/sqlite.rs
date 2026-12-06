@@ -2,7 +2,7 @@
 
 use opensay_core::{
     DimensionScore, PracticeMachine, PracticeState, ScoreRecord, ScoreReport, SessionFilter,
-    SessionRepo, SessionSort, Thresholds, TurnRecord, Verdict,
+    SessionMode, SessionRepo, SessionSort, Thresholds, TurnRecord, Verdict,
 };
 use opensay_store::SqliteRepo;
 
@@ -29,6 +29,8 @@ fn make_score(turn_id: &str, attempt: u32, total: u8, at: i64) -> ScoreRecord {
         }],
         model_id: "qwen2.5:7b".to_string(),
         created_at: at,
+        upgrade: None,
+        alternatives: vec![],
     }
 }
 
@@ -36,7 +38,13 @@ fn make_score(turn_id: &str, attempt: u32, total: u8, at: i64) -> ScoreRecord {
 fn session_turn_and_score_roundtrip() {
     let mut r = repo();
     let session = r
-        .create_session("Describe your hometown", "1.0.0", 1_000)
+        .create_session(
+            "Describe your hometown",
+            "1.0.0",
+            1_000,
+            None,
+            SessionMode::Coach,
+        )
         .unwrap();
     assert!(session.id.starts_with("ses_"));
 
@@ -68,7 +76,9 @@ fn save_turn_state_rejects_unknown_turn() {
 #[test]
 fn last_score_returns_most_recent_attempt() {
     let mut r = repo();
-    let s = r.create_session("t", "1.0.0", 1).unwrap();
+    let s = r
+        .create_session("t", "1.0.0", 1, None, SessionMode::Coach)
+        .unwrap();
     let t = r.create_turn(&s.id, 1, "p", 2).unwrap();
     r.append_score(&make_score(&t.id, 1, 55, 10)).unwrap();
     r.append_score(&make_score(&t.id, 2, 91, 20)).unwrap();
@@ -83,7 +93,9 @@ fn last_score_returns_most_recent_attempt() {
 #[test]
 fn low_score_turns_feeds_mistake_book() {
     let mut r = repo();
-    let s = r.create_session("topic", "1.0.0", 1).unwrap();
+    let s = r
+        .create_session("topic", "1.0.0", 1, None, SessionMode::Coach)
+        .unwrap();
     let t1 = r.create_turn(&s.id, 1, "p1", 10).unwrap();
     let t2 = r.create_turn(&s.id, 2, "p2", 20).unwrap();
     let t3 = r.create_turn(&s.id, 3, "p3", 30).unwrap();
@@ -103,7 +115,13 @@ fn low_score_turns_feeds_mistake_book() {
 fn restore_machine_from_store() {
     let mut r = repo();
     let s = r
-        .create_session("Describe your hometown", "1.0.0", 1_000)
+        .create_session(
+            "Describe your hometown",
+            "1.0.0",
+            1_000,
+            None,
+            SessionMode::Coach,
+        )
         .unwrap();
     let t = r.create_turn(&s.id, 1, "Part 1", 1_001).unwrap();
 
@@ -122,6 +140,7 @@ fn restore_machine_from_store() {
         dimensions: last.dimensions.clone(),
         total: last.total,
         comments: vec![],
+        ..Default::default()
     };
     let mut machine = PracticeMachine::restore(
         Thresholds::default(),
@@ -142,9 +161,12 @@ fn restore_machine_from_store() {
 #[test]
 fn list_sessions_is_recent_first() {
     let mut r = repo();
-    r.create_session("old", "1.0.0", 100).unwrap();
-    r.create_session("new", "1.0.0", 300).unwrap();
-    r.create_session("mid", "1.0.0", 200).unwrap();
+    r.create_session("old", "1.0.0", 100, None, SessionMode::Coach)
+        .unwrap();
+    r.create_session("new", "1.0.0", 300, None, SessionMode::Coach)
+        .unwrap();
+    r.create_session("mid", "1.0.0", 200, None, SessionMode::Coach)
+        .unwrap();
 
     let sessions = r
         .list_sessions(10, SessionSort::Recent, SessionFilter::All)
@@ -157,7 +179,9 @@ fn list_sessions_is_recent_first() {
 #[test]
 fn get_session_returns_record_or_none() {
     let mut r = repo();
-    let s = r.create_session("topic", "1.0.0", 10).unwrap();
+    let s = r
+        .create_session("topic", "1.0.0", 10, None, SessionMode::Coach)
+        .unwrap();
 
     let found = r.get_session(&s.id).unwrap().expect("应能读到会话");
     assert_eq!(found, s);
@@ -167,11 +191,24 @@ fn get_session_returns_record_or_none() {
 #[test]
 fn search_sessions_is_case_insensitive_and_recent_first() {
     let mut r = repo();
-    r.create_session("Describe your hometown", "1.0.0", 100)
+    r.create_session(
+        "Describe your hometown",
+        "1.0.0",
+        100,
+        None,
+        SessionMode::Coach,
+    )
+    .unwrap();
+    r.create_session(
+        "describe your weekend",
+        "1.0.0",
+        300,
+        None,
+        SessionMode::Coach,
+    )
+    .unwrap();
+    r.create_session("Talk about food", "1.0.0", 200, None, SessionMode::Coach)
         .unwrap();
-    r.create_session("describe your weekend", "1.0.0", 300)
-        .unwrap();
-    r.create_session("Talk about food", "1.0.0", 200).unwrap();
 
     let hits = r
         .search_sessions("DESCRIBE", 10, SessionSort::Recent, SessionFilter::All)
@@ -190,9 +227,12 @@ fn search_sessions_is_case_insensitive_and_recent_first() {
 #[test]
 fn search_escapes_like_wildcards() {
     let mut r = repo();
-    r.create_session("100% done", "1.0.0", 100).unwrap();
-    r.create_session("100X done", "1.0.0", 200).unwrap();
-    r.create_session("under_score", "1.0.0", 300).unwrap();
+    r.create_session("100% done", "1.0.0", 100, None, SessionMode::Coach)
+        .unwrap();
+    r.create_session("100X done", "1.0.0", 200, None, SessionMode::Coach)
+        .unwrap();
+    r.create_session("under_score", "1.0.0", 300, None, SessionMode::Coach)
+        .unwrap();
 
     let percent = r
         .search_sessions("%", 10, SessionSort::Recent, SessionFilter::All)
@@ -210,7 +250,9 @@ fn search_escapes_like_wildcards() {
 #[test]
 fn rename_session_updates_topic() {
     let mut r = repo();
-    let s = r.create_session("old topic", "1.0.0", 10).unwrap();
+    let s = r
+        .create_session("old topic", "1.0.0", 10, None, SessionMode::Coach)
+        .unwrap();
 
     let renamed = r.rename_session(&s.id, "new topic").unwrap();
     assert_eq!(renamed.id, s.id);
@@ -232,8 +274,12 @@ fn rename_session_updates_topic() {
 #[test]
 fn delete_session_cascades_and_keeps_other_sessions() {
     let mut r = repo();
-    let doomed = r.create_session("doomed", "1.0.0", 100).unwrap();
-    let kept = r.create_session("kept", "1.0.0", 200).unwrap();
+    let doomed = r
+        .create_session("doomed", "1.0.0", 100, None, SessionMode::Coach)
+        .unwrap();
+    let kept = r
+        .create_session("kept", "1.0.0", 200, None, SessionMode::Coach)
+        .unwrap();
 
     let d = r.create_turn(&doomed.id, 1, "p", 101).unwrap();
     r.append_score(&make_score(&d.id, 1, 60, 102)).unwrap();
@@ -268,9 +314,15 @@ fn delete_session_cascades_and_keeps_other_sessions() {
 #[test]
 fn pinned_sessions_sort_first_across_modes() {
     let mut r = repo();
-    let alpha = r.create_session("alpha", "1.0.0", 100).unwrap();
-    let beta = r.create_session("beta", "1.0.0", 200).unwrap();
-    let gamma = r.create_session("gamma", "1.0.0", 300).unwrap();
+    let alpha = r
+        .create_session("alpha", "1.0.0", 100, None, SessionMode::Coach)
+        .unwrap();
+    let beta = r
+        .create_session("beta", "1.0.0", 200, None, SessionMode::Coach)
+        .unwrap();
+    let gamma = r
+        .create_session("gamma", "1.0.0", 300, None, SessionMode::Coach)
+        .unwrap();
 
     r.set_session_pinned(&alpha.id, true).unwrap();
 
@@ -306,7 +358,9 @@ fn pinned_sessions_sort_first_across_modes() {
 #[test]
 fn set_session_pinned_toggles_and_persists() {
     let mut r = repo();
-    let s = r.create_session("topic", "1.0.0", 1).unwrap();
+    let s = r
+        .create_session("topic", "1.0.0", 1, None, SessionMode::Coach)
+        .unwrap();
     assert!(!s.pinned);
 
     let pinned = r.set_session_pinned(&s.id, true).unwrap();
@@ -327,9 +381,17 @@ fn filter_pinned_and_recent_window() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64;
-    let recent = r.create_session("recent topic", "1.0.0", now).unwrap();
+    let recent = r
+        .create_session("recent topic", "1.0.0", now, None, SessionMode::Coach)
+        .unwrap();
     let old = r
-        .create_session("old topic", "1.0.0", now - 30 * 86_400_000)
+        .create_session(
+            "old topic",
+            "1.0.0",
+            now - 30 * 86_400_000,
+            None,
+            SessionMode::Coach,
+        )
         .unwrap();
     r.set_session_pinned(&old.id, true).unwrap();
 
@@ -365,8 +427,12 @@ fn filter_pinned_and_recent_window() {
 #[test]
 fn filter_low_score_sessions() {
     let mut r = repo();
-    let good = r.create_session("good session", "1.0.0", 100).unwrap();
-    let low = r.create_session("low session", "1.0.0", 200).unwrap();
+    let good = r
+        .create_session("good session", "1.0.0", 100, None, SessionMode::Coach)
+        .unwrap();
+    let low = r
+        .create_session("low session", "1.0.0", 200, None, SessionMode::Coach)
+        .unwrap();
 
     let gt = r.create_turn(&good.id, 1, "p", 101).unwrap();
     r.append_score(&make_score(&gt.id, 1, 95, 102)).unwrap();
@@ -428,9 +494,15 @@ fn legacy_database_gets_pinned_column_on_open() {
 #[test]
 fn multiple_pinned_sessions_stay_above_unpinned() {
     let mut r = repo();
-    let a = r.create_session("a", "1.0.0", 100).unwrap();
-    let b = r.create_session("b", "1.0.0", 200).unwrap();
-    let c = r.create_session("c", "1.0.0", 300).unwrap();
+    let a = r
+        .create_session("a", "1.0.0", 100, None, SessionMode::Coach)
+        .unwrap();
+    let b = r
+        .create_session("b", "1.0.0", 200, None, SessionMode::Coach)
+        .unwrap();
+    let c = r
+        .create_session("c", "1.0.0", 300, None, SessionMode::Coach)
+        .unwrap();
 
     r.set_session_pinned(&a.id, true).unwrap();
     r.set_session_pinned(&c.id, true).unwrap();
@@ -466,7 +538,9 @@ fn pinned_state_survives_reopen() {
     let session_id;
     {
         let mut r = SqliteRepo::open(&path_str).unwrap();
-        let s = r.create_session("persisted pin", "1.0.0", 100).unwrap();
+        let s = r
+            .create_session("persisted pin", "1.0.0", 100, None, SessionMode::Coach)
+            .unwrap();
         r.set_session_pinned(&s.id, true).unwrap();
         session_id = s.id;
     }
@@ -490,9 +564,14 @@ fn pinned_state_survives_reopen() {
 #[test]
 fn search_combines_with_pinned_filter() {
     let mut r = repo();
-    let pinned = r.create_session("Alpha pinned", "1.0.0", 300).unwrap();
-    let plain = r.create_session("Alpha plain", "1.0.0", 200).unwrap();
-    r.create_session("Beta other", "1.0.0", 100).unwrap();
+    let pinned = r
+        .create_session("Alpha pinned", "1.0.0", 300, None, SessionMode::Coach)
+        .unwrap();
+    let plain = r
+        .create_session("Alpha plain", "1.0.0", 200, None, SessionMode::Coach)
+        .unwrap();
+    r.create_session("Beta other", "1.0.0", 100, None, SessionMode::Coach)
+        .unwrap();
     r.set_session_pinned(&pinned.id, true).unwrap();
 
     let hits = r
@@ -511,8 +590,11 @@ fn search_combines_with_pinned_filter() {
 #[test]
 fn recent_filter_includes_exact_boundary() {
     let mut r = repo();
-    let boundary = r.create_session("boundary", "1.0.0", 1_000).unwrap();
-    r.create_session("before", "1.0.0", 999).unwrap();
+    let boundary = r
+        .create_session("boundary", "1.0.0", 1_000, None, SessionMode::Coach)
+        .unwrap();
+    r.create_session("before", "1.0.0", 999, None, SessionMode::Coach)
+        .unwrap();
 
     // `Since` 是闭区间：时间戳恰好等于边界也要包含。
     let hits = r
@@ -525,10 +607,18 @@ fn recent_filter_includes_exact_boundary() {
 #[test]
 fn filter_sort_and_limit_combine() {
     let mut r = repo();
-    let s1 = r.create_session("low one", "1.0.0", 100).unwrap();
-    let s2 = r.create_session("low two", "1.0.0", 200).unwrap();
-    let s3 = r.create_session("low three", "1.0.0", 300).unwrap();
-    let good = r.create_session("good", "1.0.0", 400).unwrap();
+    let s1 = r
+        .create_session("low one", "1.0.0", 100, None, SessionMode::Coach)
+        .unwrap();
+    let s2 = r
+        .create_session("low two", "1.0.0", 200, None, SessionMode::Coach)
+        .unwrap();
+    let s3 = r
+        .create_session("low three", "1.0.0", 300, None, SessionMode::Coach)
+        .unwrap();
+    let good = r
+        .create_session("good", "1.0.0", 400, None, SessionMode::Coach)
+        .unwrap();
 
     let t1 = r.create_turn(&s1.id, 1, "p", 101).unwrap();
     r.append_score(&make_score(&t1.id, 1, 60, 102)).unwrap();
@@ -547,4 +637,76 @@ fn filter_sort_and_limit_combine() {
     assert_eq!(hits[0].id, s1.id);
     assert_eq!(hits[1].id, s2.id);
     assert!(hits.iter().all(|s| s.id != good.id));
+}
+
+/// 陪练与自由对话是两段独立的对话：按模式筛选要把它们分开。
+#[test]
+fn sessions_can_be_filtered_by_mode() {
+    let mut r = repo();
+    let coach = r
+        .create_session("coach one", "1.0.0", 100, None, SessionMode::Coach)
+        .unwrap();
+    let free = r
+        .create_session("free one", "1.0.0", 200, None, SessionMode::Free)
+        .unwrap();
+    let coach_two = r
+        .create_session("coach two", "1.0.0", 300, None, SessionMode::Coach)
+        .unwrap();
+
+    let coaches = r
+        .list_sessions(
+            10,
+            SessionSort::Recent,
+            SessionFilter::Mode(SessionMode::Coach),
+        )
+        .unwrap();
+    assert_eq!(coaches.len(), 2);
+    assert!(coaches.iter().all(|s| s.mode == SessionMode::Coach));
+
+    let frees = r
+        .list_sessions(
+            10,
+            SessionSort::Recent,
+            SessionFilter::Mode(SessionMode::Free),
+        )
+        .unwrap();
+    assert_eq!(frees.len(), 1);
+    assert_eq!(frees[0].id, free.id);
+
+    // 读回来时模式也要在：旧库迁移过的记录默认算陪练。
+    assert_eq!(
+        r.get_session(&coach.id).unwrap().unwrap().mode,
+        SessionMode::Coach
+    );
+    assert_eq!(
+        r.get_session(&free.id).unwrap().unwrap().mode,
+        SessionMode::Free
+    );
+    assert_eq!(
+        r.get_session(&coach_two.id).unwrap().unwrap().mode,
+        SessionMode::Coach
+    );
+}
+
+/// 「升级表达」要跟着打分一起落库：回头看旧记录也能照抄。
+#[test]
+fn upgrade_survives_a_round_trip() {
+    let mut r = repo();
+    let session = r
+        .create_session("topic", "1.0.0", 100, None, SessionMode::Coach)
+        .unwrap();
+    let turn = r.create_turn(&session.id, 1, "p", 101).unwrap();
+
+    let mut score = make_score(&turn.id, 1, 78, 102);
+    score.upgrade = Some("I'd rather go hiking than stay at home.".to_string());
+    score.alternatives = vec!["On rainy weekends I prefer cooking at home.".to_string()];
+    r.append_score(&score).unwrap();
+
+    let scores = r.list_scores(&session.id).unwrap();
+    assert_eq!(scores.len(), 1);
+    assert_eq!(
+        scores[0].upgrade.as_deref(),
+        Some("I'd rather go hiking than stay at home.")
+    );
+    assert_eq!(scores[0].alternatives.len(), 1);
 }

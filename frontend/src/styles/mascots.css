@@ -27,6 +27,12 @@
   height: 32px;
 }
 
+/* 中文提示（小译）的头像：跟教练同尺寸，但换一张脸。 */
+.avatar-hint-img {
+  width: 32px;
+  height: 32px;
+}
+
 /* 欢迎页主视觉：阿叩侧头倾听。 */
 .welcome-art {
   width: 132px;

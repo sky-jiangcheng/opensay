@@ -5,15 +5,31 @@
 //! 流式输出统一走 token 回调，由调用方决定渲染方式（终端 stdout / Tauri 事件）。
 
 use opensay_core::{
-    chat_system_prompt, parse_report, score_system_prompt, score_user_message, CoachError, Config,
+    chat_system_prompt, coach_feedback_fallback, coach_feedback_prompt, define_word_prompt,
+    define_word_user_message, hint_system_prompt, hint_user_message, level_assessment_prompt,
+    level_assessment_user_message, looks_chinese, parse_level_assessment, parse_report,
+    parse_session_review, parse_word_entry, score_system_prompt, score_user_message,
+    session_review_prompt, session_review_user_message, CoachError, Config, LevelAssessment,
     MachineSnapshot, MistakeItem, ModelEndpoint, ProgressOverview, ProgressScore, ScoreReport,
-    Secret, Session, SessionExport, SessionFilter, SessionHistory, SessionSort, Thresholds,
-    TurnRecord,
+    Secret, Session, SessionExport, SessionFilter, SessionHistory, SessionMode, SessionSort,
+    Thresholds, TurnRecord, WordEntry, ENGLISH_RETRY_HINT,
 };
-use opensay_model::{score_with_retry, ChatMessage, OpenAiClient, RetryPolicy};
+use opensay_model::{json_with_retry, score_with_retry, ChatMessage, OpenAiClient, RetryPolicy};
 use std::collections::HashMap;
 
 use crate::{CoachHandle, PersistMeta};
+
+/// 对话流推给调用方的事件。
+///
+/// 除了增量文本，还有「作废」：模型偶尔把话说成中文，这时会重来一次，
+/// 先前推给界面的那半句必须清掉，否则气泡里会留下中文残句。
+#[derive(Debug, Clone, Copy)]
+pub enum StreamEvent<'a> {
+    /// 一段增量文本。
+    Token(&'a str),
+    /// 先前推送的内容作废，界面应清空当前气泡。
+    Reset,
+}
 
 pub struct CoachService {
     model: OpenAiClient,
@@ -39,7 +55,14 @@ impl CoachService {
         endpoint.api_key.as_ref().and_then(Self::decrypt)
     }
 
-    fn meta(topic: &str, answer: &str, model_id: &str, version: &str) -> PersistMeta {
+    fn meta(
+        topic: &str,
+        answer: &str,
+        model_id: &str,
+        version: &str,
+        role: Option<opensay_core::RoleId>,
+        mode: SessionMode,
+    ) -> PersistMeta {
         PersistMeta {
             topic: if topic.trim().is_empty() {
                 "未命名话题".to_string()
@@ -49,11 +72,27 @@ impl CoachService {
             answer: answer.to_string(),
             model_id: model_id.to_string(),
             config_version: version.to_string(),
+            role,
+            mode,
         }
     }
 
     fn persona(config: &Config) -> opensay_core::Persona {
         config.correction.persona.unwrap_or(config.app.persona)
+    }
+
+    /// 当前陪练角色：配置里选了谁就用谁，没选则是默认的老师。
+    fn role(config: &Config) -> Option<opensay_core::RoleId> {
+        config.app.role
+    }
+
+    /// 复盘与水平评估用的端点：走对话端点，但给更大的输出预算。
+    ///
+    /// 复盘要塞下一整段对话的拆解，默认 1024 token 很容易写到一半被截断。
+    fn insight_endpoint(config: &Config) -> ModelEndpoint {
+        let mut endpoint = config.model.chat_endpoint();
+        endpoint.max_tokens = endpoint.max_tokens.max(2048);
+        endpoint
     }
 
     // -----------------------------------------------------------------------
@@ -64,10 +103,17 @@ impl CoachService {
         &self,
         config: &Config,
         topic: String,
+        role: Option<opensay_core::RoleId>,
+        mode: SessionMode,
     ) -> Result<Session, CoachError> {
         self.coach
-            .start_session(topic, config.version.clone())
+            .start_session(topic, config.version.clone(), role, mode)
             .await
+    }
+
+    /// 换陪练对象：同步当前会话的角色记录。
+    pub async fn set_role(&self, role: Option<opensay_core::RoleId>) -> Result<(), CoachError> {
+        self.coach.set_role(role).await
     }
 
     pub async fn restore(&self, session_id: String) -> Result<MachineSnapshot, CoachError> {
@@ -192,6 +238,7 @@ impl CoachService {
                     at: score.created_at,
                     total: score.total,
                     dimensions: score.dimensions,
+                    verdict: score.verdict,
                 }));
         }
         overview.scores.sort_by_key(|score| score.at);
@@ -246,12 +293,15 @@ impl CoachService {
         report: ScoreReport,
         topic: Option<String>,
         answer: Option<String>,
+        mode: SessionMode,
     ) -> Result<MachineSnapshot, CoachError> {
         let meta = Self::meta(
             topic.as_deref().unwrap_or(""),
             answer.as_deref().unwrap_or(""),
             &config.model.model_id,
             &config.version,
+            Self::role(config),
+            mode,
         );
         self.coach.apply_score(report, meta).await
     }
@@ -263,9 +313,10 @@ impl CoachService {
         raw: &str,
         topic: Option<String>,
         answer: Option<String>,
+        mode: SessionMode,
     ) -> Result<MachineSnapshot, CoachError> {
         let report = parse_report(raw, &config.correction.rubric)?;
-        self.apply_score(config, report, topic, answer).await
+        self.apply_score(config, report, topic, answer, mode).await
     }
 
     /// 完整评分链路：组装 Prompt → 带重试调模型 → 投递 Actor 落库。
@@ -274,6 +325,7 @@ impl CoachService {
         config: &Config,
         topic: String,
         answer: String,
+        mode: SessionMode,
     ) -> Result<MachineSnapshot, CoachError> {
         let endpoint = config.model.scoring_endpoint();
         let api_key = Self::api_key(&endpoint);
@@ -298,32 +350,315 @@ impl CoachService {
             CoachError::from(e)
         })?;
 
-        let meta = Self::meta(&topic, &answer, &endpoint.model_id, &config.version);
+        let meta = Self::meta(
+            &topic,
+            &answer,
+            &endpoint.model_id,
+            &config.version,
+            Self::role(config),
+            mode,
+        );
         self.coach.apply_score(report, meta).await
     }
 
+    /// 查词：问一次模型，拿回一条词典条目。
+    ///
+    /// 走**对话**端点而不是打分端点：查词要的是「快」，不需要低温度的严苛口径，
+    /// 也不该占用打分那条链路。模型返回的 JSON 由 core 负责容错解析。
+    pub async fn define_word(&self, config: &Config, word: &str) -> Result<WordEntry, CoachError> {
+        let word = word.trim();
+        if word.is_empty() {
+            return Err(CoachError::Internal("要查的词不能为空".to_string()));
+        }
+        let endpoint = config.model.chat_endpoint();
+        let api_key = Self::api_key(&endpoint);
+        let raw = json_with_retry(
+            &self.model,
+            &endpoint,
+            api_key.as_deref(),
+            &define_word_prompt(),
+            &define_word_user_message(word),
+            RetryPolicy::default(),
+            |text| {
+                parse_word_entry(text, word).map_err(|e| match e {
+                    // JSON 写到一半断掉 = 输出被截断：按截断处理，好让重试把预算加大。
+                    opensay_core::DictionaryError::Parse(detail) => {
+                        opensay_model::ModelError::Truncated {
+                            detail: format!("模型返回的 JSON 不完整：{detail}"),
+                            hint_max_tokens: None,
+                        }
+                    }
+                    other => opensay_model::ModelError::Truncated {
+                        detail: other.to_string(),
+                        hint_max_tokens: None,
+                    },
+                })
+            },
+        )
+        .await
+        .map_err(CoachError::from)?;
+        Ok(raw)
+    }
+
     /// 流式对话：逐 token 回调，返回完整文本。调用方决定 token 的渲染方式。
+    ///
+    /// **英文兜底**：模型偶尔会把话说成中文——那这一轮陪练就白费了。
+    /// 检测到中文就作废这一段、明确要求重来一次；只重试一次，
+    /// 再不行就照实返回，不无限打转。
     pub async fn chat_stream<F>(
         &self,
         config: &Config,
         history: Vec<ChatMessage>,
-        on_token: F,
+        mut on_event: F,
     ) -> Result<String, CoachError>
     where
-        F: FnMut(&str),
+        F: FnMut(StreamEvent),
     {
         let endpoint = config.model.chat_endpoint();
         let api_key = Self::api_key(&endpoint);
 
         let mut messages = Vec::with_capacity(history.len() + 1);
-        messages.push(ChatMessage::system(chat_system_prompt(Self::persona(
-            config,
-        ))));
+        messages.push(ChatMessage::system(chat_system_prompt(
+            Self::persona(config),
+            Self::role(config),
+        )));
         messages.extend(history);
 
-        self.model
-            .chat_stream(&endpoint, api_key.as_deref(), messages, on_token)
+        let first = self
+            .model
+            .chat_stream(&endpoint, api_key.as_deref(), messages.clone(), |delta| {
+                on_event(StreamEvent::Token(delta))
+            })
             .await
-            .map_err(CoachError::from)
+            .map_err(CoachError::from)?;
+
+        if !looks_chinese(&first) {
+            return Ok(first);
+        }
+
+        tracing::warn!("对话回复说成了中文，作废并重试一次");
+        on_event(StreamEvent::Reset);
+        let mut retry = messages;
+        retry.push(ChatMessage::user(ENGLISH_RETRY_HINT));
+        let second = self
+            .model
+            .chat_stream(&endpoint, api_key.as_deref(), retry, |delta| {
+                on_event(StreamEvent::Token(delta))
+            })
+            .await
+            .map_err(CoachError::from)?;
+        if looks_chinese(&second) {
+            tracing::warn!("重试后回复仍是中文，返回最后一次结果");
+        }
+        Ok(second)
     }
+
+    /// 生成一条中文提示：陪练里那个说中文的角色（小译）的话。
+    ///
+    /// 素材来自刚落库的那一轮打分——**不**由调用方转手传进来，
+    /// 免得界面上的分数和提示说的不是同一件事。
+    pub async fn coach_hint(
+        &self,
+        config: &Config,
+        topic: &str,
+        answer: &str,
+    ) -> Result<String, CoachError> {
+        let Some(report) = self.coach.current_report().await? else {
+            return Err(CoachError::Internal(
+                "这一轮还没有打分，暂时给不出中文提示".to_string(),
+            ));
+        };
+        let endpoint = config.model.chat_endpoint();
+        let api_key = Self::api_key(&endpoint);
+        tracing::info!(topic = %topic, "开始生成中文提示");
+        let hint = self
+            .model
+            .chat(
+                &endpoint,
+                api_key.as_deref(),
+                &hint_system_prompt(),
+                &hint_user_message(topic, answer, &report),
+            )
+            .await
+            .map_err(CoachError::from)?;
+        Ok(hint.trim().to_string())
+    }
+
+    /// 给老师的反馈消息（英语）。
+    ///
+    /// 措辞由 core 统一（前端不再自己拼一份），素材取刚落库的那一轮打分，
+    /// 免得老师说的和界面上的分数对不上。
+    pub async fn coach_feedback_message(
+        &self,
+        topic: &str,
+        answer: &str,
+    ) -> Result<String, CoachError> {
+        match self.coach.current_report().await? {
+            Some(report) => Ok(coach_feedback_prompt(topic, answer, &report)),
+            None => Ok(coach_feedback_fallback(topic, answer)),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 复盘与水平评估（长 IO 在 Actor 之外）
+    // -----------------------------------------------------------------------
+
+    /// 复盘一段历史对话：把整段拆开看，给出亮点、问题与下一步。
+    ///
+    /// 打分看的是「这一句」，复盘看的是「整段对话」——所以这里喂给模型的是
+    /// 完整记录（每句话 + 那一轮的分数），而不是单句。
+    pub async fn analyze_session(
+        &self,
+        config: &Config,
+        session_id: String,
+    ) -> Result<opensay_core::SessionReview, CoachError> {
+        let session = self.get_session(session_id.clone()).await?;
+        let history = self.session_history(session_id).await?;
+        if history.messages.is_empty() {
+            return Err(CoachError::Internal(
+                "这段对话还没有内容，先聊几句再来复盘".to_string(),
+            ));
+        }
+
+        let transcript = build_transcript(&history);
+        let endpoint = Self::insight_endpoint(config);
+        let api_key = Self::api_key(&endpoint);
+        tracing::info!(topic = %session.topic, "开始复盘对话");
+
+        let review = json_with_retry(
+            &self.model,
+            &endpoint,
+            api_key.as_deref(),
+            &session_review_prompt(),
+            &session_review_user_message(&session.topic, &transcript),
+            RetryPolicy::default(),
+            |text| {
+                parse_session_review(text).map_err(|e| opensay_model::ModelError::Truncated {
+                    detail: format!("复盘结果解析失败：{e}"),
+                    hint_max_tokens: None,
+                })
+            },
+        )
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "复盘失败");
+            CoachError::from(e)
+        })?;
+        Ok(review)
+    }
+
+    /// 评估当前水平，并给出该跟谁练、练什么的建议。
+    ///
+    /// 素材来自最近的真实练习记录：模型没见过的句子不算数。
+    pub async fn assess_level(&self, config: &Config) -> Result<LevelAssessment, CoachError> {
+        let samples = self.collect_level_samples(12).await?;
+        if samples.is_empty() {
+            return Err(CoachError::Internal(
+                "还没有可评估的练习记录，先练一轮再来评估".to_string(),
+            ));
+        }
+
+        let endpoint = Self::insight_endpoint(config);
+        let api_key = Self::api_key(&endpoint);
+        tracing::info!(samples = samples.len(), "开始评估水平");
+
+        let assessment = json_with_retry(
+            &self.model,
+            &endpoint,
+            api_key.as_deref(),
+            &level_assessment_prompt(),
+            &level_assessment_user_message(&samples),
+            RetryPolicy::default(),
+            |text| {
+                parse_level_assessment(text).map_err(|e| opensay_model::ModelError::Truncated {
+                    detail: format!("评估结果解析失败：{e}"),
+                    hint_max_tokens: None,
+                })
+            },
+        )
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "水平评估失败");
+            CoachError::from(e)
+        })?;
+        Ok(assessment)
+    }
+
+    /// 收集最近的表达与分数，作为水平评估的素材。
+    ///
+    /// 只取用户说的话与那一轮的总分：老师的回复对「用户什么水平」没有信息量。
+    async fn collect_level_samples(&self, limit_sessions: usize) -> Result<String, CoachError> {
+        let sessions = self
+            .coach
+            .list_sessions(
+                limit_sessions.max(1),
+                SessionSort::Recent,
+                SessionFilter::All,
+            )
+            .await?;
+        let mut blocks: Vec<String> = Vec::new();
+
+        for session in sessions {
+            let history = self.session_history(session.id.clone()).await?;
+            if history.messages.is_empty() {
+                continue;
+            }
+            let mut lines: Vec<String> = Vec::new();
+            for message in &history.messages {
+                if message.role != "user" {
+                    continue;
+                }
+                let score = history
+                    .scores
+                    .iter()
+                    .filter(|score| score.turn_id == message.turn_id)
+                    .max_by_key(|score| score.created_at)
+                    .map(|score| score.total);
+                let text = message.content.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                lines.push(match score {
+                    Some(total) => format!("我：{text}（该轮得分 {total}）"),
+                    None => format!("我：{text}"),
+                });
+            }
+            if lines.is_empty() {
+                continue;
+            }
+            blocks.push(format!("【会话：{}】\n{}", session.topic, lines.join("\n")));
+        }
+        Ok(blocks.join("\n\n"))
+    }
+}
+
+/// 把一段会话的记录整理成给模型看的文本。
+///
+/// 老师说的话标成「老师」，用户说的标成「我」；有分数的轮次附上分数，
+/// 模型才知道哪一句说得不好。中文提示（小译）单独标名，
+/// 免得复盘把它当成对方说的话。
+fn build_transcript(history: &SessionHistory) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for message in &history.messages {
+        let text = message.content.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let who = match message.role.as_str() {
+            "user" => "我",
+            role if role == opensay_core::roles::HINT_ROLE => "小译",
+            _ => "老师",
+        };
+        let score = history
+            .scores
+            .iter()
+            .filter(|score| score.turn_id == message.turn_id)
+            .max_by_key(|score| score.created_at)
+            .map(|score| score.total);
+        lines.push(match (who, score) {
+            ("我", Some(total)) => format!("我：{text}（该轮得分 {total}）"),
+            (who, _) => format!("{who}：{text}"),
+        });
+    }
+    lines.join("\n")
 }

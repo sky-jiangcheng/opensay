@@ -2,15 +2,16 @@
 //! 业务规则与模型调用都在 `CoachService`，这里不重复实现。
 //! 所有命令统一返回 [`ErrorPayload`]：`{ code, message, retryable }`。
 
-use opensay_app::CoachService;
+use opensay_app::{CoachService, StreamEvent};
 use opensay_core::{
     build_provider_config, ensure_master_key, expand_tilde, AsrEngine, AsrError, AsrResult,
-    AsrTranscriber, ChatOverride, CoachError, Config, ErrorPayload, Language, MachineSnapshot,
-    MistakeItem, Persona, ProgressOverview, ProviderConfigRequest, ProviderId, ScoreReport,
-    Session, SessionExport, SessionFilter, SessionHistory, SessionSort, Thresholds, TtsEngine,
-    TtsRequest, TtsSynthesizer, TurnRecord,
+    AsrTranscriber, ChatOverride, CoachError, Config, ErrorPayload, Language, LevelAssessment,
+    MachineSnapshot, MistakeItem, Persona, ProgressOverview, ProviderConfigRequest, ProviderId,
+    ProviderInfo, RoleId, RoleInfo, ScoreReport, Session, SessionExport, SessionFilter,
+    SessionHistory, SessionMode, SessionReview, SessionSort, Thresholds, TtsEngine, TtsRequest,
+    TtsSynthesizer, TurnRecord, WordEntry,
 };
-use opensay_model::{ChatMessage, HttpAsrEngine, HttpTtsEngine};
+use opensay_model::{ChatMessage, HttpAsrEngine, HttpTtsEngine, OpenAiClient};
 use tauri::State;
 
 use crate::AppState;
@@ -33,6 +34,56 @@ pub fn get_config(state: State<'_, AppState>) -> Result<Config, ErrorPayload> {
 #[tauri::command]
 pub fn startup_warnings(state: State<'_, AppState>) -> Vec<String> {
     state.startup_warnings.clone()
+}
+
+/// 对话角色注册表：桌面端用它渲染角色选择器与场景话题。
+#[tauri::command]
+pub fn list_roles() -> Vec<RoleInfo> {
+    opensay_core::role_infos()
+}
+
+/// 换陪练对象：写入配置并同步当前会话的角色记录。
+#[tauri::command]
+pub async fn set_role(
+    state: State<'_, AppState>,
+    role: Option<RoleId>,
+) -> Result<Config, ErrorPayload> {
+    let mut config = {
+        let slot = state.config.lock().map_err(lock_err)?;
+        slot.clone()
+    };
+    config.app.role = role;
+    opensay_core::save_config_file(&config).map_err(CoachError::from)?;
+    {
+        let mut slot = state.config.lock().map_err(lock_err)?;
+        *slot = config.clone();
+    }
+    state.service.set_role(role).await?;
+    Ok(config)
+}
+
+/// 供应商注册表：桌面端用它渲染下拉、展示名与注意事项。
+///
+/// 注册表在后端是唯一事实来源，前端不再自带一份会过期的副本。
+#[tauri::command]
+pub fn list_providers() -> Vec<ProviderInfo> {
+    opensay_core::providers::provider_infos()
+}
+
+/// 拉取供应商可用的模型列表，供设置页「选择模型」下拉使用。
+///
+/// 服务端不支持 `/models` 时返回错误，调用方回退到手动输入模型 ID——
+/// 配置流程不能因为这一条可选能力而卡住。
+#[tauri::command]
+pub async fn list_models(
+    base_url: String,
+    api_key: Option<String>,
+) -> Result<Vec<String>, ErrorPayload> {
+    let client = OpenAiClient::new().map_err(|e| ErrorPayload::from(CoachError::from(e)))?;
+    client
+        .list_models(&base_url, api_key.as_deref())
+        .await
+        .map_err(|e| ErrorPayload::from(CoachError::from(e)))
 }
 
 /// 保存配置前先校验；阈值变化会同步给 Actor。
@@ -158,23 +209,15 @@ pub async fn configure_provider(
     chat_temperature: Option<f32>,
 ) -> Result<Config, ErrorPayload> {
     let master = ensure_master_key();
-    let chat = match (chat_model_id, chat_temperature) {
-        (Some(id), temp) => Some(ChatOverride {
-            model_id: Some(id),
-            temperature: temp,
-            ..Default::default()
-        }),
-        (None, Some(temp)) => Some(ChatOverride {
-            temperature: Some(temp),
-            ..Default::default()
-        }),
-        (None, None) => None,
-    };
-    // 以当前配置为基准，只替换模型部分：阈值、语音、存储路径都保留。
     let base = {
         let slot = state.config.lock().map_err(lock_err)?;
         slot.clone()
     };
+    let chat = build_chat_override(
+        base.model.chat.as_ref(),
+        chat_model_id.as_deref(),
+        chat_temperature,
+    );
     let config = build_provider_config(
         &base,
         ProviderConfigRequest {
@@ -182,7 +225,7 @@ pub async fn configure_provider(
             model_id: &model_id,
             api_key: api_key.as_deref(),
             base_url,
-            temperature: temperature.unwrap_or(0.3),
+            temperature: temperature.unwrap_or(base.model.temperature),
             chat,
         },
         &master,
@@ -199,6 +242,118 @@ pub async fn configure_provider(
     }
     state.service.set_thresholds(thresholds).await?;
     Ok(config)
+}
+
+/// 桌面设置一次保存：模型、练习策略、语音合并成一次校验、一次落盘。
+///
+/// 分成 `configure_provider` + `save_preferences` 两条命令时，前一条成功、后一条失败
+/// 会留下「模型已写盘、阈值没写」的半截状态，界面却只显示一行错误。
+/// 设置面板是一次性提交的表单，所以这里必须原子。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn save_settings(
+    state: State<'_, AppState>,
+    provider: ProviderId,
+    model_id: String,
+    api_key: Option<String>,
+    base_url: Option<String>,
+    temperature: Option<f32>,
+    chat_model_id: Option<String>,
+    chat_temperature: Option<f32>,
+    persona: Persona,
+    confirm_score: u8,
+    auto_pass_score: u8,
+    max_attempts: u32,
+    tts_enabled: bool,
+    tts_engine: TtsEngine,
+    asr_enabled: bool,
+    asr_engine: AsrEngine,
+    asr_language: Option<String>,
+    role: Option<RoleId>,
+) -> Result<Config, ErrorPayload> {
+    let master = ensure_master_key();
+    let base = {
+        let slot = state.config.lock().map_err(lock_err)?;
+        slot.clone()
+    };
+    let chat = build_chat_override(
+        base.model.chat.as_ref(),
+        chat_model_id.as_deref(),
+        chat_temperature,
+    );
+    let mut config = build_provider_config(
+        &base,
+        ProviderConfigRequest {
+            provider,
+            model_id: &model_id,
+            api_key: api_key.as_deref(),
+            base_url,
+            temperature: temperature.unwrap_or(base.model.temperature),
+            chat,
+        },
+        &master,
+    )
+    .map_err(CoachError::from)?;
+
+    config.app.persona = persona;
+    config.correction.persona = Some(persona);
+    config.correction.thresholds = Thresholds {
+        confirm_score,
+        auto_pass_score,
+        max_attempts,
+    };
+    config.app.role = role;
+    config.tts.enabled = tts_enabled;
+    config.tts.engine = tts_engine;
+    config.asr.enabled = asr_enabled;
+    config.asr.engine = asr_engine;
+    config.asr.language = asr_language
+        .map(|lang| lang.trim().to_string())
+        .filter(|lang| !lang.is_empty());
+
+    // 一次校验：任何一项不合法都不落盘。
+    config.validate()?;
+    opensay_core::save_config_file(&config).map_err(CoachError::from)?;
+
+    let thresholds = config.correction.thresholds;
+    {
+        let mut slot = state.config.lock().map_err(lock_err)?;
+        *slot = config.clone();
+    }
+    state.service.set_thresholds(thresholds).await?;
+    Ok(config)
+}
+
+/// 合并对话模型覆盖：只改明确给出的字段，其余保持原样。
+///
+/// 旧实现把整个覆盖对象整体替换掉，于是「打开设置 → 只改达标线 → 保存」
+/// 也会把已配置的对话模型与对话温度一并清空——用户没碰过的字段不该被静默改写。
+///
+/// 语义（设置面板的表单是状态来源，每次保存都描述目标状态）：
+/// - `model_id = None`：不动现有模型名；`Some("")`：清除（回落跟随打分模型）；
+/// - `temperature = None`：清除（回落跟随打分模型的温度）；`Some(t)`：设置。
+///
+/// 覆盖里没有任何实质字段时整体置空，配置文件不堆语义为空的残留。
+fn build_chat_override(
+    existing: Option<&ChatOverride>,
+    model_id: Option<&str>,
+    temperature: Option<f32>,
+) -> Option<ChatOverride> {
+    let mut chat = existing.cloned().unwrap_or_default();
+    if let Some(id) = model_id {
+        let trimmed = id.trim();
+        chat.model_id = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+    chat.temperature = temperature;
+    if chat.is_effectively_empty() {
+        None
+    } else {
+        Some(chat)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -251,11 +406,12 @@ pub async fn apply_score(
     report: ScoreReport,
     topic: Option<String>,
     answer: Option<String>,
+    mode: Option<String>,
 ) -> Result<MachineSnapshot, ErrorPayload> {
     let config = state.config.lock().map_err(lock_err)?.clone();
     Ok(state
         .service
-        .apply_score(&config, report, topic, answer)
+        .apply_score(&config, report, topic, answer, parse_mode(mode))
         .await?)
 }
 
@@ -266,12 +422,20 @@ pub async fn apply_raw_score(
     raw: String,
     topic: Option<String>,
     answer: Option<String>,
+    mode: Option<String>,
 ) -> Result<MachineSnapshot, ErrorPayload> {
     let config = state.config.lock().map_err(lock_err)?.clone();
     Ok(state
         .service
-        .apply_raw_score(&config, &raw, topic, answer)
+        .apply_raw_score(&config, &raw, topic, answer, parse_mode(mode))
         .await?)
+}
+
+/// 解析会话模式；缺省或认不出来时回退到陪练模式。
+fn parse_mode(mode: Option<String>) -> SessionMode {
+    mode.as_deref()
+        .and_then(SessionMode::parse)
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -283,12 +447,46 @@ pub async fn score_answer(
     state: State<'_, AppState>,
     topic: String,
     answer: String,
+    mode: Option<String>,
 ) -> Result<MachineSnapshot, ErrorPayload> {
     let config = state.config.lock().map_err(lock_err)?.clone();
-    Ok(state.service.score_answer(&config, topic, answer).await?)
+    Ok(state
+        .service
+        .score_answer(&config, topic, answer, parse_mode(mode))
+        .await?)
+}
+
+/// 复盘一段历史对话：整段拆开看，给出亮点、问题与下一步建议。
+#[tauri::command]
+pub async fn analyze_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<SessionReview, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state.service.analyze_session(&config, session_id).await?)
+}
+
+/// 评估当前水平，并给出该跟谁练、练什么的建议。
+#[tauri::command]
+pub async fn assess_level(state: State<'_, AppState>) -> Result<LevelAssessment, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state.service.assess_level(&config).await?)
+}
+
+/// 查词：问一次模型，拿回一条词典条目。
+#[tauri::command]
+pub async fn define_word(
+    state: State<'_, AppState>,
+    word: String,
+) -> Result<WordEntry, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state.service.define_word(&config, &word).await?)
 }
 
 /// 流式对话：逐 token 通过 `opensay://token` 事件推给前端，返回完整文本。
+///
+/// 模型说成中文时会重来一次，这时推 `opensay://chat-reset` 让前端清掉
+/// 已经显示出来的那半句中文。
 #[tauri::command]
 pub async fn chat_stream(
     app: tauri::AppHandle,
@@ -300,14 +498,57 @@ pub async fn chat_stream(
     let config = state.config.lock().map_err(lock_err)?.clone();
     let full = state
         .service
-        .chat_stream(&config, history, |delta| {
-            // 推送失败不能让整段回复静默丢失：记一条日志，便于排查「模型不回话」。
-            if let Err(e) = app.emit("opensay://token", delta) {
-                tracing::warn!(error = %e, "推送流式 token 失败，前端可能收不到这段增量");
+        .chat_stream(&config, history, |event| match event {
+            StreamEvent::Token(delta) => {
+                // 推送失败不能让整段回复静默丢失：记一条日志，便于排查「模型不回话」。
+                if let Err(e) = app.emit("opensay://token", delta) {
+                    tracing::warn!(error = %e, "推送流式 token 失败，前端可能收不到这段增量");
+                }
+            }
+            StreamEvent::Reset => {
+                if let Err(e) = app.emit("opensay://chat-reset", ()) {
+                    tracing::warn!(error = %e, "推送重置事件失败，前端可能留着半句中文");
+                }
             }
         })
         .await?;
     Ok(full)
+}
+
+/// 中文提示：陪练里那个说中文的角色（小译）给这一轮的中文提示。
+#[tauri::command]
+pub async fn coach_hint(
+    state: State<'_, AppState>,
+    topic: String,
+    answer: String,
+) -> Result<String, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state.service.coach_hint(&config, &topic, &answer).await?)
+}
+
+/// 给老师的反馈消息（英语）：带上这一轮的评分。
+///
+/// 措辞由 core 统一生成，前端不再自己拼一份——两份文案迟早会漂。
+#[tauri::command]
+pub async fn coach_feedback_message(
+    state: State<'_, AppState>,
+    topic: String,
+    answer: String,
+) -> Result<String, ErrorPayload> {
+    Ok(state
+        .service
+        .coach_feedback_message(&topic, &answer)
+        .await?)
+}
+
+/// 角色开口的第一句话（英文），带上话题。
+#[tauri::command]
+pub async fn chat_opening(
+    state: State<'_, AppState>,
+    topic: String,
+) -> Result<String, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(opensay_core::opening_line(config.app.role, &topic))
 }
 
 // ---------------------------------------------------------------------------
@@ -318,9 +559,16 @@ pub async fn chat_stream(
 pub async fn start_session(
     state: State<'_, AppState>,
     topic: String,
+    role: Option<RoleId>,
+    mode: Option<String>,
 ) -> Result<Session, ErrorPayload> {
     let config = state.config.lock().map_err(lock_err)?.clone();
-    Ok(state.service.start_session(&config, topic).await?)
+    // 角色没显式给就用配置里当前选的人。
+    let role = role.or(config.app.role);
+    Ok(state
+        .service
+        .start_session(&config, topic, role, parse_mode(mode))
+        .await?)
 }
 
 #[tauri::command]
@@ -366,12 +614,17 @@ fn confirm_threshold(state: &State<'_, AppState>) -> Result<u8, ErrorPayload> {
 }
 
 /// 解析筛选条件；`recent` 固定为最近 7 天。
+///
+/// `coach` / `free` 是**模式**筛选：陪练与自由对话是两段独立的对话，
+/// 界面切模式时靠它找出那一段最近的历史。
 fn parse_filter(filter: Option<String>, confirm: u8) -> Result<SessionFilter, ErrorPayload> {
     let raw = filter.unwrap_or_default();
     match raw.trim().to_ascii_lowercase().as_str() {
         "" | "all" => Ok(SessionFilter::All),
         "pinned" => Ok(SessionFilter::Pinned),
         "low_score" => Ok(SessionFilter::LowScore(confirm)),
+        "coach" => Ok(SessionFilter::Mode(SessionMode::Coach)),
+        "free" => Ok(SessionFilter::Mode(SessionMode::Free)),
         "recent" => {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -635,4 +888,73 @@ pub fn lan_status(
     state: State<'_, AppState>,
 ) -> Result<crate::lan_server::LanStatus, ErrorPayload> {
     Ok(state.lan.status())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn override_with_model(id: &str) -> ChatOverride {
+        ChatOverride {
+            model_id: Some(id.to_string()),
+            temperature: Some(0.7),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn chat_override_keeps_untouched_fields() {
+        // 用户只改了对话温度，模型名必须留着。
+        let existing = override_with_model("gpt-4o-mini");
+        let chat = build_chat_override(Some(&existing), None, Some(0.4)).unwrap();
+        assert_eq!(chat.model_id.as_deref(), Some("gpt-4o-mini"));
+        assert_eq!(chat.temperature, Some(0.4));
+    }
+
+    #[test]
+    fn chat_override_temperature_none_means_follow_scoring_model() {
+        // 表单是状态来源：温度留空 = 回落打分模型的温度（清除覆盖）。
+        let existing = override_with_model("gpt-4o-mini");
+        let chat = build_chat_override(Some(&existing), None, None).unwrap();
+        assert_eq!(chat.model_id.as_deref(), Some("gpt-4o-mini"));
+        assert_eq!(chat.temperature, None);
+    }
+
+    #[test]
+    fn chat_override_empty_model_means_follow_scoring_model() {
+        // 空串 = 跟随打分模型，但同一次保存里的温度设置要保留。
+        let existing = override_with_model("gpt-4o-mini");
+        let chat = build_chat_override(Some(&existing), Some(""), Some(0.5)).unwrap();
+        assert_eq!(chat.model_id, None);
+        assert_eq!(chat.temperature, Some(0.5));
+    }
+
+    #[test]
+    fn chat_override_is_cleaned_when_nothing_left() {
+        // 覆盖里没有实质字段时整体置空，配置文件不堆语义为空的残留。
+        let chat = build_chat_override(None, Some(""), None);
+        assert!(chat.is_none());
+    }
+
+    #[test]
+    fn chat_override_absent_stays_absent() {
+        assert!(build_chat_override(None, None, None).is_none());
+    }
+
+    #[test]
+    fn providers_registry_exposes_every_provider() {
+        let infos = opensay_core::providers::provider_infos();
+        assert_eq!(infos.len(), 8);
+        assert!(infos.iter().any(|p| p.id == "custom"));
+        // 有默认端点的供应商必须真的带端点。
+        let deepseek = infos.iter().find(|p| p.id == "deepseek").unwrap();
+        assert_eq!(
+            deepseek.base_url.as_deref(),
+            Some("https://api.deepseek.com/v1")
+        );
+        assert!(deepseek.api_key_required);
+        // Azure 没有统一端点，必须留空让用户自己填。
+        let azure = infos.iter().find(|p| p.id == "azure").unwrap();
+        assert!(azure.base_url.is_none());
+    }
 }

@@ -26,6 +26,7 @@ fn single(total: u8) -> ScoreReport {
         }],
         total,
         comments: vec![],
+        ..Default::default()
     }
 }
 
@@ -140,6 +141,7 @@ pub fn verdict_of(total: u8, confirm: u8, auto_pass: u8) -> Verdict {
         dimensions: vec![],
         total,
         comments: vec![],
+        ..Default::default()
     }
     .verdict(&Thresholds {
         confirm_score: confirm,

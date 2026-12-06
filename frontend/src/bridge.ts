@@ -10,6 +10,9 @@ import type {
   Config,
   Persona,
   ProviderId,
+  ProviderInfo,
+  RoleId,
+  RoleInfo,
   TtsEngine,
 } from './types/config';
 import type {
@@ -17,6 +20,7 @@ import type {
   ChatMessage,
   ErrorPayload,
   LanStatus,
+  LevelAssessment,
   MachineSnapshot,
   MistakeItem,
   ProgressOverview,
@@ -24,7 +28,10 @@ import type {
   SessionExport,
   SessionFilter,
   SessionHistory,
+  SessionMode,
+  SessionReview,
   SessionSort,
+  WordEntry,
 } from './types/desktop';
 import type { TtsRequest } from './types/tts';
 
@@ -86,7 +93,8 @@ export const api = {
   startupWarnings: () => call<string[]>('startup_warnings'),
   snapshot: () => call<MachineSnapshot>('get_snapshot'),
 
-  startSession: (topic: string) => call<Session>('start_session', { topic }),
+  startSession: (topic: string, role?: RoleId | null, mode?: SessionMode | null) =>
+    call<Session>('start_session', { topic, role: role ?? null, mode: mode ?? null }),
   listSessions: (limit: number, sort: SessionSort, filter: SessionFilter) =>
     call<Session[]>('list_sessions', { limit, sort, filter }),
   searchSessions: (query: string, limit: number, sort: SessionSort, filter: SessionFilter) =>
@@ -106,15 +114,70 @@ export const api = {
 
   submit: () => call<MachineSnapshot>('submit_answer'),
   cancelSubmit: () => call<MachineSnapshot>('cancel_submit'),
-  recordMessage: (role: 'user' | 'assistant', content: string) =>
+  recordMessage: (role: 'user' | 'assistant' | 'hint', content: string) =>
     call<void>('record_message', { role, content }),
   sessionHistory: (sessionId: string) =>
     call<SessionHistory>('get_session_history', { sessionId }),
-  score: (topic: string, answer: string) =>
-    call<MachineSnapshot>('score_answer', { topic, answer }),
+  score: (topic: string, answer: string, mode?: SessionMode | null) =>
+    call<MachineSnapshot>('score_answer', { topic, answer, mode: mode ?? null }),
+
+  /** 给老师的反馈消息（英语）：带上这一轮的评分，措辞由后端统一生成。 */
+  coachFeedbackMessage: (topic: string, answer: string) =>
+    call<string>('coach_feedback_message', { topic, answer }),
+
+  /** 中文提示：陪练里那个说中文的角色（小译）给这一轮的提示。 */
+  coachHint: (topic: string, answer: string) =>
+    call<string>('coach_hint', { topic, answer }),
+
+  /** 角色开口的第一句话（英文），带上话题。 */
+  chatOpening: (topic: string) => call<string>('chat_opening', { topic }),
+
+  /** 复盘一段历史对话：整段拆开看，给出亮点、问题与下一步。 */
+  analyzeSession: (sessionId: string) =>
+    call<SessionReview>('analyze_session', { sessionId }),
+
+  /** 评估当前水平，并给出该跟谁练、练什么的建议。 */
+  assessLevel: () => call<LevelAssessment>('assess_level'),
+
+  /** 查词：问一次模型，返回一条词典条目。 */
+  defineWord: (word: string) => call<WordEntry>('define_word', { word }),
   chat: (history: ChatMessage[]) => call<string>('chat_stream', { history }),
   nextTurn: (prompt?: string) => call<MachineSnapshot>('next_turn', { prompt: prompt ?? null }),
   reset: () => call<MachineSnapshot>('reset_practice'),
+
+  /** 供应商注册表：展示名、默认端点、注意事项的唯一来源。 */
+  listProviders: () => call<ProviderInfo[]>('list_providers'),
+
+  /** 对话角色注册表：谁在跟你说话、什么关系、可以聊什么。 */
+  listRoles: () => call<RoleInfo[]>('list_roles'),
+
+  /** 换陪练对象：写入配置并同步当前会话的角色记录。 */
+  setRole: (role: RoleId) => call<Config>('set_role', { role }),
+
+  /** 拉取供应商可用模型列表；不支持该接口的供应商会返回错误，界面回退到手动输入。 */
+  listModels: (baseUrl: string, apiKey?: string | null) =>
+    call<string[]>('list_models', { baseUrl, apiKey: apiKey ?? null }),
+
+  /** 一次落盘地保存模型、练习策略与语音设置。 */
+  saveSettings: (args: {
+    provider: ProviderId;
+    modelId: string;
+    apiKey?: string | null;
+    baseUrl?: string | null;
+    temperature?: number | null;
+    chatModelId?: string | null;
+    chatTemperature?: number | null;
+    persona: Persona;
+    confirmScore: number;
+    autoPassScore: number;
+    maxAttempts: number;
+    ttsEnabled: boolean;
+    ttsEngine: TtsEngine;
+    asrEnabled: boolean;
+    asrEngine: AsrEngine;
+    asrLanguage?: string | null;
+    role?: RoleId | null;
+  }) => call<Config>('save_settings', args),
 
   configure: (args: {
     provider: ProviderId;
@@ -154,6 +217,16 @@ export const api = {
 /** 订阅流式 token。返回取消订阅函数。 */
 export async function onToken(cb: (delta: string) => void): Promise<() => void> {
   return listen<string>('opensay://token', (e) => cb(e.payload));
+}
+
+/**
+ * 订阅「流式内容作废」事件。
+ *
+ * 模型偶尔把话说成中文，后端会作废那一段并重来一次；
+ * 界面收到这个事件就该清掉当前气泡，别把半句中文留着。
+ */
+export async function onChatReset(cb: () => void): Promise<() => void> {
+  return listen<void>('opensay://chat-reset', () => cb());
 }
 
 /** 订阅浏览器 TTS 请求（Rust 侧 engine=browser 时推送）。 */

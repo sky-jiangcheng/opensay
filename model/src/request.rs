@@ -89,6 +89,21 @@ pub fn audio_transcriptions_url(base_url: &str) -> String {
     }
 }
 
+/// 把 base_url 规整成模型列表地址。
+///
+/// 兼容三种写法：
+/// - `https://api.deepseek.com/v1`
+/// - `https://api.deepseek.com/v1/`
+/// - `https://api.deepseek.com/v1/models`
+pub fn models_url(base_url: &str) -> String {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.ends_with("/models") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/models")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,6 +151,29 @@ mod tests {
             audio_transcriptions_url("http://127.0.0.1:9000/v1"),
             "http://127.0.0.1:9000/v1/audio/transcriptions"
         );
+    }
+
+    #[test]
+    fn models_url_appends_path() {
+        assert_eq!(
+            models_url("https://api.deepseek.com/v1"),
+            "https://api.deepseek.com/v1/models"
+        );
+    }
+
+    #[test]
+    fn models_url_handles_trailing_slash() {
+        assert_eq!(
+            models_url("https://api.deepseek.com/v1/"),
+            "https://api.deepseek.com/v1/models"
+        );
+    }
+
+    #[test]
+    fn models_url_is_idempotent() {
+        let full = "https://api.deepseek.com/v1/models";
+        assert_eq!(models_url(full), full);
+        assert_eq!(models_url(&models_url(full)), full);
     }
 
     #[test]

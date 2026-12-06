@@ -9,4 +9,4 @@ pub mod service;
 
 pub use actor::{CoachActor, CoachCommand, CoachHandle, CurrentContext, PersistMeta, Reply};
 pub use bootstrap::App;
-pub use service::CoachService;
+pub use service::{CoachService, StreamEvent};

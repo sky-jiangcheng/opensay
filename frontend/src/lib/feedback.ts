@@ -1,5 +1,10 @@
-/** 教练侧的纯逻辑：从老师回复里提取追问、拼接带评分的反馈提示词。 */
-import type { ScoreReport } from '../types/desktop';
+/**
+ * 教练侧的纯逻辑：从老师回复里提取追问。
+ *
+ * 「给老师的反馈消息」不在这里——那是对模型的指令，措辞由 Rust core 统一
+ * 生成（`opensay_core::prompt::coach_feedback_prompt`），
+ * 前端再抄一份迟早会漂。
+ */
 
 /** 从老师回复的末尾提取追问；没有追问时本轮继续沿用原话题。 */
 export function followUpQuestion(reply: string): string | null {
@@ -12,16 +17,4 @@ export function followUpQuestion(reply: string): string | null {
     if (question) return question.slice(0, 500);
   }
   return null;
-}
-
-/** 对话反馈必须看到评分，避免低分回答收到完全相反的口头评价。 */
-export function coachFeedbackPrompt(
-  prompt: string,
-  answer: string,
-  report: ScoreReport,
-): string {
-  const dimensions = report.dimensions
-    .map((d) => `- ${d.name}：${d.score}/100${d.comment ? `；${d.comment}` : ''}`)
-    .join('\n');
-  return `当前问题：${prompt}\n我的回答：${answer}\n\n本次评分：${report.total}/100\n${dimensions}\n请结合以上评分回应，语气与分数保持一致，并自然提出一个下一步问题。`;
 }

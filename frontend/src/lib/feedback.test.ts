@@ -1,15 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coachFeedbackPrompt, followUpQuestion } from './feedback';
-import type { ScoreReport } from '../types/desktop';
-
-const report: ScoreReport = {
-  dimensions: [
-    { name: '语法', score: 60, weight: 0.3, comment: '时态不一致' },
-    { name: '连贯性', score: 80, weight: 0.2, comment: null },
-  ],
-  total: 70,
-  comments: [],
-};
+import { followUpQuestion } from './feedback';
 
 describe('followUpQuestion', () => {
   it('提取回复末尾的追问', () => {
@@ -38,25 +28,5 @@ describe('followUpQuestion', () => {
   it('追问过长时截断到 500 字符', () => {
     const long = `${'a'.repeat(600)}?`;
     expect(followUpQuestion(long)).toHaveLength(500);
-  });
-});
-
-describe('coachFeedbackPrompt', () => {
-  it('把评分与维度写进提示词', () => {
-    const prompt = coachFeedbackPrompt('Describe your weekend', 'I go hiking.', report);
-    expect(prompt).toContain('Describe your weekend');
-    expect(prompt).toContain('I go hiking.');
-    expect(prompt).toContain('70/100');
-    expect(prompt).toContain('- 语法：60/100；时态不一致');
-    expect(prompt).toContain('- 连贯性：80/100');
-  });
-
-  it('没有维度时也不报错', () => {
-    const prompt = coachFeedbackPrompt('topic', 'answer', {
-      dimensions: [],
-      total: 50,
-      comments: [],
-    });
-    expect(prompt).toContain('50/100');
   });
 });

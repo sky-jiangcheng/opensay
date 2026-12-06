@@ -19,6 +19,8 @@ export interface AppConfig {
   name: string;
   persona: Persona;
   language: Language;
+  /** 当前选择的对话对象；缺省时后端用默认角色（老师）。 */
+  role?: RoleId | null;
 }
 
 /** 对话模型覆盖：只写需要改的字段，其余继承顶层 model。 */
@@ -95,6 +97,31 @@ export interface CorrectionConfig {
 export interface PersistenceConfig {
   db_path: string;
   history_limit: number;
+}
+
+/** 可选的对话对象；与后端 core/src/roles.rs 的 RoleId 一一对应。 */
+export type RoleId = 'teacher' | 'classmate' | 'mum' | 'dad' | 'friend';
+
+/** 角色注册表下发的只读视图。 */
+export interface RoleInfo {
+  id: RoleId;
+  display_name: string;
+  /** 与主角的关系，一句话。 */
+  relation: string;
+  /** 该角色的场景话题。 */
+  topics: string[];
+}
+
+export interface ProviderInfo {
+  id: ProviderId;
+  /** 展示名（后端注册表下发，如「DeepSeek」「百炼（Qwen）」）。 */
+  display_name: string;
+  /** 默认端点；Azure 与 custom 没有默认值，必须手填。 */
+  base_url: string | null;
+  api_key_required: boolean;
+  supports_streaming: boolean;
+  /** 该供应商的注意事项，用于在界面上给出针对性提示。 */
+  note: string;
 }
 
 export interface Config {

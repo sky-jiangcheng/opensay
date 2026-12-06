@@ -2,13 +2,16 @@
  * 「开口家族」in-app 插画接入层。
  *
  * 资产在 frontend/public/mascots/，由 brand/prompts/generate_family.py 生成，
- * 设计规范见 brand/FAMILY.md。
+ * 设计规范见 brand/prompts/family_style.txt。
  *
  * 家族成员与职责：
- *   阿叩 Kou    鼓励型教练 —— 欢迎、达标反馈、每条教练消息的头像
- *   格瑞 Grey   严谨纠错老师 —— 低分反馈、strict 人格下的头像
- *   小卡 Ka     空状态伙伴 —— 还没有记录的时候陪你等
- *   噗噜 Pulu   聆听状态 —— 正在听、正在识别、正在想
+ *   阿叩 Kou    主角女孩 —— **就是用户本人**，出现在用户气泡右侧与侧栏个人信息区
+ *   格瑞 Grey   英语老师 —— 纠错与课堂示范
+ *   小卡 Ka     同桌同学 —— 校园闲聊、互相打气
+ *   妈妈 Mum    生活里的唠叨与关心
+ *   爸爸 Dad    运动、动手、周末计划
+ *   噗噜 Pulu  小鹦鹉好友 —— 天真烂漫，负责逗你笑
+ *   小译 Yi     中文提示助手 —— 陪练里用中文讲清楚这一轮
  */
 
 export type MascotName =
@@ -16,25 +19,29 @@ export type MascotName =
   | 'kou-cheer'
   | 'grey-mark'
   | 'ka-blank'
-  | 'pulu-speak'
   | 'kou-avatar'
-  | 'grey-avatar';
+  | 'grey-avatar'
+  | 'ka-avatar'
+  | 'mum-avatar'
+  | 'dad-avatar'
+  | 'pulu-avatar'
+  | 'yi-avatar';
 
 export const MASCOT_SRC: Record<MascotName, string> = {
   'kou-listen': '/mascots/kou-listen.png',
   'kou-cheer': '/mascots/kou-cheer.png',
   'grey-mark': '/mascots/grey-mark.png',
   'ka-blank': '/mascots/ka-blank.png',
-  'pulu-speak': '/mascots/pulu-speak.png',
   'kou-avatar': '/mascots/kou-avatar.png',
   'grey-avatar': '/mascots/grey-avatar.png',
+  'ka-avatar': '/mascots/ka-avatar.png',
+  'mum-avatar': '/mascots/mum-avatar.png',
+  'dad-avatar': '/mascots/dad-avatar.png',
+  'pulu-avatar': '/mascots/pulu-avatar.png',
+  'yi-avatar': '/mascots/yi-avatar.png',
 };
 
 export type Persona = 'encouraging' | 'strict';
-/** 教练头像随人格切换：鼓励型是阿叩，严谨型是格瑞。 */
-export function coachMascot(persona: Persona | undefined): MascotName {
-  return persona === 'strict' ? 'grey-avatar' : 'kou-avatar';
-}
 
 /**
  * 达标给鼓励，没达标请格瑞来看一眼——反馈永远带着具体的人。
@@ -78,12 +85,15 @@ export interface FamilyMember {
   roleKey: string;
 }
 
-/** 家族名册：设置面板里把四位成员摆出来，让人知道界面里都有谁。 */
+/** 家族名册：设置面板里把成员摆出来，让人知道界面里都有谁。 */
 export const FAMILY_MEMBERS: FamilyMember[] = [
-  { art: 'kou-listen', nameKey: 'family.who.kou', roleKey: 'family.role.kou' },
-  { art: 'grey-mark', nameKey: 'family.who.grey', roleKey: 'family.role.grey' },
-  { art: 'ka-blank', nameKey: 'family.who.ka', roleKey: 'family.role.ka' },
-  { art: 'pulu-speak', nameKey: 'family.who.pulu', roleKey: 'family.role.pulu' },
+  { art: 'kou-avatar', nameKey: 'family.who.kou', roleKey: 'family.role.kou' },
+  { art: 'grey-avatar', nameKey: 'family.who.grey', roleKey: 'family.role.grey' },
+  { art: 'ka-avatar', nameKey: 'family.who.ka', roleKey: 'family.role.ka' },
+  { art: 'mum-avatar', nameKey: 'family.who.mum', roleKey: 'family.role.mum' },
+  { art: 'dad-avatar', nameKey: 'family.who.dad', roleKey: 'family.role.dad' },
+  { art: 'pulu-avatar', nameKey: 'family.who.pulu', roleKey: 'family.role.pulu' },
+  { art: 'yi-avatar', nameKey: 'family.who.yi', roleKey: 'family.role.yi' },
 ];
 
 /** 名册里的一个成员：插画 + 名字 + 职责。名字与职责交给 i18n 填充。 */

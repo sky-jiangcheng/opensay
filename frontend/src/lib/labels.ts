@@ -1,6 +1,6 @@
 /** 标签映射：把后端的稳定取值翻译成当前语言的文案。未知取值原样返回。 */
 import { t } from '../i18n';
-import type { ProviderId } from '../types/config';
+import type { ProviderId, ProviderInfo } from '../types/config';
 
 export interface ProviderSpec {
   id: ProviderId;
@@ -8,33 +8,131 @@ export interface ProviderSpec {
   needsKey: boolean;
 }
 
-/** 设置面板里可选的供应商；baseUrl 为切换供应商时的默认端点。 */
-export const PROVIDERS: ProviderSpec[] = [
-  { id: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', needsKey: false },
-  { id: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', needsKey: true },
-  { id: 'openai', baseUrl: 'https://api.openai.com/v1', needsKey: true },
-  { id: 'azure', needsKey: true },
-  { id: 'moonshot', baseUrl: 'https://api.moonshot.cn/v1', needsKey: true },
-  { id: 'zhipu', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', needsKey: true },
-  {
-    id: 'dashscope',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    needsKey: true,
+/**
+ * 供应商的本地文案表。
+ *
+ * 结构（默认端点、是否要 Key）来自后端注册表 `list_providers`；
+ * 这里只负责「怎么称呼、怎么提醒」这类界面文案，好让中英文各自通顺。
+ */
+const PROVIDER_COPY: Record<
+  ProviderId,
+  { label: string; note: string; labelEn: string; noteEn: string }
+> = {
+  ollama: {
+    label: 'Ollama（本地）',
+    labelEn: 'Ollama (Local)',
+    note: '本地推理，无需鉴权；模型名需与 ollama list 一致',
+    noteEn: 'Local inference, no key needed; model name must match ollama list',
   },
-  { id: 'custom', needsKey: false },
-];
-
-const PROVIDER_LABEL_KEYS: Partial<Record<ProviderId, string>> = {
-  ollama: 'provider.ollama',
-  moonshot: 'provider.moonshot',
-  zhipu: 'provider.zhipu',
-  dashscope: 'provider.dashscope',
-  custom: 'provider.custom',
+  deepseek: {
+    label: 'DeepSeek',
+    labelEn: 'DeepSeek',
+    note: '需要 API Key；打分建议固定低温度',
+    noteEn: 'API key required; keep temperature low for scoring',
+  },
+  openai: {
+    label: 'OpenAI',
+    labelEn: 'OpenAI',
+    note: '需要 API Key；接口与标准 OpenAI 完全一致',
+    noteEn: 'API key required; fully OpenAI-compatible',
+  },
+  azure: {
+    label: 'Azure OpenAI',
+    labelEn: 'Azure OpenAI',
+    note: '无统一默认端点，需填 deployment 路径',
+    noteEn: 'No default endpoint; fill in the deployment path',
+  },
+  moonshot: {
+    label: 'Moonshot（Kimi）',
+    labelEn: 'Moonshot (Kimi)',
+    note: '需要 API Key',
+    noteEn: 'API key required',
+  },
+  zhipu: {
+    label: '智谱 GLM',
+    labelEn: 'Zhipu GLM',
+    note: '需要 API Key',
+    noteEn: 'API key required',
+  },
+  dashscope: {
+    label: '百炼（Qwen）',
+    labelEn: 'DashScope (Qwen)',
+    note: '需要 API Key；兼容模式走 OpenAI 协议',
+    noteEn: 'API key required; OpenAI-compatible mode',
+  },
+  custom: {
+    label: '自定义（OpenAI 兼容）',
+    labelEn: 'Custom (OpenAI-compatible)',
+    note: '任意 OpenAI 兼容服务，需自行填 base_url 与 model_id',
+    noteEn: 'Any OpenAI-compatible service; fill in base_url and model_id yourself',
+  },
 };
 
+/**
+ * 后端注册表下发的供应商信息。
+ *
+ * 浏览器预览（没有桌面后端）时用兜底表，保证界面照常渲染。
+ */
+let backendProviders: ProviderInfo[] = [];
+
+const FALLBACK: ProviderInfo[] = (
+  ['ollama', 'deepseek', 'openai', 'azure', 'moonshot', 'zhipu', 'dashscope', 'custom'] as const
+).map((id) => ({
+  id,
+  display_name: PROVIDER_COPY[id].label,
+  base_url:
+    id === 'ollama'
+      ? 'http://127.0.0.1:11434/v1'
+      : id === 'deepseek'
+        ? 'https://api.deepseek.com/v1'
+        : id === 'openai'
+          ? 'https://api.openai.com/v1'
+          : id === 'moonshot'
+            ? 'https://api.moonshot.cn/v1'
+            : id === 'zhipu'
+              ? 'https://open.bigmodel.cn/api/paas/v4'
+              : id === 'dashscope'
+                ? 'https://dashscope.aliyuncs.com/compatible-mode/v1'
+                : null,
+  api_key_required: id !== 'ollama' && id !== 'custom',
+  supports_streaming: true,
+  note: PROVIDER_COPY[id].note,
+}));
+
+/** 用后端注册表覆盖本地兜底表。 */
+export function setProviderInfos(infos: ProviderInfo[]): void {
+  if (infos.length > 0) backendProviders = infos;
+}
+
+export function providerInfos(): ProviderInfo[] {
+  return backendProviders.length > 0 ? backendProviders : FALLBACK;
+}
+
+export function providerInfo(id: string): ProviderInfo | undefined {
+  return providerInfos().find((p) => p.id === id);
+}
+
+/** 供应商展示名：i18n 文案优先，其次本地兜底，最后用后端展示名。 */
 export function providerLabel(id: string): string {
-  const key = PROVIDER_LABEL_KEYS[id as ProviderId];
-  return key ? t(key) : id;
+  const key = `provider.${id}`;
+  const text = t(key);
+  if (text !== key) return text;
+  const copy = PROVIDER_COPY[id as ProviderId];
+  return copy?.label ?? providerInfo(id)?.display_name ?? id;
+}
+
+/** 供应商提示语：i18n 文案优先，其次本地兜底，最后用后端 note。 */
+export function providerNote(id: string): string {
+  const key = `provider.note.${id}`;
+  const text = t(key);
+  if (text !== key) return text;
+  const copy = PROVIDER_COPY[id as ProviderId];
+  return copy?.note ?? providerInfo(id)?.note ?? '';
+}
+
+/** 供应商默认端点；没有默认值的（Azure / custom）返回空串。 */
+export function providerBaseUrl(id: string): string {
+  return providerInfo(id)?.base_url ?? '';
 }
 
 const STATE_KEYS: Record<string, string> = {

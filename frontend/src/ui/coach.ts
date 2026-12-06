@@ -7,10 +7,10 @@
 import { api, ApiError } from '../bridge';
 import { t } from '../i18n';
 import { byId } from '../lib/dom';
-import { coachFeedbackPrompt, followUpQuestion } from '../lib/feedback';
+import { followUpQuestion } from '../lib/feedback';
 import { stateLabel } from '../lib/labels';
 import { authoritativeVerdict, wasReleased } from '../lib/verdict';
-import { store } from '../state/store';
+import { isSnapshot, store } from '../state/store';
 import type { MachineSnapshot } from '../types/desktop';
 import {
   addMessage,
@@ -27,6 +27,8 @@ import {
 import { openSettings } from './settings';
 import { renderGoal, renderHeader, updateSendState } from './shell';
 import { attachScore } from './score';
+import { refreshAwards } from './family';
+import { refreshAssessment } from './assessment';
 import { ACTIVE_KEY, refreshSessions, renderSessions } from './sessions';
 import { renderTimeline } from './timeline';
 
@@ -148,6 +150,14 @@ export async function runFreeChat(
   }
 }
 
+/**
+ * 后端返回的状态机快照必须像个快照。
+ *
+ * IPC 偶尔会带回 null 或结构不对的值（比如后端版本不一致、命令 panic 后返回空）。
+ * 这种情况下不能让它炸在下一行的 `scored.last_report` 上——
+ * 整个回合会静默卡住，用户只看到界面不动。按失败处理，才有重试按钮可点。
+ */
+
 /** 陪练主流程：提交 → 打分 → 展示权威判定 → 老师回复 → 下一轮。 */
 export async function runScore(
   text: string,
@@ -170,14 +180,18 @@ export async function runScore(
   let scored: MachineSnapshot;
   try {
     await api.submit();
-    scored = await api.score(topic, text);
+    const raw = await api.score(topic, text, store.mode);
+    if (!isSnapshot(raw)) throw new ApiError(t('score.badResponse'), 'internal', true);
+    scored = raw;
   } catch (e) {
     thinking.remove();
     try {
-      store.snapshot = await api.cancelSubmit();
+      const cancelled = await api.cancelSubmit();
+      if (isSnapshot(cancelled)) store.snapshot = cancelled;
     } catch {
       try {
-        store.snapshot = await api.snapshot();
+        const current = await api.snapshot();
+        if (isSnapshot(current)) store.snapshot = current;
       } catch {
         // 保持原快照，至少让 UI 可继续操作。
       }
@@ -204,6 +218,9 @@ export async function runScore(
 
   thinking.remove();
   store.snapshot = scored;
+  // 中文提示（小译）：打分一落库就能生成，这里先发起，
+  // 和老师的英文回复并行，省掉一次串行等待。
+  const hintPromise = api.coachHint(topic, text).catch(() => null);
   // 判定与放行都取后端给出的权威结果，前端不再按阈值重算。
   const verdict = authoritativeVerdict(scored);
   const released = wasReleased(scored);
@@ -217,6 +234,10 @@ export async function runScore(
   renderHeader();
   renderGoal();
   renderTimeline();
+  // 这一轮的分数已入库：等级与奖牌要跟着长。
+  void refreshAwards();
+  // 水平评估是「不时」的：按间隔节流，不每轮都去调模型。
+  void refreshAssessment(true);
   const total = scored.last_report?.total;
   announce(
     total != null
@@ -229,11 +250,9 @@ export async function runScore(
 
   if (scored.state === 'turn_complete') {
     try {
-      const reply = await streamCoachReply(
-        scored.last_report
-          ? coachFeedbackPrompt(topic, text, scored.last_report)
-          : `当前问题：${topic}\n我的回答：${text}`,
-      );
+      // 给老师的反馈消息由后端生成（带这一轮的评分，措辞统一在 core）。
+      const feedback = await api.coachFeedbackMessage(topic, text);
+      const reply = await streamCoachReply(feedback);
       const nextPrompt = followUpQuestion(reply) ?? session.topic;
       store.snapshot = await api.nextTurn(nextPrompt);
       system(released ? t('score.releasedNext') : t('next.done'));
@@ -247,6 +266,13 @@ export async function runScore(
     }
   } else if (scored.state === 'needs_correction') {
     system(t('score.needsCorrection', { n: scored.attempts, max: scored.max_attempts }));
+  }
+
+  // 小译的中文提示：对方角色讲英语，她讲中文，两句话各说各的。
+  const hint = await hintPromise;
+  if (hint && hint.trim()) {
+    addMessage('hint', hint.trim());
+    await api.recordMessage('hint', hint.trim()).catch(() => undefined);
   }
 
   try {
@@ -292,19 +318,24 @@ export async function send(): Promise<void> {
     store.busy = true;
     renderHeader();
     try {
-      const created = await api.startSession(text);
+      const created = await api.startSession(text, null, store.mode);
       store.session = created;
       store.lastAnswerRow = null;
       localStorage.setItem(ACTIVE_KEY, created.id);
       store.snapshot = await api.snapshot();
-      const intro = t('chat.intro', { topic: text });
+      // 开场白是角色自己说的话（英文），由后端生成：前端不自己拼措辞，
+      // 免得「对方一开口就是中文」，这一轮陪练等于白练。
+      const intro = await api.chatOpening(text).catch(() => '');
       addMessage('user', text);
-      addMessage('coach', intro);
+      if (intro) {
+        addMessage('coach', intro);
+        await api.recordMessage('assistant', intro).catch(() => undefined);
+      }
+      // 给模型的上下文也必须是英文：中文种子会把模型带偏。
       store.chatHistory = [
-        { role: 'user', content: `话题：${text}` },
-        { role: 'assistant', content: intro },
+        { role: 'user', content: `Topic: ${text}` },
+        ...(intro ? [{ role: 'assistant' as const, content: intro }] : []),
       ];
-      await api.recordMessage('assistant', intro).catch(() => undefined);
       await refreshSessions();
       renderHeader();
       renderGoal();
@@ -338,7 +369,7 @@ export async function startFreeSession(first: string): Promise<void> {
   store.busy = true;
   renderHeader();
   try {
-    const created = await api.startSession(t('chat.freeTopic'));
+    const created = await api.startSession(t('chat.freeTopic'), null, 'free');
     store.session = created;
     store.lastAnswerRow = null;
     localStorage.setItem(ACTIVE_KEY, created.id);

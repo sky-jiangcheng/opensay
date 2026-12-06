@@ -25,6 +25,8 @@ type Term = Terminal<CrosstermBackend<Stdout>>;
 enum Role {
     User,
     Coach,
+    /// 中文提示助手小译：陪练里额外出现的那个说中文的角色。
+    Hint,
     System,
 }
 
@@ -59,6 +61,8 @@ enum UiEvent {
     Message(Role, String),
     /// 流式 token：追加到当前老师消息。
     Token(String),
+    /// 流式内容作废：模型说成中文，要重来一次。
+    Reset,
     /// 状态字段更新。
     Status(Box<StatusUpdate>),
     /// 会话命令执行完成。
@@ -107,7 +111,9 @@ async fn run_turn(
                     attempts,
                 })),
                 crate::turn::TurnEvent::Token(delta) => UiEvent::Token(delta),
+                crate::turn::TurnEvent::Reset => UiEvent::Reset,
                 crate::turn::TurnEvent::Report(text) => UiEvent::Message(Role::Coach, text),
+                crate::turn::TurnEvent::Hint(text) => UiEvent::Message(Role::Hint, text),
                 crate::turn::TurnEvent::Prompt(text) => UiEvent::Prompt(text),
                 crate::turn::TurnEvent::Notice(text) => UiEvent::Message(Role::System, text),
             });
@@ -161,9 +167,15 @@ async fn run_chat(
     history.push(ChatMessage::user(text));
     let mut streamed = String::new();
     match service
-        .chat_stream(config, history.clone(), |delta| {
-            streamed.push_str(delta);
-            send(UiEvent::Token(delta.to_string()));
+        .chat_stream(config, history.clone(), |event| match event {
+            opensay_app::StreamEvent::Token(delta) => {
+                streamed.push_str(delta);
+                send(UiEvent::Token(delta.to_string()));
+            }
+            opensay_app::StreamEvent::Reset => {
+                streamed.clear();
+                send(UiEvent::Reset);
+            }
         })
         .await
     {
@@ -313,6 +325,14 @@ impl Tui {
     fn apply(&mut self, event: UiEvent) {
         match event {
             UiEvent::Message(role, text) => self.push(role, text),
+            UiEvent::Reset => {
+                // 作废：把刚流入老师消息的那半句清掉，等重试的内容。
+                if self.messages.last().map(|m| m.role) == Some(Role::Coach) {
+                    if let Some(last) = self.messages.last_mut() {
+                        last.text.clear();
+                    }
+                }
+            }
             UiEvent::Token(delta) => {
                 if self.messages.last().map(|m| m.role) != Some(Role::Coach) {
                     self.push(Role::Coach, "");
@@ -444,6 +464,7 @@ impl Tui {
                 let role = match line.speaker {
                     commands::Speaker::User => Role::User,
                     commands::Speaker::Coach => Role::Coach,
+                    commands::Speaker::Hint => Role::Hint,
                     commands::Speaker::System => Role::System,
                 };
                 self.push(role, line.text);
@@ -501,6 +522,7 @@ impl Tui {
                 let (prefix, color) = match m.role {
                     Role::User => ("你  ", Color::Green),
                     Role::Coach => ("老师", Color::Yellow),
+                    Role::Hint => ("小译", Color::Magenta),
                     Role::System => ("系统", Color::DarkGray),
                 };
                 let mut parts: Vec<Line> = Vec::new();

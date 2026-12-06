@@ -5,7 +5,7 @@
 use opensay_app::CoachService;
 use opensay_core::{
     Config, MachineSnapshot, MessageRecord, MistakeItem, PracticeState, ScoreRecord, Session,
-    SessionFilter, SessionHistory, SessionSort, TurnRecord, Verdict,
+    SessionFilter, SessionHistory, SessionMode, SessionSort, TurnRecord, Verdict,
 };
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -334,6 +334,8 @@ pub struct Restored {
 pub enum Speaker {
     User,
     Coach,
+    /// 中文提示助手小译：陪练里额外出现的那个说中文的角色。
+    Hint,
     System,
 }
 
@@ -375,16 +377,22 @@ pub async fn execute(
     match command {
         Command::Help => out.lines.push(HELP.to_string()),
         Command::Quit => out.quit = true,
-        Command::NewTopic(topic) => match service.start_session(config, topic).await {
-            Ok(session) => {
-                out.lines.push(format!(
-                    "会话 {} 已开始 · 话题「{}」",
-                    session.id, session.topic
-                ));
-                out.started = Some(session);
+        Command::NewTopic(topic) => {
+            // 对话对象沿用配置里当前选的人，CLI 与桌面端保持一致。
+            match service
+                .start_session(config, topic, config.app.role, SessionMode::Coach)
+                .await
+            {
+                Ok(session) => {
+                    out.lines.push(format!(
+                        "会话 {} 已开始 · 话题「{}」",
+                        session.id, session.topic
+                    ));
+                    out.started = Some(session);
+                }
+                Err(e) => out.lines.push(format!("开始会话失败: {e}")),
             }
-            Err(e) => out.lines.push(format!("开始会话失败: {e}")),
-        },
+        }
         Command::Sessions(query) => {
             let now = now_millis();
             let filter = query
@@ -740,6 +748,11 @@ fn message_line(message: &MessageRecord) -> TranscriptLine {
             speaker: Speaker::Coach,
             text: message.content.clone(),
         },
+        // 中文提示：说中文的那个角色，单独标名，别混进「老师」的话里。
+        role if role == opensay_core::HINT_ROLE => TranscriptLine {
+            speaker: Speaker::Hint,
+            text: message.content.clone(),
+        },
         _ => TranscriptLine::system(message.content.clone()),
     }
 }
@@ -777,6 +790,8 @@ mod tests {
             config_version: "1.0.0".to_string(),
             started_at,
             pinned,
+            role: None,
+            mode: SessionMode::Coach,
         }
     }
 
@@ -930,6 +945,8 @@ mod tests {
                 }],
                 model_id: "test".to_string(),
                 created_at: 30,
+                upgrade: None,
+                alternatives: vec![],
             }],
         };
 
@@ -995,6 +1012,8 @@ mod tests {
             dimensions: vec![],
             model_id: "test".to_string(),
             created_at: 20,
+            upgrade: None,
+            alternatives: vec![],
         };
         let rows = format_mistakes(&[MistakeItem {
             turn,
@@ -1026,6 +1045,8 @@ mod tests {
                 dimensions: vec![],
                 model_id: "test".to_string(),
                 created_at: 20,
+                upgrade: None,
+                alternatives: vec![],
             },
             ScoreRecord {
                 id: "s2".to_string(),
@@ -1036,6 +1057,8 @@ mod tests {
                 dimensions: vec![],
                 model_id: "test".to_string(),
                 created_at: 30,
+                upgrade: None,
+                alternatives: vec![],
             },
         ];
         let lines = format_trail(

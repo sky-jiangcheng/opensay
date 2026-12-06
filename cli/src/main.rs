@@ -136,6 +136,7 @@ fn print_outcome(
             let prefix = match line.speaker {
                 commands::Speaker::User => "你  ",
                 commands::Speaker::Coach => "老师",
+                commands::Speaker::Hint => "小译",
                 commands::Speaker::System => "系统",
             };
             println!("{prefix} {}", line.text);
@@ -222,7 +223,15 @@ async fn main() {
     let mut session_id = None;
     let mut session_topic = String::new();
     if !topic.is_empty() {
-        let session = match service.start_session(&config, topic.clone()).await {
+        let session = match service
+            .start_session(
+                &config,
+                topic.clone(),
+                config.app.role,
+                opensay_core::SessionMode::Coach,
+            )
+            .await
+        {
             Ok(s) => {
                 if !use_tui {
                     println!("会话 {} 已开始 · 话题「{}」", s.id, s.topic);
@@ -344,10 +353,18 @@ async fn main() {
             chat_history.push(ChatMessage::user(input.clone()));
             let mut streamed = String::new();
             match service
-                .chat_stream(&config, chat_history.clone(), |delta| {
-                    print!("{delta}");
-                    let _ = io::stdout().flush();
-                    streamed.push_str(delta);
+                .chat_stream(&config, chat_history.clone(), |event| match event {
+                    opensay_app::StreamEvent::Token(delta) => {
+                        print!("{delta}");
+                        let _ = io::stdout().flush();
+                        streamed.push_str(delta);
+                    }
+                    opensay_app::StreamEvent::Reset => {
+                        // 上一段被判定为中文，作废重来。
+                        print!("\n（回复说成了中文，已作废并重试）");
+                        let _ = io::stdout().flush();
+                        streamed.clear();
+                    }
                 })
                 .await
             {
@@ -398,8 +415,16 @@ async fn main() {
                     print!("{delta}");
                     let _ = io::stdout().flush();
                 }
+                TurnEvent::Reset => {
+                    // 上一段被判成中文作废：换行重来，别把中文残句留在屏幕上。
+                    feedback_header_printed = false;
+                    println!("\n（回复说成了中文，已作废并重试）");
+                }
                 TurnEvent::Report(text) => {
                     println!("\n{text}");
+                }
+                TurnEvent::Hint(text) => {
+                    println!("\n── 小译（中文提示）──\n{text}");
                 }
                 TurnEvent::Prompt(_) => {}
                 TurnEvent::Notice(text) => {

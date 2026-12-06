@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "OpenSay 主窗口：允许事件监听与基础窗口能力",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }
