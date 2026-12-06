@@ -8,8 +8,8 @@ pub mod error;
 pub mod pool;
 pub mod request;
 pub mod retry;
-pub mod tts;
 pub mod sse;
+pub mod tts;
 
 pub use asr::{HttpAsrEngine, TranscriptionRequest};
 pub use client::{extract_content, OpenAiClient};

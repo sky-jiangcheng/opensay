@@ -8,7 +8,7 @@ use crate::error::ModelError;
 use crate::pool::pooled_blocking_client;
 use crate::request::audio_speech_url;
 use opensay_core::config::TtsEngine as TtsEngineKind;
-use opensay_core::{ModelEndpoint, TtsSynthesizer, TtsRequest, TtsError};
+use opensay_core::{ModelEndpoint, TtsError, TtsRequest, TtsSynthesizer};
 use serde::Serialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -90,10 +90,7 @@ impl TtsSynthesizer for HttpTtsEngine {
             .map(str::trim)
             .filter(|k| !k.is_empty())
         {
-            builder = builder.header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {key}"),
-            );
+            builder = builder.header(reqwest::header::AUTHORIZATION, format!("Bearer {key}"));
         }
 
         let response = builder
@@ -102,7 +99,9 @@ impl TtsSynthesizer for HttpTtsEngine {
 
         let status = response.status();
         if !status.is_success() {
-            let body = response.text().map_err(|e| TtsError::Network(e.to_string()))?;
+            let body = response
+                .text()
+                .map_err(|e| TtsError::Network(e.to_string()))?;
             return Err(TtsError::Audio(format!("HTTP {status}: {body}")));
         }
 

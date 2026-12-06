@@ -102,8 +102,8 @@ fn print_report(report: &opensay_eval::EvalReport) {
     );
     println!("{}", "─".repeat(78));
     println!(
-        "{:<16} {:>6} {:>8} {:>10}  {:<16} {}",
-        "ID", "均值", "标准差", "区间", "判定(最近)", "结果"
+        "{:<16} {:>6} {:>8} {:>10}  {:<16} 结果",
+        "ID", "均值", "标准差", "区间", "判定(最近)"
     );
     for case in &report.cases {
         let verdict = case.verdicts.last().map(String::as_str).unwrap_or("-");
@@ -188,11 +188,24 @@ fn main() {
             }
         }
     } else {
+        // 主密钥的读取顺序必须与其它入口一致：环境变量 → 系统钥匙串 → master.key 文件。
+        // 只认环境变量会让正常安装（密钥在钥匙串里）的 eval 必然解不出 API Key，
+        // 请求不带 Authorization 直接 401，而且错误还被 `.ok()` 吞掉。
+        let master_key = opensay_core::load_master_key().unwrap_or_default();
         let api_key = config
             .model
             .api_key
             .as_ref()
-            .and_then(|s| s.expose(&std::env::var("OPENSAY_MASTER_KEY").unwrap_or_default()).ok());
+            .and_then(|s| match s.expose(&master_key) {
+                Ok(plain) => Some(plain),
+                Err(e) => {
+                    eprintln!("解密 API Key 失败（主密钥来源不一致？）: {e}");
+                    None
+                }
+            });
+        if api_key.is_none() && config.model.api_key.is_some() {
+            eprintln!("提示：未能解密 API Key，请求将以未授权方式发出");
+        }
         match ModelScorer::new(&config, api_key) {
             Ok(s) => Box::new(s),
             Err(e) => {
@@ -205,29 +218,39 @@ fn main() {
     let report = run(scorer.as_ref(), &gold, &opts);
     print_report(&report);
 
+    // 报告写盘失败必须让 CI 判失败：否则「报告根本没生成」会被当成回归通过。
+    let mut report_write_failed = false;
+
     if let Some(path) = &args.json_out {
         match serde_json::to_string_pretty(&report) {
             Ok(json) => {
                 if let Err(e) = std::fs::write(path, json) {
                     eprintln!("写入 JSON 报告失败: {e}");
+                    report_write_failed = true;
                 }
             }
-            Err(e) => eprintln!("序列化报告失败: {e}"),
+            Err(e) => {
+                eprintln!("序列化报告失败: {e}");
+                report_write_failed = true;
+            }
         }
     }
 
     if let Some(path) = &args.markdown_out {
         if let Err(e) = std::fs::write(path, opensay_eval::to_markdown(&report)) {
             eprintln!("写入 Markdown 报告失败: {e}");
+            report_write_failed = true;
         }
+    }
+
+    if report_write_failed {
+        std::process::exit(2);
     }
 
     // 让 CI 能直接根据退出码判断
     if !report.ok {
-        let payload: ErrorPayload = opensay_core::CoachError::Internal(
-            "金标回归未通过".to_string(),
-        )
-        .into();
+        let payload: ErrorPayload =
+            opensay_core::CoachError::Internal("金标回归未通过".to_string()).into();
         eprintln!("{}: {}", payload.code, payload.message);
         std::process::exit(1);
     }

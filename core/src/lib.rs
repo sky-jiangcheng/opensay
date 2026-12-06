@@ -26,8 +26,8 @@ pub use config::{
     expand_tilde, load_master_into_env, load_master_key, master_key_path, pairing_code,
     save_config_file, save_master_key, AppConfig, AsrConfig, AsrEngine, ChatOverride, Config,
     ConfigError, CorrectionConfig, Language, ModelConfig, ModelEndpoint, ModelSource,
-    PersistenceConfig, Persona, Rubric, RubricDimension, Secret, Thresholds, TtsConfig, TtsEngine,
-    CONFIG_VERSION, MASTER_ENV,
+    PersistenceConfig, Persona, ProviderConfigRequest, Rubric, RubricDimension, Secret, Thresholds,
+    TtsConfig, TtsEngine, CONFIG_VERSION, MASTER_ENV,
 };
 pub use error::{CoachError, ErrorPayload, Retryable};
 pub use export::{export_session, session_json, session_markdown, ExportFormat, SessionExport};
@@ -38,10 +38,12 @@ pub use prompt::{
 pub use providers::{lookup, lookup_str, ProviderId, ProviderOverride, ProviderSpec};
 pub use scoring::{parse_report, DimensionScore, ScoreReport, ScoringError, Verdict};
 pub use session::{
-    Id, MessageRecord, MistakeItem, ProgressOverview, ProgressScore, RepoError, ScoreRecord,
-    Session, SessionFilter, SessionHistory, SessionRepo, SessionSort, TurnRecord,
+    Id, MessageRecord, MistakeItem, PersistedTurn, ProgressOverview, ProgressScore, RepoError,
+    ScoreRecord, ScoreWrite, Session, SessionFilter, SessionHistory, SessionRepo, SessionSort,
+    SessionSpec, TurnRecord, TurnSpec, TurnWrite,
 };
 pub use state::{
-    MachineSnapshot, PracticeAction, PracticeMachine, PracticeState, StateError, Transition,
+    is_released, state_after_score, MachineSnapshot, PracticeAction, PracticeMachine,
+    PracticeState, StateError, Transition,
 };
 pub use tts::{TtsError, TtsRequest, TtsSynthesizer};

@@ -3,8 +3,8 @@
 
 use opensay_app::CoachHandle;
 use opensay_core::{
-    DimensionScore, PracticeState, RepoError, ScoreRecord, ScoreReport, Session, SessionFilter,
-    SessionRepo, SessionSort, Thresholds, TurnRecord,
+    DimensionScore, PersistedTurn, PracticeState, RepoError, ScoreRecord, ScoreReport, Session,
+    SessionFilter, SessionRepo, SessionSort, Thresholds, TurnRecord, TurnWrite,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -65,11 +65,21 @@ impl SessionRepo for FailingRepo {
         Ok(())
     }
 
-    fn append_message(
-        &mut self,
-        _message: &opensay_core::MessageRecord,
-    ) -> Result<(), RepoError> {
+    fn append_message(&mut self, _message: &opensay_core::MessageRecord) -> Result<(), RepoError> {
         Ok(())
+    }
+
+    /// 一轮落库：故障注入点。真实实现是一个事务，这里只模拟成功/失败两种结局。
+    fn persist_turn(&mut self, _write: TurnWrite<'_>) -> Result<PersistedTurn, RepoError> {
+        if self.fail.load(Ordering::SeqCst) {
+            Err(RepoError::Backend("injected persist failure".to_string()))
+        } else {
+            Ok(PersistedTurn {
+                session_id: "ses_test".to_string(),
+                turn_id: "trn_test".to_string(),
+                ordinal: 1,
+            })
+        }
     }
 
     fn latest_turn(&self, _session_id: &str) -> Result<Option<TurnRecord>, RepoError> {
@@ -99,11 +109,7 @@ impl SessionRepo for FailingRepo {
         Ok(0)
     }
 
-    fn low_score_turns(
-        &self,
-        _below: u8,
-        _limit: usize,
-    ) -> Result<Vec<TurnRecord>, RepoError> {
+    fn low_score_turns(&self, _below: u8, _limit: usize) -> Result<Vec<TurnRecord>, RepoError> {
         Ok(vec![])
     }
 
@@ -130,11 +136,7 @@ impl SessionRepo for FailingRepo {
         Ok(vec![])
     }
 
-    fn rename_session(
-        &mut self,
-        session_id: &str,
-        topic: &str,
-    ) -> Result<Session, RepoError> {
+    fn rename_session(&mut self, session_id: &str, topic: &str) -> Result<Session, RepoError> {
         Ok(Session {
             id: session_id.to_string(),
             topic: topic.to_string(),
@@ -144,11 +146,7 @@ impl SessionRepo for FailingRepo {
         })
     }
 
-    fn set_session_pinned(
-        &mut self,
-        session_id: &str,
-        pinned: bool,
-    ) -> Result<Session, RepoError> {
+    fn set_session_pinned(&mut self, session_id: &str, pinned: bool) -> Result<Session, RepoError> {
         Ok(Session {
             id: session_id.to_string(),
             topic: String::new(),

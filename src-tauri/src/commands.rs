@@ -6,9 +6,9 @@ use opensay_app::CoachService;
 use opensay_core::{
     build_provider_config, ensure_master_key, expand_tilde, AsrEngine, AsrError, AsrResult,
     AsrTranscriber, ChatOverride, CoachError, Config, ErrorPayload, Language, MachineSnapshot,
-    MistakeItem, Persona, ProgressOverview, ProviderId, ScoreReport, Session, SessionExport,
-    SessionFilter, SessionHistory, SessionSort, Thresholds, TtsEngine, TtsRequest, TtsSynthesizer,
-    TurnRecord,
+    MistakeItem, Persona, ProgressOverview, ProviderConfigRequest, ProviderId, ScoreReport,
+    Session, SessionExport, SessionFilter, SessionHistory, SessionSort, Thresholds, TtsEngine,
+    TtsRequest, TtsSynthesizer, TurnRecord,
 };
 use opensay_model::{ChatMessage, HttpAsrEngine, HttpTtsEngine};
 use tauri::State;
@@ -40,6 +40,8 @@ pub fn startup_warnings(state: State<'_, AppState>) -> Vec<String> {
 pub async fn save_config(state: State<'_, AppState>, config: Config) -> Result<(), ErrorPayload> {
     config.validate()?;
     let thresholds = config.correction.thresholds;
+    // 与 `save_preferences` 保持一致：配置必须落盘，否则重启后设置全部丢失。
+    opensay_core::save_config_file(&config).map_err(CoachError::from)?;
     {
         let mut slot = state.config.lock().map_err(lock_err)?;
         *slot = config;
@@ -140,7 +142,11 @@ pub async fn load_config_file(
 }
 
 /// 桌面端配置向导入口：参数与 CLI 向导等价，复用同一套构造与校验。
+///
+/// 参数个数由前端 `invoke` 的入参决定（与 `save_preferences` 同理），
+/// 因此这里放行 clippy 的参数数量检查。
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn configure_provider(
     state: State<'_, AppState>,
     provider: ProviderId,
@@ -171,12 +177,14 @@ pub async fn configure_provider(
     };
     let config = build_provider_config(
         &base,
-        provider,
-        &model_id,
-        api_key.as_deref(),
-        base_url,
-        temperature.unwrap_or(0.3),
-        chat,
+        ProviderConfigRequest {
+            provider,
+            model_id: &model_id,
+            api_key: api_key.as_deref(),
+            base_url,
+            temperature: temperature.unwrap_or(0.3),
+            chat,
+        },
         &master,
     )
     .map_err(CoachError::from)?;
@@ -293,7 +301,10 @@ pub async fn chat_stream(
     let full = state
         .service
         .chat_stream(&config, history, |delta| {
-            let _ = app.emit("opensay://token", delta);
+            // 推送失败不能让整段回复静默丢失：记一条日志，便于排查「模型不回话」。
+            if let Err(e) = app.emit("opensay://token", delta) {
+                tracing::warn!(error = %e, "推送流式 token 失败，前端可能收不到这段增量");
+            }
         })
         .await?;
     Ok(full)
@@ -465,7 +476,7 @@ pub async fn export_session(
 /// - `openai` / `azure`：Rust 调 `/audio/speech`，`opensay://tts-audio` 事件推 base64；
 /// - `edge`：需要 WebSocket，当前未实现。
 #[tauri::command]
-pub fn tts_speak(
+pub async fn tts_speak(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     text: String,
@@ -473,11 +484,17 @@ pub fn tts_speak(
     use base64::Engine as _;
     use tauri::Emitter;
 
-    let config = state.config.lock().map_err(lock_err)?;
-    if !config.tts.enabled {
-        return Err(CoachError::Internal("朗读已在设置中关闭".to_string()).into());
-    }
-    let tts_cfg = config.tts.clone();
+    // 先取出需要的配置并**释放锁**：后面的 HTTP 是阻塞的，不能占着锁跑，
+    // 否则其它读配置的指令会全程排队。
+    let (tts_cfg, endpoint, api_key) = {
+        let config = state.config.lock().map_err(lock_err)?;
+        if !config.tts.enabled {
+            return Err(CoachError::Internal("朗读已在设置中关闭".to_string()).into());
+        }
+        let endpoint = config.model.chat_endpoint();
+        let api_key = CoachService::api_key(&endpoint);
+        (config.tts.clone(), endpoint, api_key)
+    };
     let request = TtsRequest {
         text,
         voice: tts_cfg.voice.clone(),
@@ -497,11 +514,17 @@ pub fn tts_speak(
         )
         .into()),
         TtsEngine::Openai | TtsEngine::Azure => {
-            let endpoint = config.model.chat_endpoint();
-            let api_key = CoachService::api_key(&endpoint);
-            let engine = HttpTtsEngine::new(&endpoint, request.voice.as_deref(), api_key)
-                .map_err(CoachError::from)?;
-            let audio = engine.synthesize(&request).map_err(CoachError::from)?;
+            let voice = request.voice.clone();
+            // 合成走阻塞 HTTP，放到阻塞线程池，避免卡住主线程。
+            let audio = tokio::task::spawn_blocking(move || {
+                let engine = HttpTtsEngine::new(&endpoint, voice.as_deref(), api_key)?;
+                engine.synthesize(&request)
+            })
+            .await
+            .map_err(|e| -> ErrorPayload {
+                CoachError::Internal(format!("朗读任务失败: {e}")).into()
+            })?
+            .map_err(|e| -> ErrorPayload { CoachError::from(e).into() })?;
             let encoded = base64::engine::general_purpose::STANDARD.encode(&audio);
             app.emit("opensay://tts-audio", encoded)
                 .map_err(|e| CoachError::Internal(format!("推送 TTS 音频失败: {e}")))?;
@@ -519,57 +542,72 @@ pub fn tts_speak(
 /// 浏览器引擎在 WebView 内完成，不走这里；`http` / `custom` 复用识别端点，
 /// 结果只作为文本回给前端，后续仍由用户确认后走原有 `submit_answer` 链路。
 #[tauri::command]
-pub fn asr_transcribe(
+pub async fn asr_transcribe(
     state: State<'_, AppState>,
     audio: String,
 ) -> Result<AsrResult, ErrorPayload> {
     use base64::Engine as _;
 
-    let config = state.config.lock().map_err(lock_err)?;
-    let asr_cfg = config.asr.clone();
-    if !asr_cfg.enabled {
-        return Err(CoachError::Internal("语音识别已在配置中关闭".to_string()).into());
-    }
-    if matches!(asr_cfg.engine, AsrEngine::Browser) {
-        return Err(CoachError::from(AsrError::UnsupportedEngine("browser".to_string())).into());
-    }
-
-    let model_endpoint = config.model.chat_endpoint();
-    let base_url = asr_cfg
-        .base_url
-        .clone()
-        .unwrap_or_else(|| model_endpoint.base_url.clone());
-    let model_id = asr_cfg
-        .model_id
-        .clone()
-        .unwrap_or_else(|| "whisper-1".to_string());
-    let api_key = match asr_cfg.api_key.as_ref() {
-        Some(secret) => {
-            opensay_core::load_master_key().and_then(|master| secret.expose(&master).ok())
+    // 同 TTS：先取配置释放锁，再做阻塞的识别请求。
+    let (base_url, model_id, api_key, language, timeout_secs) = {
+        let config = state.config.lock().map_err(lock_err)?;
+        let asr_cfg = config.asr.clone();
+        if !asr_cfg.enabled {
+            return Err(CoachError::Internal("语音识别已在配置中关闭".to_string()).into());
         }
-        None => CoachService::api_key(&model_endpoint),
-    };
-    let language = asr_cfg.language.clone().or_else(|| {
-        Some(
-            match config.app.language {
-                Language::En => "en",
-                Language::EnUs => "en-US",
-                Language::EnGb => "en-GB",
+        if matches!(asr_cfg.engine, AsrEngine::Browser) {
+            return Err(
+                CoachError::from(AsrError::UnsupportedEngine("browser".to_string())).into(),
+            );
+        }
+
+        let model_endpoint = config.model.chat_endpoint();
+        let base_url = asr_cfg
+            .base_url
+            .clone()
+            .unwrap_or_else(|| model_endpoint.base_url.clone());
+        let model_id = asr_cfg
+            .model_id
+            .clone()
+            .unwrap_or_else(|| "whisper-1".to_string());
+        let api_key = match asr_cfg.api_key.as_ref() {
+            Some(secret) => {
+                opensay_core::load_master_key().and_then(|master| secret.expose(&master).ok())
             }
-            .to_string(),
+            None => CoachService::api_key(&model_endpoint),
+        };
+        let language = asr_cfg.language.clone().or_else(|| {
+            Some(
+                match config.app.language {
+                    Language::En => "en",
+                    Language::EnUs => "en-US",
+                    Language::EnGb => "en-GB",
+                }
+                .to_string(),
+            )
+        });
+        (
+            base_url,
+            model_id,
+            api_key,
+            language,
+            model_endpoint.timeout_secs,
         )
-    });
+    };
 
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(audio.trim())
         .map_err(|e| CoachError::from(AsrError::Audio(format!("音频不是合法 base64: {e}"))))?;
 
-    let engine = HttpAsrEngine::new(&base_url, &model_id, api_key, model_endpoint.timeout_secs)
-        .map_err(CoachError::from)?;
-    let result = engine
-        .transcribe(&bytes, language.as_deref())
-        .map_err(CoachError::from)?;
-    Ok(result)
+    tokio::task::spawn_blocking(move || {
+        let engine = HttpAsrEngine::new(&base_url, &model_id, api_key, timeout_secs)?;
+        engine.transcribe(&bytes, language.as_deref())
+    })
+    .await
+    .map_err(|e| -> ErrorPayload {
+        CoachError::Internal(format!("语音识别任务失败: {e}")).into()
+    })?
+    .map_err(|e| -> ErrorPayload { CoachError::from(e).into() })
 }
 
 // ---------------------------------------------------------------------------

@@ -242,7 +242,10 @@ mod tests {
             ProviderId::Zhipu,
             ProviderId::Dashscope,
         ] {
-            assert!(lookup(id).unwrap().base_url.is_some(), "{id:?} 应有默认端点");
+            assert!(
+                lookup(id).unwrap().base_url.is_some(),
+                "{id:?} 应有默认端点"
+            );
         }
     }
 
@@ -254,9 +257,9 @@ mod tests {
 
     #[test]
     fn key_requirements_match_expectation() {
-        assert!(lookup(ProviderId::Ollama).unwrap().api_key_required == false);
+        assert!(!lookup(ProviderId::Ollama).unwrap().api_key_required);
         assert!(lookup(ProviderId::Deepseek).unwrap().api_key_required);
-        assert!(lookup(ProviderId::Custom).unwrap().api_key_required == false);
+        assert!(!lookup(ProviderId::Custom).unwrap().api_key_required);
     }
 
     #[test]

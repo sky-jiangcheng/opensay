@@ -35,14 +35,17 @@ fn make_score(turn_id: &str, attempt: u32, total: u8, at: i64) -> ScoreRecord {
 #[test]
 fn session_turn_and_score_roundtrip() {
     let mut r = repo();
-    let session = r.create_session("Describe your hometown", "1.0.0", 1_000).unwrap();
+    let session = r
+        .create_session("Describe your hometown", "1.0.0", 1_000)
+        .unwrap();
     assert!(session.id.starts_with("ses_"));
 
     let turn = r.create_turn(&session.id, 1, "Part 1", 1_001).unwrap();
     assert_eq!(turn.state, PracticeState::Idle);
     assert_eq!(turn.attempts, 0);
 
-    r.save_turn_state(&turn.id, PracticeState::AwaitingScore, 1).unwrap();
+    r.save_turn_state(&turn.id, PracticeState::AwaitingScore, 1)
+        .unwrap();
     r.append_score(&make_score(&turn.id, 1, 60, 1_002)).unwrap();
 
     assert_eq!(r.score_count(&turn.id).unwrap(), 1);
@@ -99,11 +102,14 @@ fn low_score_turns_feeds_mistake_book() {
 #[test]
 fn restore_machine_from_store() {
     let mut r = repo();
-    let s = r.create_session("Describe your hometown", "1.0.0", 1_000).unwrap();
+    let s = r
+        .create_session("Describe your hometown", "1.0.0", 1_000)
+        .unwrap();
     let t = r.create_turn(&s.id, 1, "Part 1", 1_001).unwrap();
 
     // 用户提交了一次，未达标，进入修改态
-    r.save_turn_state(&t.id, PracticeState::NeedsCorrection, 1).unwrap();
+    r.save_turn_state(&t.id, PracticeState::NeedsCorrection, 1)
+        .unwrap();
     r.append_score(&make_score(&t.id, 1, 60, 1_002)).unwrap();
 
     // 模拟重启：从库里读回
@@ -117,8 +123,12 @@ fn restore_machine_from_store() {
         total: last.total,
         comments: vec![],
     };
-    let mut machine =
-        PracticeMachine::restore(Thresholds::default(), latest.state, latest.attempts, Some(report));
+    let mut machine = PracticeMachine::restore(
+        Thresholds::default(),
+        latest.state,
+        latest.attempts,
+        Some(report),
+    );
 
     assert_eq!(machine.state(), PracticeState::NeedsCorrection);
     assert_eq!(machine.attempts(), 1);
@@ -136,7 +146,9 @@ fn list_sessions_is_recent_first() {
     r.create_session("new", "1.0.0", 300).unwrap();
     r.create_session("mid", "1.0.0", 200).unwrap();
 
-    let sessions = r.list_sessions(10, SessionSort::Recent, SessionFilter::All).unwrap();
+    let sessions = r
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
     assert_eq!(sessions.len(), 3);
     assert_eq!(sessions[0].topic, "new");
     assert_eq!(sessions[2].topic, "old");
@@ -155,16 +167,22 @@ fn get_session_returns_record_or_none() {
 #[test]
 fn search_sessions_is_case_insensitive_and_recent_first() {
     let mut r = repo();
-    r.create_session("Describe your hometown", "1.0.0", 100).unwrap();
-    r.create_session("describe your weekend", "1.0.0", 300).unwrap();
+    r.create_session("Describe your hometown", "1.0.0", 100)
+        .unwrap();
+    r.create_session("describe your weekend", "1.0.0", 300)
+        .unwrap();
     r.create_session("Talk about food", "1.0.0", 200).unwrap();
 
-    let hits = r.search_sessions("DESCRIBE", 10, SessionSort::Recent, SessionFilter::All).unwrap();
+    let hits = r
+        .search_sessions("DESCRIBE", 10, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].topic, "describe your weekend", "最近开始的排前面");
     assert_eq!(hits[1].topic, "Describe your hometown");
 
-    let limited = r.search_sessions("describe", 1, SessionSort::Recent, SessionFilter::All).unwrap();
+    let limited = r
+        .search_sessions("describe", 1, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
     assert_eq!(limited.len(), 1);
     assert_eq!(limited[0].topic, "describe your weekend");
 }
@@ -176,11 +194,15 @@ fn search_escapes_like_wildcards() {
     r.create_session("100X done", "1.0.0", 200).unwrap();
     r.create_session("under_score", "1.0.0", 300).unwrap();
 
-    let percent = r.search_sessions("%", 10, SessionSort::Recent, SessionFilter::All).unwrap();
+    let percent = r
+        .search_sessions("%", 10, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
     assert_eq!(percent.len(), 1);
     assert_eq!(percent[0].topic, "100% done");
 
-    let underscore = r.search_sessions("_", 10, SessionSort::Recent, SessionFilter::All).unwrap();
+    let underscore = r
+        .search_sessions("_", 10, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
     assert_eq!(underscore.len(), 1);
     assert_eq!(underscore[0].topic, "under_score");
 }
@@ -197,7 +219,9 @@ fn rename_session_updates_topic() {
     let stored = r.get_session(&s.id).unwrap().unwrap();
     assert_eq!(stored.topic, "new topic");
 
-    let hits = r.search_sessions("new", 10, SessionSort::Recent, SessionFilter::All).unwrap();
+    let hits = r
+        .search_sessions("new", 10, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].id, s.id);
 
@@ -250,24 +274,32 @@ fn pinned_sessions_sort_first_across_modes() {
 
     r.set_session_pinned(&alpha.id, true).unwrap();
 
-    let recent = r.list_sessions(10, SessionSort::Recent, SessionFilter::All).unwrap();
+    let recent = r
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
     assert_eq!(recent[0].id, alpha.id, "置顶永远第一");
     assert!(recent[0].pinned);
     assert_eq!(recent[1].id, gamma.id);
     assert_eq!(recent[2].id, beta.id);
 
-    let oldest = r.list_sessions(10, SessionSort::Oldest, SessionFilter::All).unwrap();
+    let oldest = r
+        .list_sessions(10, SessionSort::Oldest, SessionFilter::All)
+        .unwrap();
     assert_eq!(oldest[0].id, alpha.id);
     assert_eq!(oldest[1].id, beta.id);
     assert_eq!(oldest[2].id, gamma.id);
 
-    let topic = r.list_sessions(10, SessionSort::Topic, SessionFilter::All).unwrap();
+    let topic = r
+        .list_sessions(10, SessionSort::Topic, SessionFilter::All)
+        .unwrap();
     assert_eq!(topic[0].id, alpha.id);
     assert_eq!(topic[1].id, beta.id);
     assert_eq!(topic[2].id, gamma.id);
 
     // 搜索同样遵守置顶与排序。
-    let hits = r.search_sessions("a", 10, SessionSort::Oldest, SessionFilter::All).unwrap();
+    let hits = r
+        .search_sessions("a", 10, SessionSort::Oldest, SessionFilter::All)
+        .unwrap();
     assert_eq!(hits[0].id, alpha.id);
 }
 

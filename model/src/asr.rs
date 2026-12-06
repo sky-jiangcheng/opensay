@@ -69,11 +69,7 @@ impl AsrTranscriber for HttpAsrEngine {
         "http"
     }
 
-    fn transcribe(
-        &self,
-        audio: &[u8],
-        language: Option<&str>,
-    ) -> Result<AsrResult, AsrError> {
+    fn transcribe(&self, audio: &[u8], language: Option<&str>) -> Result<AsrResult, AsrError> {
         if audio.is_empty() {
             return Err(AsrError::EmptyAudio);
         }
@@ -99,16 +95,17 @@ impl AsrTranscriber for HttpAsrEngine {
             .map(str::trim)
             .filter(|k| !k.is_empty())
         {
-            builder = builder.header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {key}"),
-            );
+            builder = builder.header(reqwest::header::AUTHORIZATION, format!("Bearer {key}"));
         }
 
-        let response = builder.send().map_err(|e| AsrError::Network(e.to_string()))?;
+        let response = builder
+            .send()
+            .map_err(|e| AsrError::Network(e.to_string()))?;
         let status = response.status();
         if !status.is_success() {
-            let body = response.text().map_err(|e| AsrError::Network(e.to_string()))?;
+            let body = response
+                .text()
+                .map_err(|e| AsrError::Network(e.to_string()))?;
             return Err(AsrError::Audio(format!("HTTP {status}: {body}")));
         }
 

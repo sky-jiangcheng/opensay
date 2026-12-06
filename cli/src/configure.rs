@@ -5,7 +5,7 @@
 
 use opensay_core::{
     build_provider_config, ensure_master_key as core_ensure_master_key, providers, save_master_key,
-    ChatOverride, Config, ConfigError,
+    ChatOverride, Config, ConfigError, ProviderConfigRequest,
 };
 use std::io::{self, BufRead, Write};
 
@@ -36,7 +36,10 @@ fn ensure_master_key() -> String {
         save_master_key(&input);
         input
     };
-    println!("主密钥已保存到 {}（权限 600）", opensay_core::master_key_path().display());
+    println!(
+        "主密钥已保存到 {}（权限 600）",
+        opensay_core::master_key_path().display()
+    );
     key
 }
 
@@ -51,15 +54,19 @@ fn choose_provider() -> Option<&'static providers::ProviderSpec> {
         } else {
             "免 Key"
         };
-        println!("  {}. {:<22} {}  — {}", i + 1, spec.display_name, auth, spec.note);
+        println!(
+            "  {}. {:<22} {}  — {}",
+            i + 1,
+            spec.display_name,
+            auth,
+            spec.note
+        );
         if let Some(url) = spec.base_url {
             println!("     {}", url);
         }
     }
     loop {
-        let Some(input) = read_line("\n编号或名称（q 取消）> ") else {
-            return None;
-        };
+        let input = read_line("\n编号或名称（q 取消）> ")?;
         if input.eq_ignore_ascii_case("q") {
             return None;
         }
@@ -77,7 +84,11 @@ fn choose_provider() -> Option<&'static providers::ProviderSpec> {
 
 fn ask(prompt: &str, default: &str) -> String {
     let input = read_line(&format!("{prompt}（默认 {default}）> ")).unwrap_or_default();
-    if input.is_empty() { default.to_string() } else { input }
+    if input.is_empty() {
+        default.to_string()
+    } else {
+        input
+    }
 }
 
 fn configure_chat(model_id: &str, temperature: f32) -> Option<ChatOverride> {
@@ -90,7 +101,11 @@ fn configure_chat(model_id: &str, temperature: f32) -> Option<ChatOverride> {
         .parse()
         .unwrap_or(temperature);
     Some(ChatOverride {
-        model_id: if chat_id == model_id { None } else { Some(chat_id) },
+        model_id: if chat_id == model_id {
+            None
+        } else {
+            Some(chat_id)
+        },
         temperature: Some(temp),
         ..Default::default()
     })
@@ -105,9 +120,7 @@ pub fn run(base: &Config) -> Option<Config> {
     println!("\n已选：{}", spec.display_name);
 
     let master = ensure_master_key();
-    let Some(model_id) = read_line("打分模型名> ") else {
-        return None;
-    };
+    let model_id = read_line("打分模型名> ")?;
     if model_id.is_empty() {
         println!("模型名不能为空，已取消");
         return None;
@@ -116,9 +129,7 @@ pub fn run(base: &Config) -> Option<Config> {
     // 需要鉴权的供应商必须给 Key；其余供应商也问一次，
     // 因为自建/代理服务（如自定义 OpenAI 兼容端点）往往需要 Token。
     let api_key = if spec.api_key_required {
-        let Some(plain) = read_line("API Key> ") else {
-            return None;
-        };
+        let plain = read_line("API Key> ")?;
         if plain.trim().is_empty() {
             println!("该供应商需要 API Key，已取消");
             return None;
@@ -133,9 +144,7 @@ pub fn run(base: &Config) -> Option<Config> {
 
     let base_url = spec.base_url.map(str::to_string);
     let base_url = if base_url.is_none() {
-        let Some(url) = read_line("base_url（OpenAI 兼容端点）> ") else {
-            return None;
-        };
+        let url = read_line("base_url（OpenAI 兼容端点）> ")?;
         if url.is_empty() {
             println!("该供应商必须提供 base_url，已取消");
             return None;
@@ -151,12 +160,14 @@ pub fn run(base: &Config) -> Option<Config> {
 
     let config = match build_provider_config(
         base,
-        spec.id,
-        &model_id,
-        api_key.as_deref(),
-        base_url,
-        temperature,
-        chat,
+        ProviderConfigRequest {
+            provider: spec.id,
+            model_id: &model_id,
+            api_key: api_key.as_deref(),
+            base_url,
+            temperature,
+            chat,
+        },
         &master,
     ) {
         Ok(config) => config,
@@ -175,8 +186,14 @@ pub fn run(base: &Config) -> Option<Config> {
     };
 
     println!("\n✓ 配置已保存到 {}", path.display());
-    println!("  供应商：{}  打分模型：{}", spec.display_name, config.model.model_id);
-    println!("  密钥已加密落盘，主密钥保存在 {}，运行时自动读取", opensay_core::master_key_path().display());
+    println!(
+        "  供应商：{}  打分模型：{}",
+        spec.display_name, config.model.model_id
+    );
+    println!(
+        "  密钥已加密落盘，主密钥保存在 {}，运行时自动读取",
+        opensay_core::master_key_path().display()
+    );
     Some(config)
 }
 
@@ -191,9 +208,7 @@ pub fn ensure_config() -> Option<Config> {
         return None;
     }
     println!("首次运行：未找到 {}", path.display());
-    let Some(answer) = read_line("现在配置模型 provider？(Y/n) > ") else {
-        return None;
-    };
+    let answer = read_line("现在配置模型 provider？(Y/n) > ")?;
     if answer.eq_ignore_ascii_case("n") {
         return None;
     }
@@ -206,7 +221,14 @@ pub fn show(config: &Config) {
     println!("  provider : {:?}", config.model.provider);
     println!("  打分模型 : {}", config.model.model_id);
     println!("  base_url : {:?}", config.model.base_url);
-    println!("  API Key  : {}", if config.model.api_key.is_some() { "已加密保存" } else { "未设置" });
+    println!(
+        "  API Key  : {}",
+        if config.model.api_key.is_some() {
+            "已加密保存"
+        } else {
+            "未设置"
+        }
+    );
     if let Some(chat) = &config.model.chat {
         println!("  对话模型 : {:?}", chat.model_id);
     }

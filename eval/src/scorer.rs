@@ -6,7 +6,7 @@
 use crate::dataset::GoldCase;
 use opensay_core::{
     parse_report, score_system_prompt, score_user_message, CoachError, Config, DimensionScore,
-    ModelEndpoint, Persona, Rubric, ScoreReport, Verdict,
+    ModelEndpoint, Persona, Rubric, ScoreReport, Thresholds, Verdict,
 };
 use opensay_model::{score_with_retry, OpenAiClient, RetryPolicy};
 use std::cell::RefCell;
@@ -54,6 +54,10 @@ impl FixtureScorer {
     pub fn from_json(rubric: Rubric, raw: &str) -> Result<Self, String> {
         let outputs: HashMap<String, Vec<String>> =
             serde_json::from_str(raw).map_err(|e| format!("解析 fixture 失败: {e}"))?;
+        // 空数组会让取样时除零崩溃；这里提前拒绝并说明是哪个用例。
+        if let Some((id, _)) = outputs.iter().find(|(_, list)| list.is_empty()) {
+            return Err(format!("fixture 用例 {id} 的输出列表为空"));
+        }
         Ok(FixtureScorer {
             rubric,
             outputs,
@@ -70,7 +74,10 @@ impl Scorer for FixtureScorer {
             .ok_or_else(|| CoachError::Internal(format!("fixture 缺少用例 {}", case.id)))?;
         let mut cursor = self.cursor.borrow_mut();
         let index = *cursor.get(&case.id).unwrap_or(&0);
-        let raw = &list[index % list.len()];
+        // `from_json` 已拒绝空列表，这里仍兜底，避免 panic。
+        let raw = list.get(index % list.len().max(1)).ok_or_else(|| {
+            CoachError::Internal(format!("fixture 用例 {} 没有可用输出", case.id))
+        })?;
         *cursor.entry(case.id.clone()).or_insert(0) = index + 1;
         parse_report(raw, &self.rubric).map_err(CoachError::from)
     }
@@ -125,12 +132,18 @@ impl Scorer for ModelScorer {
 }
 
 /// 把一组总分折算成判定，用于报告里的判定分布。
+///
+/// 判定规则属于 core：这里直接复用 [`ScoreReport::verdict`]，
+/// 不再另写一份公式（两份公式迟早会漂移）。
 pub fn verdict_of(total: u8, confirm: u8, auto_pass: u8) -> Verdict {
-    if total >= auto_pass {
-        Verdict::AutoPassed
-    } else if total >= confirm {
-        Verdict::Confirmed
-    } else {
-        Verdict::NeedsCorrection
+    ScoreReport {
+        dimensions: vec![],
+        total,
+        comments: vec![],
     }
+    .verdict(&Thresholds {
+        confirm_score: confirm,
+        auto_pass_score: auto_pass,
+        max_attempts: 3,
+    })
 }

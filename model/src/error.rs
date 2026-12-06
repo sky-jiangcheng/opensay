@@ -35,6 +35,14 @@ impl ModelError {
             ModelError::Parse(_) | ModelError::EmptyCompletion => false,
         }
     }
+
+    /// 4xx（429 除外）是请求本身有问题：key 错了、参数错了，重试没有意义。
+    ///
+    /// 这类错误必须与网络故障区分开——UI 上「换一个 API Key」和「稍后重试」
+    /// 是完全不同的引导。
+    fn is_client_error(status: u16) -> bool {
+        (400..500).contains(&status) && status != 429
+    }
 }
 
 impl Retryable for ModelError {
@@ -59,10 +67,21 @@ impl From<ModelError> for CoachError {
                 message,
                 retryable: true,
             },
-            ModelError::Http { status, body } => CoachError::Network {
-                message: format!("HTTP {status}: {body}"),
-                retryable: status >= 500 || status == 429,
-            },
+            ModelError::Http { status, body } => {
+                let message = format!("HTTP {status}: {body}");
+                if ModelError::is_client_error(status) {
+                    // 4xx：请求本身不对，不重试，也不该伪装成网络故障。
+                    CoachError::Model {
+                        message,
+                        retryable: false,
+                    }
+                } else {
+                    CoachError::Network {
+                        message,
+                        retryable: status >= 500 || status == 429,
+                    }
+                }
+            }
             ModelError::Parse(message) => CoachError::Model {
                 message,
                 retryable: false,

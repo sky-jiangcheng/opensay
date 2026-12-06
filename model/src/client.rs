@@ -88,7 +88,7 @@ impl OpenAiClient {
             return Ok(content);
         }
 
-        let mut buf = String::new();
+        let mut buf: Vec<u8> = Vec::new();
         let mut full = String::new();
 
         while let Some(chunk) = resp
@@ -96,10 +96,15 @@ impl OpenAiClient {
             .await
             .map_err(|e| ModelError::Stream(e.to_string()))?
         {
-            buf.push_str(&String::from_utf8_lossy(&chunk));
+            // 按字节累积：UTF-8 字符可能跨 chunk 边界，逐块解码会把它劈成乱码。
+            buf.extend_from_slice(&chunk);
             for line in sse::drain_lines(&mut buf) {
                 if sse::is_done(&line) {
                     continue;
+                }
+                if let Some(message) = sse::extract_error(&line) {
+                    // 服务端在流里报错：必须让用户看见，不能当成空回复。
+                    return Err(ModelError::Stream(message));
                 }
                 if let Some(delta) = sse::extract_delta(&line) {
                     full.push_str(&delta);
@@ -130,15 +135,15 @@ impl OpenAiClient {
         req: &ChatRequest,
     ) -> Result<reqwest::Response, ModelError> {
         let url = chat_completions_url(&endpoint.base_url);
-        let mut builder = self
-            .http
-            .post(url)
-            .json(req);
+        let mut builder = self.http.post(url).json(req);
 
         // 非流式：总时长上限 `.timeout()`，超时后交退避重试。
         // 流式：不套总时长（长回复不应被整体时长截断），空闲超时由客户端级
         // read_timeout 约束——模型长时间不吐字才判超时。
-        if !endpoint.streaming {
+        //
+        // 判断依据是**本次请求**是否流式（`req.stream`），不是端点是否支持流式：
+        // 打分请求恒为非流式，即使供应商支持流式，也必须受用户配置的超时约束。
+        if req.stream != Some(true) {
             builder = builder.timeout(Duration::from_secs(endpoint.timeout_secs));
         }
 
@@ -169,8 +174,7 @@ fn map_reqwest(e: reqwest::Error) -> ModelError {
 
 /// 从非流式响应里取出正文。
 pub fn extract_content(body: &str) -> Result<String, ModelError> {
-    let value: Value =
-        serde_json::from_str(body).map_err(|e| ModelError::Parse(e.to_string()))?;
+    let value: Value = serde_json::from_str(body).map_err(|e| ModelError::Parse(e.to_string()))?;
     value
         .get("choices")
         .and_then(|c| c.get(0))
@@ -207,9 +211,21 @@ mod tests {
     #[test]
     fn retryable_classification() {
         assert!(ModelError::Timeout.is_retryable());
-        assert!(ModelError::Http { status: 503, body: String::new() }.is_retryable());
-        assert!(ModelError::Http { status: 429, body: String::new() }.is_retryable());
-        assert!(!ModelError::Http { status: 401, body: String::new() }.is_retryable());
+        assert!(ModelError::Http {
+            status: 503,
+            body: String::new()
+        }
+        .is_retryable());
+        assert!(ModelError::Http {
+            status: 429,
+            body: String::new()
+        }
+        .is_retryable());
+        assert!(!ModelError::Http {
+            status: 401,
+            body: String::new()
+        }
+        .is_retryable());
         assert!(!ModelError::Parse("x".into()).is_retryable());
     }
 }

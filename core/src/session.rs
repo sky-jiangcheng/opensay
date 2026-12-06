@@ -138,6 +138,68 @@ pub enum RepoError {
     Backend(String),
 }
 
+/// 新建会话所需的参数。
+#[derive(Debug, Clone, Copy)]
+pub struct SessionSpec<'a> {
+    pub topic: &'a str,
+    pub config_version: &'a str,
+    pub at: i64,
+}
+
+/// 新建轮次所需的参数。
+#[derive(Debug, Clone, Copy)]
+pub struct TurnSpec<'a> {
+    pub ordinal: u32,
+    pub prompt: &'a str,
+    pub at: i64,
+}
+
+/// 一次打分的落库内容。主键与时间戳由仓储生成，调用方不必关心。
+#[derive(Debug, Clone)]
+pub struct ScoreWrite<'a> {
+    pub attempt: u32,
+    pub total: u8,
+    pub verdict: Verdict,
+    pub dimensions: &'a [DimensionScore],
+    pub model_id: &'a str,
+}
+
+/// 一轮练习的落库请求。
+///
+/// `session_id` / `turn_id` 为 `None` 表示需要新建，对应的 `new_session` /
+/// `new_turn` 必须给出参数。
+#[derive(Debug, Clone)]
+pub struct TurnWrite<'a> {
+    /// 沿用已有会话时的 id。
+    pub session_id: Option<&'a str>,
+    /// 需要新建会话时的参数。
+    pub new_session: Option<SessionSpec<'a>>,
+    /// 沿用已有轮次时的 id。
+    pub turn_id: Option<&'a str>,
+    /// 需要新建轮次时的参数。
+    pub new_turn: Option<TurnSpec<'a>>,
+    /// 沿用已有轮次时的轮次序号。
+    pub ordinal: u32,
+    /// 用户消息的角色与内容。
+    pub role: &'a str,
+    pub content: &'a str,
+    /// 打分内容。
+    pub score: ScoreWrite<'a>,
+    /// 轮次结束后的状态与提交次数。
+    pub state: PracticeState,
+    pub attempts: u32,
+    /// 消息与打分的落库时间。
+    pub at: i64,
+}
+
+/// 一次事务落库后实际使用的会话与轮次。
+#[derive(Debug, Clone)]
+pub struct PersistedTurn {
+    pub session_id: Id,
+    pub turn_id: Id,
+    pub ordinal: u32,
+}
+
 /// 持久化端口。同步接口——本地 SQLite 足够快，无需 async。
 pub trait SessionRepo {
     fn create_session(
@@ -165,6 +227,12 @@ pub trait SessionRepo {
     fn append_score(&mut self, score: &ScoreRecord) -> Result<(), RepoError>;
 
     fn append_message(&mut self, message: &MessageRecord) -> Result<(), RepoError>;
+
+    /// 原子写入一轮练习：按需新建会话与轮次，再写入用户消息、打分与轮次状态。
+    ///
+    /// 四步写入必须同进同退：分开写时中途失败会留下「有消息没分数」的孤儿记录，
+    /// 也会在会话列表里出现没有内容的幽灵会话。
+    fn persist_turn(&mut self, write: TurnWrite<'_>) -> Result<PersistedTurn, RepoError>;
 
     /// 会话下最新的一轮，用于恢复。
     fn latest_turn(&self, session_id: &str) -> Result<Option<TurnRecord>, RepoError>;
@@ -209,11 +277,7 @@ pub trait SessionRepo {
     fn rename_session(&mut self, session_id: &str, topic: &str) -> Result<Session, RepoError>;
 
     /// 置顶 / 取消置顶，返回更新后的记录；不存在返回 [`RepoError::NotFound`]。
-    fn set_session_pinned(
-        &mut self,
-        session_id: &str,
-        pinned: bool,
-    ) -> Result<Session, RepoError>;
+    fn set_session_pinned(&mut self, session_id: &str, pinned: bool) -> Result<Session, RepoError>;
 
     /// 删除会话及其全部轮次、消息与打分；不存在返回 [`RepoError::NotFound`]。
     fn delete_session(&mut self, session_id: &str) -> Result<(), RepoError>;

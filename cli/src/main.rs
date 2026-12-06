@@ -11,11 +11,11 @@
 mod commands;
 mod configure;
 mod tui;
+mod turn;
 
+use crate::turn::TurnEvent;
 use opensay_app::App;
-use opensay_core::{
-    coach_feedback_prompt, follow_up_question, PracticeState, ScoreReport, Thresholds, Verdict,
-};
+
 use opensay_model::ChatMessage;
 use std::io::{self, BufRead, Write};
 
@@ -73,36 +73,6 @@ fn prompt(label: &str) -> Option<String> {
             eprintln!("读取输入失败: {e}");
             None
         }
-    }
-}
-
-fn verdict_text(v: Verdict) -> &'static str {
-    match v {
-        Verdict::NeedsCorrection => "需修改",
-        Verdict::Confirmed => "通过",
-        Verdict::AutoPassed => "自动放行",
-    }
-}
-
-fn print_report(report: &ScoreReport, thresholds: &Thresholds, released: bool) {
-    println!("── 打分 ──");
-    for d in &report.dimensions {
-        println!("  {:<12} {:>3}  (权重 {:.2})", d.name, d.score, d.weight);
-        if let Some(c) = &d.comment {
-            println!("              {}", c);
-        }
-    }
-    println!(
-        "  总分 {} · {}",
-        report.total,
-        if released {
-            "未达标放行"
-        } else {
-            verdict_text(report.verdict(thresholds))
-        }
-    );
-    for c in &report.comments {
-        println!("  · {c}");
     }
 }
 
@@ -233,7 +203,6 @@ async fn main() {
     let startup_warnings = app.startup_warnings.clone();
     let mut config = app.config;
     let service = app.service;
-    let mut thresholds = config.correction.thresholds;
 
     use std::io::IsTerminal;
     use std::sync::Arc;
@@ -336,7 +305,6 @@ async fn main() {
                             eprintln!("更新阈值失败: {e}");
                         } else {
                             config = cfg;
-                            thresholds = t;
                             println!("配置已更新，立即生效");
                         }
                     }
@@ -412,93 +380,38 @@ async fn main() {
             continue;
         }
 
-        if let Err(e) = service.submit().await {
-            eprintln!("提交失败: {e}");
-            continue;
-        }
-
-        let snapshot = match service
-            .score_answer(&config, topic.clone(), input.clone())
-            .await
-        {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("打分失败: {e}");
-                if let Err(cancel) = service.cancel_submit().await {
-                    eprintln!("恢复作答状态失败: {cancel}");
+        // 一轮的业务链与 TUI 共用（见 `turn` 模块），这里只负责打印。
+        let mut feedback_header_printed = false;
+        let outcome = turn::run_turn(
+            &service,
+            &config,
+            &topic,
+            &session_topic,
+            &input,
+            &mut chat_history,
+            |event| match event {
+                TurnEvent::Token(delta) => {
+                    if !feedback_header_printed {
+                        feedback_header_printed = true;
+                        println!("\n── 老师反馈 ──");
+                    }
+                    print!("{delta}");
+                    let _ = io::stdout().flush();
                 }
-                continue;
-            }
-        };
-        let released = snapshot.state == PracticeState::TurnComplete
-            && snapshot.attempts >= snapshot.max_attempts
-            && snapshot
-                .last_report
-                .as_ref()
-                .is_some_and(|report| report.total < thresholds.confirm_score);
-        if let Some(report) = snapshot.last_report.as_ref() {
-            print_report(report, &thresholds, released);
-        }
-
-        if snapshot.state != PracticeState::TurnComplete {
-            continue;
-        }
-
-        println!("── 老师反馈 ──");
-        let feedback = snapshot
-            .last_report
-            .as_ref()
-            .map(|report| coach_feedback_prompt(&topic, &input, report))
-            .unwrap_or_else(|| format!("当前问题：{topic}\n我的回答：{input}"));
-        chat_history.push(ChatMessage::user(feedback));
-        let mut streamed = String::new();
-        let mut coach_reply = String::new();
-        match service
-            .chat_stream(&config, chat_history.clone(), |delta| {
-                print!("{delta}");
-                let _ = io::stdout().flush();
-                streamed.push_str(delta);
-            })
-            .await
-        {
-            Ok(text) => {
-                println!();
-                let text = if text.trim().is_empty() {
-                    streamed
-                } else {
-                    text
-                };
-                if text.trim().is_empty() {
-                    chat_history.pop();
-                } else {
-                    // 老师反馈落库，导出/恢复时才能看到完整对话。
-                    let _ = service
-                        .record_message("assistant".to_string(), text.clone())
-                        .await;
-                    coach_reply = text.clone();
-                    chat_history.push(ChatMessage::assistant(text));
+                TurnEvent::Report(text) => {
+                    println!("\n{text}");
                 }
-            }
-            Err(e) => {
-                chat_history.pop();
-                eprintln!("\n对话失败: {e}");
-            }
-        }
-
-        let next_prompt = follow_up_question(&coach_reply).unwrap_or_else(|| session_topic.clone());
-        match service.next_turn(Some(next_prompt.clone())).await {
-            Ok(next) => {
-                topic = if next.prompt.trim().is_empty() {
-                    next_prompt
-                } else {
-                    next.prompt
-                };
-                if released {
-                    println!("已达最大修改次数，本轮未达标放行，已进入下一轮。");
+                TurnEvent::Prompt(_) => {}
+                TurnEvent::Notice(text) => {
+                    eprintln!("{text}");
                 }
-                println!("当前问题：{topic}");
-            }
-            Err(e) => eprintln!("进入下一轮失败: {e}"),
+                TurnEvent::Status { .. } => {}
+            },
+        )
+        .await;
+
+        if !outcome.next_prompt.is_empty() {
+            topic = outcome.next_prompt.clone();
         }
     }
 

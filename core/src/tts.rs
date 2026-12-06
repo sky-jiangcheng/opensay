@@ -95,7 +95,10 @@ mod tests {
 
     #[test]
     fn empty_text_is_rejected() {
-        assert!(matches!(TtsRequest::new("  ").validate(), Err(TtsError::EmptyText)));
+        assert!(matches!(
+            TtsRequest::new("  ").validate(),
+            Err(TtsError::EmptyText)
+        ));
     }
 
     #[test]

@@ -103,6 +103,30 @@ pub struct MachineSnapshot {
     pub history: Vec<Transition>,
 }
 
+/// 一次打分之后应进入的状态。
+///
+/// 这是「达标线 + 最大次数」规则的**唯一权威实现**：Actor 回放历史、
+/// CLI / TUI / 前端展示「未达标放行」都必须调用它，避免各处各写一份公式
+/// （历史回放曾只看 verdict，把「次数用尽强制放行」的轮次错放成「需修改」）。
+pub fn state_after_score(
+    verdict: Verdict,
+    attempts: u32,
+    thresholds: &Thresholds,
+) -> PracticeState {
+    if verdict.is_pass() || attempts >= thresholds.max_attempts {
+        PracticeState::TurnComplete
+    } else {
+        PracticeState::NeedsCorrection
+    }
+}
+
+/// 是否属于「次数用尽后的最佳努力放行」：未达标，但轮次已结束。
+///
+/// 与 `state_after_score` 同源：先看判定是否通过，再看次数是否用尽。
+pub fn is_released(verdict: Verdict, attempts: u32, thresholds: &Thresholds) -> bool {
+    !verdict.is_pass() && attempts >= thresholds.max_attempts
+}
+
 pub struct PracticeMachine {
     state: PracticeState,
     thresholds: Thresholds,
@@ -261,38 +285,29 @@ impl PracticeMachine {
         self.prev_last_report = Some(self.last_report.clone());
         self.last_report = Some(report);
 
-        if verdict.is_pass() {
-            let note = match verdict {
+        // 状态判定交给权威函数；这里只负责挑选对应的提示文案。
+        let to = state_after_score(verdict, self.attempts, &self.thresholds);
+        let note = if verdict.is_pass() {
+            match verdict {
                 Verdict::AutoPassed => "达到自动放行线，直接完成".to_string(),
                 _ => "达到确认线，本轮完成".to_string(),
-            };
-            self.transition(
-                PracticeAction::ApplyScore,
-                PracticeState::TurnComplete,
-                Some(total),
-                Some(verdict),
-                note,
-            )
-        } else if self.attempts >= self.thresholds.max_attempts {
-            self.transition(
-                PracticeAction::ApplyScore,
-                PracticeState::TurnComplete,
-                Some(total),
-                Some(verdict),
-                "达到最大修改次数，按最佳努力放行".to_string(),
-            )
+            }
+        } else if is_released(verdict, self.attempts, &self.thresholds) {
+            "达到最大修改次数，按最佳努力放行".to_string()
         } else {
-            self.transition(
-                PracticeAction::ApplyScore,
-                PracticeState::NeedsCorrection,
-                Some(total),
-                Some(verdict),
-                format!(
-                    "未达标，剩余 {} 次修改机会",
-                    self.thresholds.max_attempts - self.attempts
-                ),
+            format!(
+                "未达标，剩余 {} 次修改机会",
+                self.thresholds.max_attempts - self.attempts
             )
-        }
+        };
+
+        self.transition(
+            PracticeAction::ApplyScore,
+            to,
+            Some(total),
+            Some(verdict),
+            note,
+        )
     }
 
     /// 撤销最近一次 `apply_score`：把状态、`last_report`、历史与序号恢复到打分前。
@@ -461,6 +476,47 @@ mod tests {
         let t = m.apply_score(report(50)).unwrap().clone();
         assert_eq!(m.state(), PracticeState::TurnComplete);
         assert!(t.note.contains("最佳努力"));
+    }
+
+    #[test]
+    fn state_after_score_is_authoritative() {
+        let t = Thresholds {
+            confirm_score: 85,
+            auto_pass_score: 90,
+            max_attempts: 3,
+        };
+        // 达标 → 完成
+        assert_eq!(
+            state_after_score(Verdict::AutoPassed, 1, &t),
+            PracticeState::TurnComplete
+        );
+        assert_eq!(
+            state_after_score(Verdict::Confirmed, 1, &t),
+            PracticeState::TurnComplete
+        );
+        // 未达标且还有次数 → 需修改
+        assert_eq!(
+            state_after_score(Verdict::NeedsCorrection, 1, &t),
+            PracticeState::NeedsCorrection
+        );
+        // 未达标但次数用尽 → 强制放行到完成（这是回放历史最容易写错的一条）
+        assert_eq!(
+            state_after_score(Verdict::NeedsCorrection, 3, &t),
+            PracticeState::TurnComplete
+        );
+    }
+
+    #[test]
+    fn is_released_only_for_exhausted_failures() {
+        let t = Thresholds {
+            confirm_score: 85,
+            auto_pass_score: 90,
+            max_attempts: 3,
+        };
+        assert!(!is_released(Verdict::NeedsCorrection, 1, &t));
+        assert!(is_released(Verdict::NeedsCorrection, 3, &t));
+        assert!(!is_released(Verdict::Confirmed, 3, &t));
+        assert!(!is_released(Verdict::AutoPassed, 1, &t));
     }
 
     #[test]

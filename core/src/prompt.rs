@@ -7,7 +7,7 @@ use crate::config::{Persona, Rubric};
 use crate::ScoreReport;
 
 /// 提示词版本。打分口径变化时递增。
-pub const PROMPT_VERSION: &str = "v2";
+pub const PROMPT_VERSION: &str = "v3";
 
 /// 打分用的 system prompt。
 pub fn score_system_prompt(rubric: &Rubric, persona: Persona) -> String {
@@ -17,6 +17,27 @@ pub fn score_system_prompt(rubric: &Rubric, persona: Persona) -> String {
         .map(|d| format!("- {}（权重 {:.0}%）", d.name, d.weight * 100.0))
         .collect::<Vec<_>>()
         .join("\n");
+
+    // 输出示例直接用真实维度名拼出来：模型照抄结构的概率更高，
+    // 少回一个维度就意味着该维度按 0 分计入总分（缺一维即失分）。
+    let example = rubric
+        .dimensions
+        .iter()
+        .map(|d| {
+            format!(
+                "{{\"name\":\"{}\",\"score\":<0-100>,\"comment\":\"<点评>\"}}",
+                d.name
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let dim_names = rubric
+        .dimensions
+        .iter()
+        .map(|d| d.name.as_str())
+        .collect::<Vec<_>>()
+        .join("、");
 
     let tone = match persona {
         Persona::Encouraging => "点评语气鼓励，但评分必须按统一标尺，不因鼓励而抬分。",
@@ -36,9 +57,11 @@ pub fn score_system_prompt(rubric: &Rubric, persona: Persona) -> String {
          1. 只依据用户这句话，不要补全未说出的信息；\n\
          2. 分数必须反映真实水平，不要一律给高分；\n\
          3. 每个维度给一句不超过 20 字的中文点评；\n\
-         4. 只输出 JSON，不要输出 Markdown 代码块或任何解释。\n\n\
-         输出格式：\n\
-         {{\"dimensions\":[{{\"name\":\"<维度名>\",\"score\":<0-100>,\"comment\":\"<点评>\"}}]}}"
+         4. 必须为上面列出的每一个维度（{dim_names}）各输出一个条目，维度名与上面完全一致，\
+         不得省略、合并或新增维度——少一个维度，该维度就按 0 分计入总分；\n\
+         5. 只输出 JSON，不要输出 Markdown 代码块或任何解释。\n\n\
+         输出格式（条目数必须与维度数一致）：\n\
+         {{\"dimensions\":[{example}]}}"
     )
 }
 
@@ -90,16 +113,16 @@ pub fn follow_up_question(reply: &str) -> Option<String> {
         let clean = line.trim_start_matches(['-', '*', '#', '>', ' ']).trim();
         let Some((qpos, mark)) = clean
             .char_indices()
-            .filter(|(_, c)| matches!(c, '?' | '？'))
-            .last()
+            .rev()
+            .find(|(_, c)| matches!(c, '?' | '？'))
         else {
             continue;
         };
         let end = qpos + mark.len_utf8();
         let start = clean[..qpos]
             .char_indices()
-            .filter(|(_, c)| matches!(c, '。' | '！' | '!' | '?' | '？'))
-            .last()
+            .rev()
+            .find(|(_, c)| matches!(c, '。' | '！' | '!' | '?' | '？'))
             .map(|(i, c)| i + c.len_utf8())
             .unwrap_or(0);
         let question = clean[start..end]
@@ -149,6 +172,22 @@ mod tests {
         assert!(!p.contains("```"), "不应指示模型输出代码块");
         assert!(p.contains("90-100"), "缺少高分标尺");
         assert!(p.contains("不超过 84 分"), "缺少简短回答约束");
+    }
+
+    #[test]
+    fn score_prompt_demands_every_dimension() {
+        // 少回一个维度就按 0 分计，提示词必须明确要求维度齐全。
+        let p = score_system_prompt(&rubric(), Persona::Encouraging);
+        assert!(p.contains("每一个维度"), "缺少「必须覆盖全部维度」的要求");
+        assert!(p.contains("不得省略"), "缺少禁止省略维度的要求");
+        // 输出示例应带上真实维度名，条目数与维度数一致。
+        for d in &rubric().dimensions {
+            assert!(
+                p.contains(&format!("\"name\":\"{}\"", d.name)),
+                "输出示例缺少维度 {}",
+                d.name
+            );
+        }
     }
 
     #[test]

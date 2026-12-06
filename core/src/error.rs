@@ -10,11 +10,11 @@
 
 use serde::Serialize;
 
+use crate::asr::AsrError;
 use crate::config::ConfigError;
 use crate::scoring::ScoringError;
 use crate::session::RepoError;
 use crate::state::StateError;
-use crate::asr::AsrError;
 use crate::tts::TtsError;
 
 #[derive(Debug, thiserror::Error)]
@@ -42,7 +42,9 @@ pub enum CoachError {
 impl CoachError {
     pub fn is_retryable(&self) -> bool {
         match self {
-            CoachError::Network { retryable, .. } | CoachError::Model { retryable, .. } => *retryable,
+            CoachError::Network { retryable, .. } | CoachError::Model { retryable, .. } => {
+                *retryable
+            }
             // 打分结果是「模型输出不合规」，重试一次通常能拿到合法 JSON
             CoachError::Scoring(_) => true,
             _ => false,
@@ -147,4 +149,11 @@ macro_rules! payload_from {
     };
 }
 
-payload_from!(ConfigError, RepoError, StateError, ScoringError, TtsError, AsrError);
+payload_from!(
+    ConfigError,
+    RepoError,
+    StateError,
+    ScoringError,
+    TtsError,
+    AsrError
+);

@@ -82,7 +82,10 @@ pub fn session_markdown(session: &Session, history: &SessionHistory) -> String {
                 verdict_label(score.verdict)
             ));
             for dim in &score.dimensions {
-                out.push_str(&format!("- {}：{} 分（权重 {}）", dim.name, dim.score, dim.weight));
+                out.push_str(&format!(
+                    "- {}：{} 分（权重 {}）",
+                    dim.name, dim.score, dim.weight
+                ));
                 if let Some(comment) = &dim.comment {
                     if !comment.trim().is_empty() {
                         out.push_str(&format!(" — {}", comment));
@@ -93,8 +96,11 @@ pub fn session_markdown(session: &Session, history: &SessionHistory) -> String {
             out.push('\n');
         }
 
-        let mut messages: Vec<&MessageRecord> =
-            history.messages.iter().filter(|m| m.turn_id == turn.id).collect();
+        let mut messages: Vec<&MessageRecord> = history
+            .messages
+            .iter()
+            .filter(|m| m.turn_id == turn.id)
+            .collect();
         messages.sort_by_key(|m| m.created_at);
         for message in messages {
             out.push_str(&format!(
@@ -148,7 +154,11 @@ fn safe_name(topic: &str) -> String {
         })
         .collect();
     let trimmed = cleaned.trim_matches('_');
-    let base = if trimmed.is_empty() { "session" } else { trimmed };
+    let base = if trimmed.is_empty() {
+        "session"
+    } else {
+        trimmed
+    };
     base.chars().take(48).collect()
 }
 
@@ -183,8 +193,8 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
     use crate::scoring::DimensionScore;
-    use crate::state::PracticeState;
     use crate::session::TurnRecord;
+    use crate::state::PracticeState;
 
     fn session() -> Session {
         Session {

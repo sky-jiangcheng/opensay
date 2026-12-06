@@ -57,8 +57,7 @@ pub trait AsrTranscriber: Send + Sync {
     fn engine(&self) -> &'static str;
 
     /// 把音频字节转成文本。
-    fn transcribe(&self, audio: &[u8], language: Option<&str>)
-        -> Result<AsrResult, AsrError>;
+    fn transcribe(&self, audio: &[u8], language: Option<&str>) -> Result<AsrResult, AsrError>;
 }
 
 #[cfg(test)]

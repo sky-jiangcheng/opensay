@@ -68,7 +68,7 @@ fn call(op: Op, value: Option<&str>) -> Option<String> {
                 cmd.args(["delete-generic-password", "-s", SERVICE, "-a", ACCOUNT]);
             }
         }
-        return run(cmd, None);
+        run(cmd, None)
     }
 
     #[cfg(target_os = "windows")]
@@ -93,7 +93,7 @@ fn call(op: Op, value: Option<&str>) -> Option<String> {
                 cmd.args(["/delete:" + SERVICE]);
             }
         }
-        return run(cmd, None);
+        run(cmd, None)
     }
 
     #[cfg(target_os = "linux")]
@@ -118,7 +118,7 @@ fn call(op: Op, value: Option<&str>) -> Option<String> {
                 cmd.args(["clear", "service", SERVICE, "account", ACCOUNT]);
             }
         }
-        return run(cmd, None);
+        run(cmd, None)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]

@@ -6,8 +6,8 @@
 //! - 时间戳统一用 Unix 毫秒，避免时区问题。
 
 use opensay_core::{
-    MessageRecord, PracticeState, RepoError, ScoreRecord, Session, SessionFilter, SessionRepo,
-    SessionSort, TurnRecord, Verdict,
+    MessageRecord, PersistedTurn, PracticeState, RepoError, ScoreRecord, Session, SessionFilter,
+    SessionRepo, SessionSort, TurnRecord, TurnWrite, Verdict,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
@@ -68,7 +68,8 @@ impl SqliteRepo {
         }
         .map_err(backend)?;
 
-        conn.execute_batch("PRAGMA foreign_keys = ON;").map_err(backend)?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(backend)?;
         let repo = SqliteRepo { conn };
         repo.migrate()?;
         Ok(repo)
@@ -122,9 +123,7 @@ fn order_clause(sort: SessionSort) -> &'static str {
     match sort {
         SessionSort::Recent => "pinned DESC, started_at DESC, rowid DESC",
         SessionSort::Oldest => "pinned DESC, started_at ASC, rowid ASC",
-        SessionSort::Topic => {
-            "pinned DESC, topic COLLATE NOCASE ASC, started_at DESC, rowid DESC"
-        }
+        SessionSort::Topic => "pinned DESC, topic COLLATE NOCASE ASC, started_at DESC, rowid DESC",
     }
 }
 
@@ -267,7 +266,8 @@ impl RawScore {
 }
 
 const TURN_COLS: &str = "id, session_id, ordinal, prompt, state, attempts, created_at";
-const SCORE_COLS: &str = "id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at";
+const SCORE_COLS: &str =
+    "id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at";
 
 impl SessionRepo for SqliteRepo {
     fn create_session(
@@ -383,13 +383,112 @@ impl SessionRepo for SqliteRepo {
         Ok(())
     }
 
+    /// 一轮练习的落库：会话/轮次/消息/打分/轮次状态在同一个事务里完成。
+    ///
+    /// 任何一步失败都整体回滚，不会留下「有消息没分数」的孤儿记录，
+    /// 也不会在会话列表里出现没有内容的幽灵会话。
+    fn persist_turn(&mut self, write: TurnWrite<'_>) -> Result<PersistedTurn, RepoError> {
+        let tx = self.conn.transaction().map_err(backend)?;
+
+        let session_id = match (write.session_id, write.new_session) {
+            (Some(id), _) => id.to_string(),
+            (None, Some(spec)) => {
+                let id = new_id("ses");
+                tx.execute(
+                    "INSERT INTO sessions (id, topic, config_version, started_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![&id, spec.topic, spec.config_version, spec.at],
+                )
+                .map_err(backend)?;
+                id
+            }
+            (None, None) => {
+                return Err(RepoError::Backend(
+                    "落库失败：既没有已有会话，也没有新建会话的参数".into(),
+                ))
+            }
+        };
+
+        let (turn_id, ordinal) = match (write.turn_id, write.new_turn) {
+            (Some(id), _) => (id.to_string(), write.ordinal),
+            (None, Some(spec)) => {
+                let id = new_id("trn");
+                tx.execute(
+                    "INSERT INTO turns (id, session_id, ordinal, prompt, state, attempts, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        &id,
+                        &session_id,
+                        spec.ordinal,
+                        spec.prompt,
+                        PracticeState::Idle.as_str(),
+                        0,
+                        spec.at
+                    ],
+                )
+                .map_err(backend)?;
+                (id, spec.ordinal)
+            }
+            (None, None) => {
+                return Err(RepoError::Backend(
+                    "落库失败：既没有已有轮次，也没有新建轮次的参数".into(),
+                ))
+            }
+        };
+
+        tx.execute(
+            "INSERT INTO messages (id, turn_id, role, content, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                new_id("msg"),
+                &turn_id,
+                write.role,
+                write.content,
+                write.at
+            ],
+        )
+        .map_err(backend)?;
+
+        let dims = serde_json::to_string(write.score.dimensions)
+            .map_err(|e| RepoError::Backend(format!("维度序列化失败: {e}")))?;
+        tx.execute(
+            "INSERT INTO scores (id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                new_id("scr"),
+                &turn_id,
+                write.score.attempt,
+                write.score.total,
+                write.score.verdict.as_str(),
+                dims,
+                write.score.model_id,
+                write.at
+            ],
+        )
+        .map_err(backend)?;
+
+        let changed = tx
+            .execute(
+                "UPDATE turns SET state = ?2, attempts = ?3 WHERE id = ?1",
+                params![&turn_id, write.state.as_str(), write.attempts],
+            )
+            .map_err(backend)?;
+        if changed == 0 {
+            return Err(RepoError::NotFound(turn_id));
+        }
+
+        tx.commit().map_err(backend)?;
+
+        Ok(PersistedTurn {
+            session_id,
+            turn_id,
+            ordinal,
+        })
+    }
+
     fn latest_turn(&self, session_id: &str) -> Result<Option<TurnRecord>, RepoError> {
         let raw = self
             .conn
             .query_row(
-                &format!(
-                    "SELECT {TURN_COLS} FROM turns WHERE session_id = ?1 ORDER BY ordinal DESC LIMIT 1"
-                ),
+                &format!("SELECT {TURN_COLS} FROM turns WHERE session_id = ?1 ORDER BY ordinal DESC LIMIT 1"),
                 params![session_id],
                 RawTurn::from_row,
             )
@@ -443,14 +542,14 @@ impl SessionRepo for SqliteRepo {
     fn list_scores(&self, session_id: &str) -> Result<Vec<ScoreRecord>, RepoError> {
         let mut stmt = self
             .conn
-            .prepare(&format!(
+            .prepare(
                 "SELECT s.id, s.turn_id, s.attempt, s.total, s.verdict,
                         s.dimensions_json, s.model_id, s.created_at
                  FROM scores s
                  JOIN turns t ON t.id = s.turn_id
                  WHERE t.session_id = ?1
-                 ORDER BY s.created_at ASC, s.attempt ASC"
-            ))
+                 ORDER BY s.created_at ASC, s.attempt ASC",
+            )
             .map_err(backend)?;
         let rows = stmt
             .query_map(params![session_id], RawScore::from_row)
@@ -489,15 +588,15 @@ impl SessionRepo for SqliteRepo {
     fn low_score_turns(&self, below: u8, limit: usize) -> Result<Vec<TurnRecord>, RepoError> {
         let mut stmt = self
             .conn
-            .prepare(&format!(
+            .prepare(
                 "SELECT t.id, t.session_id, t.ordinal, t.prompt, t.state, t.attempts, t.created_at
                  FROM turns t
                  JOIN scores s ON s.turn_id = t.id
                  WHERE s.total < ?1
                  GROUP BY t.id
                  ORDER BY MAX(s.created_at) DESC
-                 LIMIT ?2"
-            ))
+                 LIMIT ?2",
+            )
             .map_err(backend)?;
 
         let rows = stmt
@@ -577,11 +676,7 @@ impl SessionRepo for SqliteRepo {
             .ok_or_else(|| RepoError::NotFound(session_id.to_string()))
     }
 
-    fn set_session_pinned(
-        &mut self,
-        session_id: &str,
-        pinned: bool,
-    ) -> Result<Session, RepoError> {
+    fn set_session_pinned(&mut self, session_id: &str, pinned: bool) -> Result<Session, RepoError> {
         let changed = self
             .conn
             .execute(
@@ -621,8 +716,11 @@ impl SessionRepo for SqliteRepo {
             params![session_id],
         )
         .map_err(backend)?;
-        tx.execute("DELETE FROM turns WHERE session_id = ?1", params![session_id])
-            .map_err(backend)?;
+        tx.execute(
+            "DELETE FROM turns WHERE session_id = ?1",
+            params![session_id],
+        )
+        .map_err(backend)?;
         tx.execute("DELETE FROM sessions WHERE id = ?1", params![session_id])
             .map_err(backend)?;
         tx.commit().map_err(backend)?;

@@ -7,7 +7,8 @@
 
 use opensay_app::CoachService;
 use opensay_core::{
-    build_provider_config, ensure_master_key, save_config_file, Config, ProviderId,
+    build_provider_config, ensure_master_key, save_config_file, Config, ProviderConfigRequest,
+    ProviderId,
 };
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -29,12 +30,14 @@ fn fresh_env(tag: &str) -> PathBuf {
 fn custom_config(master: &str, key: Option<&str>) -> Config {
     build_provider_config(
         &Config::default(),
-        ProviderId::Custom,
-        "test-model",
-        key,
-        Some("http://127.0.0.1:9/v1".to_string()),
-        0.3,
-        None,
+        ProviderConfigRequest {
+            provider: ProviderId::Custom,
+            model_id: "test-model",
+            api_key: key,
+            base_url: Some("http://127.0.0.1:9/v1".to_string()),
+            temperature: 0.3,
+            chat: None,
+        },
         master,
     )
     .expect("构造配置")
@@ -73,7 +76,11 @@ fn api_key_survives_restart_using_master_key_file() {
     let reloaded = Config::load(dir.join("opensay").join("config.json")).expect("读取配置");
 
     let plain = CoachService::api_key(&reloaded.model.scoring_endpoint());
-    assert_eq!(plain.as_deref(), Some("sk-test-456"), "重启后应能解出明文密钥");
+    assert_eq!(
+        plain.as_deref(),
+        Some("sk-test-456"),
+        "重启后应能解出明文密钥"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

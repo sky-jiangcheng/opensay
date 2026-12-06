@@ -3,10 +3,7 @@
 //! 业务计算全部在 `CoachService`；本模块只负责输入采集与渲染，不含规则。
 
 use opensay_app::CoachService;
-use opensay_core::{
-    coach_feedback_prompt, follow_up_question, Config, PracticeState, ScoreReport, Session,
-    SessionFilter, SessionSort, Thresholds, Verdict,
-};
+use opensay_core::{Config, PracticeState, Session, SessionFilter, SessionSort};
 use opensay_model::ChatMessage;
 use ratatui::{
     backend::CrosstermBackend,
@@ -45,20 +42,29 @@ impl Message {
     }
 }
 
+/// 状态字段更新（state/attempts/hint/busy）。
+///
+/// 单独成结构体并装箱：`Status` 变体比 `Done` 大得多，
+/// 直接内联会让整个枚举都按最大变体分配。
+#[derive(Debug, Clone)]
+struct StatusUpdate {
+    state: Option<String>,
+    attempts: Option<String>,
+    hint: Option<String>,
+    busy: Option<bool>,
+}
+
 enum UiEvent {
     /// 一段得分/系统文本（追加为新消息）。
     Message(Role, String),
     /// 流式 token：追加到当前老师消息。
     Token(String),
-    /// 状态字段更新（state/attempts/hint/busy）。
-    Status {
-        state: Option<String>,
-        attempts: Option<String>,
-        hint: Option<String>,
-        busy: Option<bool>,
-    },
+    /// 状态字段更新。
+    Status(Box<StatusUpdate>),
     /// 会话命令执行完成。
-    Command(commands::Outcome),
+    ///
+    /// 结果里带着快照与记录，体积不小；装箱后枚举不必按它的大小分配。
+    Command(Box<commands::Outcome>),
     /// 多轮对话上下文更新。
     History(Vec<ChatMessage>),
     /// 当前轮问题更新。
@@ -68,41 +74,9 @@ enum UiEvent {
     Done,
 }
 
-fn verdict_text(v: Verdict) -> &'static str {
-    match v {
-        Verdict::NeedsCorrection => "需修改",
-        Verdict::Confirmed => "通过",
-        Verdict::AutoPassed => "自动放行",
-    }
-}
-
-fn report_text(report: &ScoreReport, thresholds: &Thresholds, released: bool) -> String {
-    let mut out = String::from("打分结果：\n");
-    for d in &report.dimensions {
-        out.push_str(&format!(
-            "  {:<12} {:>3}  (权重 {:.2})\n",
-            d.name, d.score, d.weight
-        ));
-        if let Some(c) = &d.comment {
-            out.push_str(&format!("              {c}\n"));
-        }
-    }
-    out.push_str(&format!(
-        "  总分 {} · {}",
-        report.total,
-        if released {
-            "未达标放行"
-        } else {
-            verdict_text(report.verdict(thresholds))
-        }
-    ));
-    for c in &report.comments {
-        out.push_str(&format!("\n  · {c}"));
-    }
-    out
-}
-
 /// 一整轮的业务链，在异步 task 中运行，只通过 channel 与 UI 通信。
+///
+/// 业务链本身在 [`crate::turn`] 里共享，这里只负责把事件翻译成 UI 消息。
 async fn run_turn(
     service: &CoachService,
     config: &Config,
@@ -112,156 +86,52 @@ async fn run_turn(
     mut history: Vec<ChatMessage>,
     tx: mpsc::UnboundedSender<UiEvent>,
 ) {
-    let send = |e: UiEvent| {
-        let _ = tx.send(e);
-    };
-
-    send(UiEvent::Status {
-        hint: Some("评分中…".to_string()),
-        busy: Some(true),
-        state: None,
-        attempts: None,
-    });
-
-    if let Err(e) = service.submit().await {
-        send(UiEvent::Message(Role::System, format!("提交失败：{e}")));
-        send(UiEvent::Status {
-            hint: Some("输入回答".to_string()),
-            busy: Some(false),
-            state: None,
-            attempts: None,
-        });
-        send(UiEvent::History(history));
-        send(UiEvent::Done);
-        return;
-    }
-
-    match service
-        .score_answer(config, topic.to_string(), answer.clone())
-        .await
-    {
-        Ok(snapshot) => {
-            let released = snapshot.state == PracticeState::TurnComplete
-                && snapshot.attempts >= snapshot.max_attempts
-                && snapshot.last_report.as_ref().is_some_and(|report| {
-                    report.total < config.correction.thresholds.confirm_score
-                });
-            if let Some(report) = snapshot.last_report.as_ref() {
-                send(UiEvent::Message(
-                    Role::Coach,
-                    report_text(report, &config.correction.thresholds, released),
-                ));
-            }
-            send(UiEvent::Status {
-                state: Some(format!("{:?}", snapshot.state).to_lowercase()),
-                attempts: Some(format!("{}/{}", snapshot.attempts, snapshot.max_attempts)),
-                hint: None,
-                busy: None,
+    let _outcome = crate::turn::run_turn(
+        service,
+        config,
+        topic,
+        session_topic,
+        &answer,
+        &mut history,
+        |event| {
+            let _ = tx.send(match event {
+                crate::turn::TurnEvent::Status {
+                    hint,
+                    busy,
+                    state,
+                    attempts,
+                } => UiEvent::Status(Box::new(StatusUpdate {
+                    hint,
+                    busy,
+                    state,
+                    attempts,
+                })),
+                crate::turn::TurnEvent::Token(delta) => UiEvent::Token(delta),
+                crate::turn::TurnEvent::Report(text) => UiEvent::Message(Role::Coach, text),
+                crate::turn::TurnEvent::Prompt(text) => UiEvent::Prompt(text),
+                crate::turn::TurnEvent::Notice(text) => UiEvent::Message(Role::System, text),
             });
-
-            if snapshot.state == PracticeState::TurnComplete {
-                send(UiEvent::Status {
-                    hint: Some("老师反馈中…".to_string()),
-                    state: None,
-                    attempts: None,
-                    busy: None,
-                });
-                let feedback = snapshot
-                    .last_report
-                    .as_ref()
-                    .map(|report| coach_feedback_prompt(topic, &answer, report))
-                    .unwrap_or_else(|| format!("当前问题：{topic}\n我的回答：{answer}"));
-                history.push(ChatMessage::user(feedback));
-                let mut streamed = String::new();
-                let mut coach_reply = String::new();
-                match service
-                    .chat_stream(config, history.clone(), |delta| {
-                        streamed.push_str(delta);
-                        send(UiEvent::Token(delta.to_string()));
-                    })
-                    .await
-                {
-                    Ok(text) => {
-                        let text = if text.trim().is_empty() {
-                            streamed
-                        } else {
-                            text
-                        };
-                        if text.trim().is_empty() {
-                            history.pop();
-                        } else {
-                            // 老师反馈落库，保证导出/恢复时对话完整。
-                            if let Err(e) = service
-                                .record_message("assistant".to_string(), text.clone())
-                                .await
-                            {
-                                send(UiEvent::Message(
-                                    Role::System,
-                                    format!("保存老师反馈失败：{e}"),
-                                ));
-                            }
-                            coach_reply = text.clone();
-                            history.push(ChatMessage::assistant(text));
-                        }
-                    }
-                    Err(e) => {
-                        history.pop();
-                        send(UiEvent::Message(Role::System, format!("对话失败：{e}")));
-                    }
-                }
-                let next_prompt =
-                    follow_up_question(&coach_reply).unwrap_or_else(|| session_topic.to_string());
-                match service.next_turn(Some(next_prompt.clone())).await {
-                    Ok(next) => {
-                        let prompt = if next.prompt.trim().is_empty() {
-                            next_prompt
-                        } else {
-                            next.prompt
-                        };
-                        send(UiEvent::Prompt(prompt.clone()));
-                        if released {
-                            send(UiEvent::Message(
-                                Role::System,
-                                "已达最大修改次数，本轮未达标放行，已进入下一轮。".to_string(),
-                            ));
-                        }
-                        send(UiEvent::Message(
-                            Role::System,
-                            format!("当前问题：{prompt}"),
-                        ));
-                    }
-                    Err(e) => {
-                        send(UiEvent::Message(
-                            Role::System,
-                            format!("进入下一轮失败：{e}"),
-                        ));
-                    }
-                }
-            }
-        }
-        Err(e) => {
-            // 打分失败时撤销本次提交，否则状态机会停在 awaiting_score。
-            let _ = service.cancel_submit().await;
-            send(UiEvent::Message(Role::System, format!("打分失败：{e}")));
-        }
-    }
+        },
+    )
+    .await;
 
     if let Ok(s) = service.snapshot().await {
-        send(UiEvent::Status {
-            state: Some(format!("{:?}", s.state).to_lowercase()),
-            attempts: Some(format!("{}/{}", s.attempts, s.max_attempts)),
+        let (state, attempts) = crate::turn::state_line(&s);
+        let _ = tx.send(UiEvent::Status(Box::new(StatusUpdate {
+            state: Some(state),
+            attempts: Some(attempts),
             hint: None,
             busy: None,
-        });
+        })));
     }
-    send(UiEvent::Status {
+    let _ = tx.send(UiEvent::Status(Box::new(StatusUpdate {
         hint: Some("输入回答".to_string()),
         busy: Some(false),
         state: None,
         attempts: None,
-    });
-    send(UiEvent::History(history));
-    send(UiEvent::Done);
+    })));
+    let _ = tx.send(UiEvent::History(history));
+    let _ = tx.send(UiEvent::Done);
 }
 
 /// 自由对话：不推进状态机，仅维护上下文并落库。
@@ -275,12 +145,12 @@ async fn run_chat(
     let send = |e: UiEvent| {
         let _ = tx.send(e);
     };
-    send(UiEvent::Status {
+    send(UiEvent::Status(Box::new(StatusUpdate {
         hint: Some("老师回复中…".to_string()),
         busy: Some(true),
         state: None,
         attempts: None,
-    });
+    })));
 
     if let Err(e) = service
         .record_message("user".to_string(), text.clone())
@@ -324,12 +194,12 @@ async fn run_chat(
         }
     }
 
-    send(UiEvent::Status {
+    send(UiEvent::Status(Box::new(StatusUpdate {
         hint: Some("自由对话".to_string()),
         busy: Some(false),
         state: None,
         attempts: None,
-    });
+    })));
     send(UiEvent::History(history));
     send(UiEvent::Done);
 }
@@ -451,12 +321,13 @@ impl Tui {
                     last.text.push_str(&delta);
                 }
             }
-            UiEvent::Status {
-                state,
-                attempts,
-                hint,
-                busy,
-            } => {
+            UiEvent::Status(update) => {
+                let StatusUpdate {
+                    state,
+                    attempts,
+                    hint,
+                    busy,
+                } = *update;
                 if let Some(v) = state {
                     self.status.state = v;
                 }
@@ -470,7 +341,7 @@ impl Tui {
                     self.busy = v;
                 }
             }
-            UiEvent::Command(outcome) => self.apply_command(outcome),
+            UiEvent::Command(outcome) => self.apply_command(*outcome),
             UiEvent::History(history) => self.chat_history = history,
             UiEvent::Prompt(prompt) => self.topic = prompt,
             UiEvent::Picker(sessions) => {
@@ -818,7 +689,7 @@ impl Tui {
                                                     &commands::CurrentSession::default(),
                                                 )
                                                 .await;
-                                                let _ = tx.send(UiEvent::Command(outcome));
+                                                let _ = tx.send(UiEvent::Command(Box::new(outcome)));
                                             });
                                         }
                                     }
@@ -921,14 +792,14 @@ impl Tui {
                                                                 Role::System,
                                                                 format!("加载会话失败：{e}"),
                                                             ));
-                                                            let _ = tx.send(UiEvent::Status {
+                                                            let _ = tx.send(UiEvent::Status(Box::new(StatusUpdate {
                                                                 hint: Some(
                                                                     "输入回答".to_string(),
                                                                 ),
                                                                 busy: Some(false),
                                                                 state: None,
                                                                 attempts: None,
-                                                            });
+                                                            })));
                                                         }
                                                     }
                                                 });
@@ -947,7 +818,7 @@ impl Tui {
                                                         command, &service, &config, &current,
                                                     )
                                                     .await;
-                                                    let _ = tx.send(UiEvent::Command(outcome));
+                                                    let _ = tx.send(UiEvent::Command(Box::new(outcome)));
                                                 });
                                             }
                                             Ok(None) => {}

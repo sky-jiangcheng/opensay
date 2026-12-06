@@ -1,9 +1,7 @@
 //! eval 的集成测试：数据集解析、统计量、期望判定。
 
 use opensay_core::Config;
-use opensay_eval::{
-    run, EvalOptions, FixtureScorer, GoldSet, Scorer, StubScorer,
-};
+use opensay_eval::{run, EvalOptions, FixtureScorer, GoldSet, Scorer, StubScorer};
 
 fn goldset(json: &str) -> GoldSet {
     GoldSet::from_json(json).expect("金标集应能解析")
@@ -50,10 +48,11 @@ fn stub_is_deterministic_and_stable() {
 #[test]
 fn fixture_variance_is_detected() {
     // 同一句话两次打分相差 30 分 → 方差应被识别
+    // 夹具必须覆盖 rubric 的全部维度：总分按全量权重折算，缺维度会按 0 分计。
     let raw = r#"{
       "a": [
-        "{\"dimensions\":[{\"name\":\"语法\",\"score\":60}]}",
-        "{\"dimensions\":[{\"name\":\"语法\",\"score\":90}]}"
+        "{\"dimensions\":[{\"name\":\"语法\",\"score\":60},{\"name\":\"用词地道性\",\"score\":60},{\"name\":\"句式多样性\",\"score\":60},{\"name\":\"连贯性\",\"score\":60}]}",
+        "{\"dimensions\":[{\"name\":\"语法\",\"score\":90},{\"name\":\"用词地道性\",\"score\":90},{\"name\":\"句式多样性\",\"score\":90},{\"name\":\"连贯性\",\"score\":90}]}"
       ]
     }"#;
     let rubric = Config::default().correction.rubric;
@@ -94,8 +93,7 @@ fn expectation_mismatch_fails() {
 
 #[test]
 fn fixture_missing_case_is_reported_as_failure() {
-    let scorer =
-        FixtureScorer::from_json(Config::default().correction.rubric, "{}").unwrap();
+    let scorer = FixtureScorer::from_json(Config::default().correction.rubric, "{}").unwrap();
     let g = goldset(r#"{"version":"1.0.0","cases":[{"id":"a","topic":"t","answer":"x"}]}"#);
     let report = run(&scorer, &g, &EvalOptions::default());
 

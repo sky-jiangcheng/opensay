@@ -577,7 +577,13 @@ pub fn format_mistakes(items: &[MistakeItem]) -> Vec<String> {
             let score = item
                 .score
                 .as_ref()
-                .map(|score| format!("{} 分 · {}", score.total, verdict_text(score.verdict)))
+                .map(|score| {
+                    format!(
+                        "{} 分 · {}",
+                        score.total,
+                        crate::turn::verdict_text(score.verdict)
+                    )
+                })
                 .unwrap_or_else(|| "未打分".to_string());
             format!(
                 "{} · 第 {} 轮 · {} · {}",
@@ -602,7 +608,7 @@ pub fn format_trail(session: &Session, history: &SessionHistory) -> Vec<String> 
         let state = if was_released(turn, &history.scores) {
             "未达标放行"
         } else {
-            state_text(turn)
+            crate::turn::state_text(turn.state)
         };
         lines.push(format!(
             "第 {} 轮 · {} · 尝试 {}",
@@ -622,7 +628,7 @@ pub fn format_trail(session: &Session, history: &SessionHistory) -> Vec<String> 
                     "  第 {} 次 · {} 分 · {}",
                     score.attempt,
                     score.total,
-                    verdict_text(score.verdict)
+                    crate::turn::verdict_text(score.verdict)
                 ));
             }
         }
@@ -676,7 +682,7 @@ pub fn transcript(session: &Session, history: &SessionHistory) -> Vec<Transcript
         let state = if was_released(turn, &history.scores) {
             "未达标放行"
         } else {
-            state_text(turn)
+            crate::turn::state_text(turn.state)
         };
         let mut heading = format!(
             "第 {} 轮 · {} · 尝试 {}",
@@ -701,7 +707,7 @@ pub fn transcript(session: &Session, history: &SessionHistory) -> Vec<Transcript
                 if released {
                     "未达标放行"
                 } else {
-                    verdict_text(score.verdict)
+                    crate::turn::verdict_text(score.verdict)
                 }
             );
             for dimension in &score.dimensions {
@@ -738,6 +744,11 @@ fn message_line(message: &MessageRecord) -> TranscriptLine {
     }
 }
 
+/// 是否属于「次数用尽后的最佳努力放行」。
+///
+/// 判定依据是**落库的状态**：`turn.state` 由状态机推进时写入，已经是权威值；
+/// 而判定为 NeedsCorrection 却仍然 TurnComplete 的唯一路径就是「次数用尽强制放行」
+/// （core 的 `state_after_score`）。这里不再自己推导公式，只读事实。
 fn was_released(turn: &TurnRecord, scores: &[ScoreRecord]) -> bool {
     turn.state == PracticeState::TurnComplete
         && scores.iter().any(|score| {
@@ -745,23 +756,6 @@ fn was_released(turn: &TurnRecord, scores: &[ScoreRecord]) -> bool {
                 && score.attempt == turn.attempts
                 && score.verdict == Verdict::NeedsCorrection
         })
-}
-
-fn state_text(turn: &TurnRecord) -> &'static str {
-    match turn.state {
-        PracticeState::Idle => "待作答",
-        PracticeState::AwaitingScore => "等待打分",
-        PracticeState::NeedsCorrection => "需修改",
-        PracticeState::TurnComplete => "本轮完成",
-    }
-}
-
-fn verdict_text(verdict: Verdict) -> &'static str {
-    match verdict {
-        Verdict::NeedsCorrection => "需修改",
-        Verdict::Confirmed => "通过",
-        Verdict::AutoPassed => "自动放行",
-    }
 }
 
 fn now_millis() -> i64 {

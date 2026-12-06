@@ -9,10 +9,27 @@
  *
  * 任何一端新增/漏改都会在这里失败，避免两边功能悄悄漂移。
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 const root = new URL('..', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
+
+/** 前端源码文件清单（用于扫描兜底值副本）。 */
+function frontendSrcFiles() {
+  const out = [];
+  const walk = (url, prefix) => {
+    for (const entry of readdirSync(url, { withFileTypes: true })) {
+      const child = new URL(entry.name + (entry.isDirectory() ? '/' : ''), url);
+      const rel = prefix + entry.name;
+      if (entry.isDirectory()) walk(child, `${rel}/`);
+      else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
+        out.push(`frontend/src/${rel}`);
+      }
+    }
+  };
+  walk(new URL('frontend/src/', root), '');
+  return out;
+}
 
 const cliSrc = read('cli/src/commands.rs');
 const tauriSrc = read('src-tauri/src/commands.rs');
@@ -22,8 +39,7 @@ const coreConfigSrc = read('core/src/config.rs');
 const coreStateSrc = read('core/src/state.rs');
 const coreScoringSrc = read('core/src/scoring.rs');
 const tsConfigSrc = read('frontend/src/types/config.ts');
-const tsStateSrc = read('frontend/src/state/machine.ts');
-const tsScoringSrc = read('frontend/src/state/scoring.ts');
+const tsDesktopSrc = read('frontend/src/types/desktop.ts');
 
 const cliCommands = new Set(
   [...cliSrc.matchAll(/"(\/[a-z-]+)"/g)].map((match) => match[1]),
@@ -231,10 +247,10 @@ const mirroredStructs = [
   ['Thresholds', coreConfigSrc, tsConfigSrc],
   ['CorrectionConfig', coreConfigSrc, tsConfigSrc],
   ['PersistenceConfig', coreConfigSrc, tsConfigSrc],
-  ['MachineSnapshot', coreStateSrc, tsStateSrc],
-  ['Transition', coreStateSrc, tsStateSrc],
-  ['ScoreReport', coreScoringSrc, tsScoringSrc],
-  ['DimensionScore', coreScoringSrc, tsScoringSrc],
+  ['MachineSnapshot', coreStateSrc, tsDesktopSrc],
+  ['Transition', coreStateSrc, tsDesktopSrc],
+  ['ScoreReport', coreScoringSrc, tsDesktopSrc],
+  ['DimensionScore', coreScoringSrc, tsDesktopSrc],
 ];
 
 const snake = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
@@ -268,9 +284,9 @@ const mirroredEnums = [
   ['ModelSource', coreConfigSrc, tsConfigSrc],
   ['TtsEngine', coreConfigSrc, tsConfigSrc],
   ['AsrEngine', coreConfigSrc, tsConfigSrc],
-  ['PracticeState', coreStateSrc, tsStateSrc],
-  ['PracticeAction', coreStateSrc, tsStateSrc],
-  ['Verdict', coreScoringSrc, tsScoringSrc],
+  ['PracticeState', coreStateSrc, tsDesktopSrc],
+  ['PracticeAction', coreStateSrc, tsDesktopSrc],
+  ['Verdict', coreScoringSrc, tsDesktopSrc],
 ];
 
 const diff = (a, b) => a.filter((x) => !b.includes(x)).map((x) => `-${x}`)
@@ -283,6 +299,76 @@ for (const [name, rustSrc, tsSrc] of mirroredStructs) {
 for (const [name, rustSrc, tsSrc] of mirroredEnums) {
   const d = diff(rustEnum(rustSrc, name), tsEnum(tsSrc, name));
   if (d.length) fail(`[类型镜像] enum ${name} 取值不一致：${d.join(' ')}`);
+}
+
+// 6. 默认值一致：前端在配置缺失时的兜底必须与 Rust 的默认值一致。
+//    （曾经前端兜底 80、Rust 默认 85，导致「达标线」在两端口径不同。）
+//
+//    这里校验的是**字段映射**而不只是「值出现过」：把 confirm 与 auto 的兜底
+//    写反同样要报错，所以逐字段比对 Rust 字段名与 TS 字段名的对应关系。
+const rustThresholdDefaults = (() => {
+  const impl =
+    /impl Default for Thresholds \{[\s\S]*?Thresholds \{([\s\S]*?)\n\s*\}/.exec(
+      coreConfigSrc,
+    )?.[1] ?? '';
+  const pick = (name) => {
+    const m = new RegExp(`${name}:\\s*(\\d+)`).exec(impl);
+    return m ? Number(m[1]) : null;
+  };
+  return {
+    confirm_score: pick('confirm_score'),
+    auto_pass_score: pick('auto_pass_score'),
+    max_attempts: pick('max_attempts'),
+  };
+})();
+
+// 前端兜底字段名 → Rust 字段名
+const tsThresholdFields = [
+  ['confirm', 'confirm_score'],
+  ['auto', 'auto_pass_score'],
+  ['max', 'max_attempts'],
+];
+
+const storeSrc = read('frontend/src/state/store.ts');
+const thresholdsFn =
+  /export function thresholds\([^)]*\)[^{]*\{[\s\S]*?return \{([\s\S]*?)\n\s*\};/.exec(
+    storeSrc,
+  )?.[1] ?? '';
+
+for (const [tsField, rustField] of tsThresholdFields) {
+  const rustValue = rustThresholdDefaults[rustField];
+  if (rustValue == null) continue;
+  const m = new RegExp(`${tsField}:\\s*t\\?\\.${rustField}\\s*\\?\\?\\s*(\\d+)`).exec(
+    thresholdsFn,
+  );
+  if (!m) {
+    fail(`[默认值] 前端 thresholds() 缺少 ${tsField}（对应 Rust ${rustField}）的兜底`);
+    continue;
+  }
+  if (Number(m[1]) !== rustValue) {
+    fail(
+      `[默认值] ${tsField} 的前端兜底值与 Rust ${rustField} 不一致：` +
+        `前端 ${m[1]}，Rust ${rustValue}`,
+    );
+  }
+}
+
+// 兜底值只能有一处来源：任何模块自己写 ?? 85 都会绕过上面的守卫。
+const strayFallbacks = [];
+for (const file of frontendSrcFiles()) {
+  const lines = read(file).split('\n');
+  lines.forEach((line, i) => {
+    if (!/\?\?\s*(85|90|3)\b/.test(line)) return;
+    if (/confirm|auto_pass|max_attempt|thresholds/i.test(line)) {
+      strayFallbacks.push(`${file}:${i + 1} ${line.trim()}`);
+    }
+  });
+}
+for (const stray of strayFallbacks) {
+  if (stray.startsWith('frontend/src/state/store.ts')) continue;
+  fail(
+    `[默认值] 阈值兜底值必须来自 state/store.ts 的 thresholds()，不要在别处重复写：${stray}`,
+  );
 }
 
 const width = Math.max(...rows.map((row) => [...row.label].length), 20);

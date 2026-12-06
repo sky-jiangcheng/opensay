@@ -1,9 +1,9 @@
 //! 跑一轮金标回归。
 
 use crate::dataset::{GoldCase, GoldSet};
-use opensay_core::Thresholds;
 use crate::report::{mean, stddev, CaseSummary, EvalReport};
 use crate::scorer::Scorer;
+use opensay_core::Thresholds;
 
 #[derive(Debug, Clone, Copy)]
 pub struct EvalOptions {
@@ -58,10 +58,7 @@ pub fn run<S: Scorer + ?Sized>(scorer: &S, gold: &GoldSet, opts: &EvalOptions) -
     } else {
         passed as f64 / cases.len() as f64
     };
-    let max_stddev = cases
-        .iter()
-        .map(|c| c.stddev)
-        .fold(0.0_f64, f64::max);
+    let max_stddev = cases.iter().map(|c| c.stddev).fold(0.0_f64, f64::max);
     let stable = max_stddev <= opts.stability_threshold;
 
     EvalReport {
@@ -117,7 +114,7 @@ fn summarize(
         if !majority {
             passed = false;
             if !note.is_empty() {
-                note.push_str("；");
+                note.push('；');
             }
             note.push_str(&format!("判定不一致，期望 {expected_str}"));
         }

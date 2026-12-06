@@ -76,7 +76,10 @@ pub fn to_markdown(report: &EvalReport) -> String {
             case.stddev,
             case.min,
             case.max,
-            case.verdicts.last().cloned().unwrap_or_else(|| "-".to_string()),
+            case.verdicts
+                .last()
+                .cloned()
+                .unwrap_or_else(|| "-".to_string()),
             if case.passed { "✓" } else { "✗" }
         ));
     }

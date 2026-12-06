@@ -15,6 +15,12 @@ pub enum ScoringError {
     Parse(#[from] serde_json::Error),
     #[error("打分结果中没有任何评分维度")]
     Empty,
+    /// 模型返回的维度与 rubric 完全对不上（连一个已知维度都没命中）。
+    ///
+    /// 这属于「输出不合规」而非「用户答得很差」，应当交给重试机制重新提问，
+    /// 而不是算成 0 分让用户永远卡在「需修改」。
+    #[error("打分结果与评分维度不匹配：{names}")]
+    RubricMismatch { names: String },
 }
 
 /// 单个维度的得分。
@@ -136,7 +142,18 @@ pub fn parse_report(raw: &str, rubric: &Rubric) -> Result<ScoreReport, ScoringEr
         });
     }
 
-    let total = weighted_total(&dimensions);
+    // 维度名一个都没命中 rubric：输出不合规，交给重试机制重新提问。
+    if !dimensions.iter().any(|d| rubric.has_dimension(&d.name)) {
+        return Err(ScoringError::RubricMismatch {
+            names: dimensions
+                .iter()
+                .map(|d| d.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        });
+    }
+
+    let total = weighted_total(&dimensions, rubric);
     Ok(ScoreReport {
         dimensions,
         total,
@@ -155,19 +172,30 @@ fn clamp_score(v: f64) -> u8 {
     v.round().clamp(0.0, 100.0) as u8
 }
 
-fn weighted_total(dimensions: &[DimensionScore]) -> u8 {
-    let weight_sum: f32 = dimensions.iter().map(|d| d.weight).sum();
-    if weight_sum > 0.0 {
-        let acc: f32 = dimensions
-            .iter()
-            .map(|d| d.weight * d.score as f32)
-            .sum();
-        (acc / weight_sum).round().clamp(0.0, 100.0) as u8
-    } else {
-        // rubric 没有匹配到名字时退化为等权平均，避免总分恒为 0。
-        let acc: f32 = dimensions.iter().map(|d| d.score as f32).sum();
-        (acc / dimensions.len() as f32).round().clamp(0.0, 100.0) as u8
+/// 按 rubric 的**全量权重**计算总分。
+///
+/// 分母固定为 rubric 的权重总和，模型没回的维度按 0 分计入。
+///
+/// 这里刻意**不做**「按已返回维度重新归一化」：那样一来模型只回一个高分维度，
+/// 总分就会被抬到满分（`0.3 × 100 / 0.3 = 100`），达标线形同虚设。
+fn weighted_total(dimensions: &[DimensionScore], rubric: &Rubric) -> u8 {
+    let denominator: f32 = rubric.dimensions.iter().map(|d| d.weight).sum();
+    if denominator <= 0.0 {
+        return 0;
     }
+    let acc: f32 = rubric
+        .dimensions
+        .iter()
+        .map(|dim| {
+            let score = dimensions
+                .iter()
+                .find(|d| d.name == dim.name)
+                .map(|d| d.score as f32)
+                .unwrap_or(0.0);
+            dim.weight * score
+        })
+        .sum();
+    (acc / denominator).round().clamp(0.0, 100.0) as u8
 }
 
 #[cfg(test)]
@@ -215,7 +243,28 @@ mod tests {
     fn parses_bare_array() {
         let raw = r#"[{"name":"语法","score":90},{"name":"用词地道性","score":90}]"#;
         let report = parse_report(raw, &rubric()).unwrap();
-        assert_eq!(report.total, 90);
+        assert_eq!(report.dimensions.len(), 2);
+        // 缺失的「句式多样性」「连贯性」按 0 分计入：0.3×90 + 0.3×90 = 54。
+        assert_eq!(report.total, 54);
+    }
+
+    #[test]
+    fn missing_dimension_cannot_reach_full_score() {
+        // 只回一个满分维度时，总分必须按 rubric 全量权重折算，不得被抬成满分。
+        let raw = r#"[{"name":"语法","score":100}]"#;
+        let report = parse_report(raw, &rubric()).unwrap();
+        assert_eq!(report.total, 30);
+        assert!(report.total < 85, "单维度满分不应达标");
+    }
+
+    #[test]
+    fn unmatched_dimension_is_rejected() {
+        // 维度名全不命中 rubric：输出不合规，交给重试机制，而不是算 0 分。
+        let raw = r#"[{"name":"英文语法","score":100}]"#;
+        assert!(matches!(
+            parse_report(raw, &rubric()).unwrap_err(),
+            ScoringError::RubricMismatch { .. }
+        ));
     }
 
     #[test]

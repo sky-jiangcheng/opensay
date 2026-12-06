@@ -48,10 +48,7 @@ pub async fn score_with_retry(
 
     loop {
         attempt += 1;
-        match client
-            .score(endpoint, api_key, system, user, rubric)
-            .await
-        {
+        match client.score(endpoint, api_key, system, user, rubric).await {
             Ok(report) => return Ok(report),
             Err(e) => {
                 if !e.is_retryable() || attempt >= max_attempts {

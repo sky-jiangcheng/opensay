@@ -2,7 +2,8 @@
 
 use opensay_app::{CoachHandle, PersistMeta};
 use opensay_core::{
-    DimensionScore, PracticeState, ScoreReport, SessionFilter, SessionSort, Thresholds,
+    DimensionScore, PracticeAction, PracticeState, ScoreReport, SessionFilter, SessionSort,
+    Thresholds, Verdict,
 };
 use opensay_store::SqliteRepo;
 
@@ -192,6 +193,75 @@ async fn restore_rebuilds_round_history_and_messages() {
         "恢复后轨迹应由落库记录重建，实际 {} 条",
         restored.history.len()
     );
+}
+
+/// 重置必须落库：重启后恢复出来的仍是「待作答」，而不是被重置掉的那一轮。
+#[tokio::test]
+async fn reset_is_persisted_and_survives_restore() {
+    let coach = handle();
+    let session = coach
+        .start_session("Describe your weekend".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+
+    coach.submit().await.unwrap();
+    let snap = coach.apply_score(report(60), meta()).await.unwrap();
+    assert_eq!(snap.state, PracticeState::NeedsCorrection);
+
+    let snap = coach.reset().await.unwrap();
+    assert_eq!(snap.state, PracticeState::Idle);
+
+    // 从库里恢复：重置必须已经落库，否则这里会读回 NeedsCorrection。
+    let restored = coach.restore(session.id).await.unwrap();
+    assert_eq!(
+        restored.state,
+        PracticeState::Idle,
+        "重置未落库：恢复后状态应仍为待作答"
+    );
+}
+
+/// 「次数用尽强制放行」的轮次，回放历史时必须是 turn_complete 而不是 needs_correction。
+#[tokio::test]
+async fn exhausted_attempts_replay_as_turn_complete() {
+    let repo = SqliteRepo::open(":memory:").expect("内存库");
+    let coach = CoachHandle::spawn(
+        Box::new(repo),
+        Thresholds {
+            confirm_score: 85,
+            auto_pass_score: 90,
+            max_attempts: 2,
+        },
+    );
+    let session = coach
+        .start_session("Describe your weekend".to_string(), "1.0.0".to_string())
+        .await
+        .unwrap();
+
+    coach.submit().await.unwrap();
+    coach.apply_score(report(50), meta()).await.unwrap();
+    coach.submit().await.unwrap();
+    let snap = coach.apply_score(report(50), meta()).await.unwrap();
+    assert_eq!(
+        snap.state,
+        PracticeState::TurnComplete,
+        "次数用尽应强制放行"
+    );
+
+    let restored = coach.restore(session.id).await.unwrap();
+    // 恢复时若上一轮已完成会新开一轮，轨迹末尾还有一条 NextTurn；
+    // 这里要断言的是「打分」那一条转移的目标状态。
+    let scored = restored
+        .history
+        .iter()
+        .rev()
+        .find(|t| t.action == PracticeAction::ApplyScore)
+        .expect("回放轨迹里应有打分转移");
+    assert_eq!(
+        scored.to,
+        PracticeState::TurnComplete,
+        "放行轮次回放成 needs_correction 说明回放逻辑没有用权威规则"
+    );
+    assert_eq!(scored.verdict, Some(Verdict::NeedsCorrection));
 }
 
 #[tokio::test]

@@ -50,8 +50,10 @@ async fn score_roundtrip_against_fake_server() {
         .expect("打分应成功");
 
     assert_eq!(report.dimensions.len(), 2);
-    // 权重 0.3 / 0.3 归一化后：(0.3*80 + 0.3*90) / 0.6 = 85
-    assert_eq!(report.total, 85);
+    // 总分按 rubric 全量权重折算，模型没回的维度按 0 分计入：
+    // (0.3×80 + 0.3×90 + 0.2×0 + 0.2×0) / 1.0 = 51。
+    // 旧实现按「已返回维度的权重」归一化，会得到 85——那正是「少答一维就放行」的漏洞。
+    assert_eq!(report.total, 51);
 }
 
 #[tokio::test]
@@ -72,7 +74,11 @@ async fn unauthorized_maps_to_http_error() {
     match err {
         ModelError::Http { status, .. } => {
             assert_eq!(status, 401);
-            assert!(!ModelError::Http { status, body: String::new() }.is_retryable());
+            assert!(!ModelError::Http {
+                status,
+                body: String::new()
+            }
+            .is_retryable());
         }
         other => panic!("期望 Http 错误，实际 {other:?}"),
     }
@@ -127,7 +133,8 @@ fn spawn_sequence(responses: Vec<(u16, String)>) -> String {
 }
 
 fn ok_envelope() -> String {
-    let inner = r#"{"dimensions":[{"name":"语法","score":80},{"name":"用词地道性","score":90}]}"#;
+    // 四个维度齐全，与 rubric 一致：总分 87。
+    let inner = r#"{"dimensions":[{"name":"语法","score":80},{"name":"用词地道性","score":90},{"name":"句式多样性","score":85},{"name":"连贯性","score":92}]}"#;
     serde_json::json!({
         "choices": [ { "message": { "role": "assistant", "content": inner } } ]
     })
@@ -160,7 +167,8 @@ async fn retries_retryable_error_then_succeeds() {
     .await
     .expect("第二次应成功");
 
-    assert_eq!(report.total, 85);
+    // 四维齐全：(0.3×80 + 0.3×90 + 0.2×85 + 0.2×92) / 1.0 = 86.4 → 86
+    assert_eq!(report.total, 86);
 }
 
 #[tokio::test]
@@ -212,12 +220,9 @@ async fn chat_stream_falls_back_when_provider_is_non_streaming() {
     let client = OpenAiClient::new().unwrap();
     let mut collected: Vec<String> = Vec::new();
     let full = client
-        .chat_stream(
-            &endpoint,
-            None,
-            vec![ChatMessage::user("hi")],
-            |delta| collected.push(delta.to_string()),
-        )
+        .chat_stream(&endpoint, None, vec![ChatMessage::user("hi")], |delta| {
+            collected.push(delta.to_string())
+        })
         .await
         .expect("非流式回退应成功");
 
@@ -260,8 +265,8 @@ fn http_tts_engine_returns_audio_bytes() {
     let audio = [0xff, 0xfb, 0x90, 0x00, 0x01, 0x02];
     let base = spawn_once_bytes(200, &audio);
 
-    let engine = opensay_model::HttpTtsEngine::new(&tts_endpoint(&base), None, None)
-        .expect("引擎应能构造");
+    let engine =
+        opensay_model::HttpTtsEngine::new(&tts_endpoint(&base), None, None).expect("引擎应能构造");
     let request = opensay_core::TtsRequest {
         text: "Hello there".to_string(),
         voice: None,

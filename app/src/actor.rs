@@ -7,9 +7,10 @@
 //! - 仓储与状态机在同一个所有者里，不可能出现两者不一致。
 
 use opensay_core::{
-    CoachError, ExportFormat, MachineSnapshot, MessageRecord, PracticeAction, PracticeMachine,
-    PracticeState, ScoreRecord, ScoreReport, Session, SessionExport, SessionFilter, SessionHistory,
-    SessionRepo, SessionSort, Thresholds, Transition, TurnRecord, Verdict,
+    is_released, state_after_score, CoachError, ExportFormat, MachineSnapshot, MessageRecord,
+    PracticeAction, PracticeMachine, PracticeState, ScoreReport, ScoreWrite, Session,
+    SessionExport, SessionFilter, SessionHistory, SessionRepo, SessionSort, SessionSpec,
+    Thresholds, Transition, TurnRecord, TurnSpec, TurnWrite,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot};
@@ -190,7 +191,7 @@ impl CoachActor {
                 let _ = reply.send(self.next_turn(prompt));
             }
             CoachCommand::Reset { reply } => {
-                let _ = reply.send(Ok(self.reset()));
+                let _ = reply.send(self.reset());
             }
             CoachCommand::Snapshot { reply } => {
                 let _ = reply.send(Ok(self.snap()));
@@ -297,6 +298,9 @@ impl CoachActor {
 
     fn cancel_submit(&mut self) -> Result<MachineSnapshot, CoachError> {
         self.machine.cancel_submit()?;
+        // 撤销提交也要落库：否则重启后 DB 里仍是「等待打分」，恢复时会退回可作答状态，
+        // 与用户刚看到的界面不一致。
+        self.sync_turn_state()?;
         Ok(self.snap())
     }
 
@@ -373,10 +377,24 @@ impl CoachActor {
         Ok(self.snap())
     }
 
-    fn reset(&mut self) -> MachineSnapshot {
+    fn reset(&mut self) -> Result<MachineSnapshot, CoachError> {
         // 重新开始“本轮”：保留轮次与轮次记录，只把状态机退回待作答。
         self.machine.reset();
-        self.snap()
+        // 重置必须落库：否则重启后从 DB 读回的仍是重置前的状态，用户会看到被“重置”掉的
+        // 那一轮又回来了。
+        self.sync_turn_state()?;
+        Ok(self.snap())
+    }
+
+    /// 把状态机当前的状态与提交次数写回当前轮次。
+    ///
+    /// 没有进行中的轮次时什么都不做（新一轮还没落库）。
+    fn sync_turn_state(&mut self) -> Result<(), CoachError> {
+        if let Some(turn_id) = self.current.turn_id.clone() {
+            self.repo
+                .save_turn_state(&turn_id, self.machine.state(), self.machine.attempts())?;
+        }
+        Ok(())
     }
 
     fn apply_score(
@@ -404,62 +422,56 @@ impl CoachActor {
     fn persist(&mut self, report: &ScoreReport, meta: &PersistMeta) -> Result<(), CoachError> {
         let now = now_millis();
 
-        let session_id = match &self.current.session_id {
-            Some(id) => id.clone(),
-            None => {
-                let session = self
-                    .repo
-                    .create_session(&meta.topic, &meta.config_version, now)?;
-                self.current.session_id = Some(session.id.clone());
-                session.id
-            }
-        };
-
-        let turn_id = match &self.current.turn_id {
-            Some(id) => id.clone(),
-            None => {
-                let ordinal = self.current.ordinal + 1;
-                let turn = self
-                    .repo
-                    .create_turn(&session_id, ordinal, &meta.topic, now)?;
-                self.current.turn_id = Some(turn.id.clone());
-                self.current.ordinal = ordinal;
-                self.current.prompt = meta.topic.clone();
-                turn.id
-            }
-        };
-
         // 消息与打分共用同一序号（本轮第几次提交），由状态机快照决定。
         let attempt = self.machine.attempts();
+        let need_session = self.current.session_id.is_none();
+        let need_turn = self.current.turn_id.is_none();
+        let next_ordinal = self.current.ordinal + 1;
 
-        self.repo.append_message(&MessageRecord {
-            id: format!("msg_{turn_id}_u_{now}_{}", record_seq()),
-            turn_id: turn_id.clone(),
-            role: "user".to_string(),
-            content: meta.answer.clone(),
-            created_at: now,
-        })?;
+        let write = TurnWrite {
+            session_id: self.current.session_id.as_deref(),
+            new_session: need_session.then_some(SessionSpec {
+                topic: &meta.topic,
+                config_version: &meta.config_version,
+                at: now,
+            }),
+            turn_id: self.current.turn_id.as_deref(),
+            new_turn: need_turn.then_some(TurnSpec {
+                ordinal: next_ordinal,
+                prompt: &meta.topic,
+                at: now,
+            }),
+            ordinal: self.current.ordinal,
+            role: "user",
+            content: &meta.answer,
+            score: ScoreWrite {
+                attempt,
+                total: report.total,
+                verdict: report.verdict(&self.thresholds),
+                dimensions: &report.dimensions,
+                model_id: &meta.model_id,
+            },
+            state: self.machine.state(),
+            attempts: attempt,
+            at: now,
+        };
 
-        self.repo.append_score(&ScoreRecord {
-            id: format!("scr_{turn_id}_{attempt}_{now}_{}", record_seq()),
-            turn_id: turn_id.clone(),
-            attempt,
-            total: report.total,
-            verdict: report.verdict(&self.thresholds),
-            dimensions: report.dimensions.clone(),
-            model_id: meta.model_id.clone(),
-            created_at: now,
-        })?;
-
-        self.repo
-            .save_turn_state(&turn_id, self.machine.state(), attempt)?;
+        // 会话、轮次、消息、打分、轮次状态同进同退：失败时不留孤儿数据。
+        let persisted = self.repo.persist_turn(write)?;
 
         tracing::debug!(
-            turn_id = %turn_id,
+            turn_id = %persisted.turn_id,
             attempt,
             total = report.total,
             "评分已落库"
         );
+
+        self.current.session_id = Some(persisted.session_id);
+        self.current.turn_id = Some(persisted.turn_id);
+        self.current.ordinal = persisted.ordinal;
+        if need_turn {
+            self.current.prompt = meta.topic.clone();
+        }
 
         Ok(())
     }
@@ -608,11 +620,9 @@ impl CoachActor {
                     verdict: None,
                     note: format!("提交第 {} 次回答", score.attempt),
                 });
-                let to = if score.verdict == Verdict::NeedsCorrection {
-                    PracticeState::NeedsCorrection
-                } else {
-                    PracticeState::TurnComplete
-                };
+                // 回放的状态必须用 core 的权威规则推导：只看 verdict 会把
+                // 「次数用尽强制放行」的轮次错放成「需修改」。
+                let to = state_after_score(score.verdict, score.attempt, &self.thresholds);
                 seq += 1;
                 out.push(Transition {
                     seq,
@@ -622,7 +632,11 @@ impl CoachActor {
                     attempts: score.attempt,
                     total: Some(score.total),
                     verdict: Some(score.verdict),
-                    note: format!("模型打分 {}", score.total),
+                    note: if is_released(score.verdict, score.attempt, &self.thresholds) {
+                        "达到最大修改次数，按最佳努力放行".to_string()
+                    } else {
+                        format!("模型打分 {}", score.total)
+                    },
                 });
                 from = to;
             }

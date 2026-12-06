@@ -38,7 +38,9 @@ pub fn expand_tilde(path: &str) -> String {
 pub fn config_path() -> PathBuf {
     let base = std::env::var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config"));
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config")
+        });
     base.join("opensay").join("config.json")
 }
 
@@ -68,7 +70,10 @@ pub fn load_master_key() -> Option<String> {
 
 /// 把主密钥注入环境变量；已有则不覆盖。
 pub fn load_master_into_env() {
-    if std::env::var(MASTER_ENV).map(|v| !v.is_empty()).unwrap_or(false) {
+    if std::env::var(MASTER_ENV)
+        .map(|v| !v.is_empty())
+        .unwrap_or(false)
+    {
         return;
     }
     if let Some(key) = load_master_key() {
@@ -130,7 +135,10 @@ pub fn save_master_key(key: &str) {
         let _ = std::fs::create_dir_all(parent);
     }
     if std::fs::write(&path, key).is_err() {
-        eprintln!("警告：无法写入系统钥匙串或 {}，本次仍可继续，但重启后需重新输入", path.display());
+        eprintln!(
+            "警告：无法写入系统钥匙串或 {}，本次仍可继续，但重启后需重新输入",
+            path.display()
+        );
     } else {
         set_private(&path);
     }
@@ -148,6 +156,26 @@ pub fn save_config_file(config: &Config) -> Result<PathBuf, ConfigError> {
     Ok(path)
 }
 
+/// 更换模型供应商的请求。
+///
+/// 用具名字段而不是一串位置参数：`api_key` / `base_url` / `chat` 都是
+/// `Option`，位置传参时编译器无法阻止把值传错顺序。
+#[derive(Debug, Clone)]
+pub struct ProviderConfigRequest<'a> {
+    /// 目标供应商。
+    pub provider: ProviderId,
+    /// 打分模型名。
+    pub model_id: &'a str,
+    /// 明文 API Key。留空表示不修改（切换供应商时视为清空）。
+    pub api_key: Option<&'a str>,
+    /// 显式端点。留空则用供应商预设。
+    pub base_url: Option<String>,
+    /// 采样温度。
+    pub temperature: f32,
+    /// 对话模型覆盖。
+    pub chat: Option<ChatOverride>,
+}
+
 /// 在 `base` 之上更换模型供应商，其余配置（语音、纠正策略、持久化）原样保留。
 /// 明文 Key 只在此处加密一次。
 ///
@@ -155,14 +183,17 @@ pub fn save_config_file(config: &Config) -> Result<PathBuf, ConfigError> {
 /// 避免把上一家的密钥/地址误发给新供应商。
 pub fn build_provider_config(
     base: &Config,
-    provider: ProviderId,
-    model_id: &str,
-    api_key: Option<&str>,
-    base_url: Option<String>,
-    temperature: f32,
-    chat: Option<ChatOverride>,
+    request: ProviderConfigRequest<'_>,
     master_key: &str,
 ) -> Result<Config, ConfigError> {
+    let ProviderConfigRequest {
+        provider,
+        model_id,
+        api_key,
+        base_url,
+        temperature,
+        chat,
+    } = request;
     let spec = providers::lookup(provider)
         .ok_or_else(|| ConfigError::invalid("provider", "未知供应商"))?;
     let switched = base.model.provider != Some(provider);
@@ -377,7 +408,7 @@ fn set_private(path: &Path) {
 }
 
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return None;
     }
     let mut out = Vec::with_capacity(s.len() / 2);
@@ -504,8 +535,12 @@ impl ModelConfig {
         let temperature = overrides
             .and_then(|c| c.temperature)
             .unwrap_or(self.temperature);
-        let max_tokens = overrides.and_then(|c| c.max_tokens).unwrap_or(self.max_tokens);
-        let timeout_secs = overrides.and_then(|c| c.timeout_secs).unwrap_or(self.timeout_secs);
+        let max_tokens = overrides
+            .and_then(|c| c.max_tokens)
+            .unwrap_or(self.max_tokens);
+        let timeout_secs = overrides
+            .and_then(|c| c.timeout_secs)
+            .unwrap_or(self.timeout_secs);
         let streaming = overrides
             .and_then(|c| c.streaming)
             .unwrap_or(spec.supports_streaming);
@@ -534,19 +569,14 @@ impl ModelConfig {
     }
 
     /// 校验一个已解析的端点，把字段名带上前缀以便前端定位。
-    fn validate_endpoint(
-        &self,
-        endpoint: &ModelEndpoint,
-        field: &str,
-    ) -> Result<(), ConfigError> {
+    fn validate_endpoint(&self, endpoint: &ModelEndpoint, field: &str) -> Result<(), ConfigError> {
         if endpoint.base_url.trim().is_empty() {
             return Err(ConfigError::invalid(
                 format!("{field}.base_url"),
                 "不能为空（或指定 provider 以使用预设端点）",
             ));
         }
-        if !(endpoint.base_url.starts_with("http://")
-            || endpoint.base_url.starts_with("https://"))
+        if !(endpoint.base_url.starts_with("http://") || endpoint.base_url.starts_with("https://"))
         {
             return Err(ConfigError::invalid(
                 format!("{field}.base_url"),
@@ -566,7 +596,10 @@ impl ModelConfig {
             ));
         }
         if endpoint.max_tokens == 0 {
-            return Err(ConfigError::invalid(format!("{field}.max_tokens"), "必须大于 0"));
+            return Err(ConfigError::invalid(
+                format!("{field}.max_tokens"),
+                "必须大于 0",
+            ));
         }
         if endpoint.timeout_secs == 0 {
             return Err(ConfigError::invalid(
@@ -682,6 +715,13 @@ impl Rubric {
             .find(|d| d.name == name)
             .map(|d| d.weight)
             .unwrap_or(0.0)
+    }
+
+    /// rubric 里是否存在同名维度。
+    ///
+    /// 与 `weight_for` 分开：权重本身允许为 0，不能用「权重非零」来判断名字是否命中。
+    pub fn has_dimension(&self, name: &str) -> bool {
+        self.dimensions.iter().any(|d| d.name == name)
     }
 }
 
@@ -1009,7 +1049,9 @@ mod tests {
         let mut cfg = sample();
         cfg.correction.rubric.dimensions[0].weight = 0.9;
         let err = cfg.validate().unwrap_err();
-        assert!(matches!(err, ConfigError::Invalid { field, .. } if field == "correction.rubric.dimensions"));
+        assert!(
+            matches!(err, ConfigError::Invalid { field, .. } if field == "correction.rubric.dimensions")
+        );
     }
 
     #[test]
@@ -1018,7 +1060,9 @@ mod tests {
         cfg.correction.thresholds.confirm_score = 95;
         cfg.correction.thresholds.auto_pass_score = 90;
         let err = cfg.validate().unwrap_err();
-        assert!(matches!(err, ConfigError::Invalid { field, .. } if field == "correction.thresholds"));
+        assert!(
+            matches!(err, ConfigError::Invalid { field, .. } if field == "correction.thresholds")
+        );
     }
 
     #[test]
@@ -1039,17 +1083,22 @@ mod tests {
 
         let cfg = build_provider_config(
             &base,
-            ProviderId::Deepseek,
-            "deepseek-chat",
-            Some("sk-new"),
-            None,
-            0.3,
-            None,
+            ProviderConfigRequest {
+                provider: ProviderId::Deepseek,
+                model_id: "deepseek-chat",
+                api_key: Some("sk-new"),
+                base_url: None,
+                temperature: 0.3,
+                chat: None,
+            },
             "master-key",
         )
         .unwrap();
 
-        assert_eq!(cfg.correction.thresholds.confirm_score, 77, "阈值不应被重置");
+        assert_eq!(
+            cfg.correction.thresholds.confirm_score, 77,
+            "阈值不应被重置"
+        );
         assert_eq!(cfg.persistence.db_path, "/tmp/custom.db");
         assert_eq!(cfg.model.model_id, "deepseek-chat");
     }
@@ -1063,19 +1112,20 @@ mod tests {
 
         let cfg = build_provider_config(
             &base,
-            ProviderId::Deepseek,
-            "deepseek-chat",
-            Some("   "),
-            None,
-            0.3,
-            None,
+            ProviderConfigRequest {
+                provider: ProviderId::Deepseek,
+                model_id: "deepseek-chat",
+                api_key: Some("   "),
+                base_url: None,
+                temperature: 0.3,
+                chat: None,
+            },
             "master-key",
         )
         .unwrap();
 
         assert_eq!(
-            cfg.model.api_key,
-            base.model.api_key,
+            cfg.model.api_key, base.model.api_key,
             "同一供应商下留空表示不修改，应沿用原密文"
         );
     }
@@ -1090,12 +1140,14 @@ mod tests {
         // 切到 Ollama，同时把上一家的端点原样带回：两者都不应被沿用。
         let cfg = build_provider_config(
             &base,
-            ProviderId::Ollama,
-            "qwen2.5:7b",
-            None,
-            Some("https://api.deepseek.com/v1".to_string()),
-            0.3,
-            None,
+            ProviderConfigRequest {
+                provider: ProviderId::Ollama,
+                model_id: "qwen2.5:7b",
+                api_key: None,
+                base_url: Some("https://api.deepseek.com/v1".to_string()),
+                temperature: 0.3,
+                chat: None,
+            },
             "master-key",
         )
         .unwrap();
@@ -1158,7 +1210,9 @@ mod tests {
             ..Default::default()
         });
         let err = cfg.validate().unwrap_err();
-        assert!(matches!(err, ConfigError::Invalid { field, .. } if field == "model.chat.base_url"));
+        assert!(
+            matches!(err, ConfigError::Invalid { field, .. } if field == "model.chat.base_url")
+        );
     }
 
     #[test]
