@@ -202,6 +202,53 @@ git push origin v0.3.0
 
 如需 macOS 签名 / 公证，在仓库 Secrets 配置 Apple 证书与账号信息，并在 workflow 构建步骤中启用对应环境变量。
 
+### iOS（TestFlight / App Store）
+
+[release.yml](../.github/workflows/release.yml) 的 `ios` 作业在每次打 `v*` 标签时构建 IPA：无签名 secrets 时仍产出归档（用于提前发现白屏 / 权限问题），签名材料齐备时才签名、导出并上传。
+
+配置文件：`src-tauri/tauri.ios.conf.json`（bundle id `app.opensay.desktop.ios`）与 `src-tauri/Info.ios.plist`（`NSMicrophoneUsageDescription` —— 语音输入必需，缺失会被 iOS 直接杀进程）。
+
+需要的仓库 Secrets（按用到的先后顺序）：
+
+| Secret | 来源 | 用途 |
+|---|---|---|
+| `IOS_APPLE_CERTIFICATE` | Apple Developer → Certificates → Apple Distribution（`.p12`，base64） | 归档签名 |
+| `APPLE_CERTIFICATE_PASSWORD` | 导出 `.p12` 时设置的密码 | 导入钥匙串 |
+| `APPLE_KEYCHAIN_PASSWORD` | 任意随机字符串 | CI 临时钥匙串 |
+| `APPLE_TEAM_ID` | Apple Developer 会员信息 → Team ID | `DEVELOPMENT_TEAM`、导出 plist |
+| `IOS_PROVISIONING_PROFILE` | App Store Connect → App ID + App Store 描述文件（`.mobileprovision`，base64） | `PROVISIONING_PROFILE` |
+| `APP_STORE_CONNECT_API_KEY` | App Store Connect → 用户和访问 → API 密钥（`.p8`，base64） | 上传 IPA |
+| `APP_STORE_CONNECT_KEY_ID` | 同一 API 密钥页 | altool `--apiKey` |
+| `APP_STORE_CONNECT_ISSUER` | 同一 API 密钥页 | altool `--apiIssuer` |
+
+生成 base64：`base64 -i certificate.p12 | tr -d '\n'`（macOS）。
+
+导出 `.p12` 必须用 legacy 算法 —— macOS 的 `security import` 读不了 OpenSSL 3+ 默认生成的 PBES2/PBKDF2 文件：
+
+```bash
+openssl pkcs12 -export -legacy -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
+  -out certificate.p12 -inkey key.pem -in certificate.cer -passout pass:你的密码
+```
+
+四个实战踩坑，workflow 里都做了处理：
+
+- 1024 大图标（`AppIcon-512@2x.png`）必须无 alpha 通道，否则 App Store 拒收（错误 90717）。它以扁平形式存放在 `src-tauri/icons/ios/`，workflow 会在它重新带上 alpha 时立刻失败。
+- 其余 iOS 图标必须是 RGBA：Tauri 的 `generate_context!` 宏会校验图标色彩类型，遇到 RGB 直接 panic（`icon .../AppIcon-20x20@1x.png is not RGBA`）。两条规则是互补的 —— 内容满幅不透明、但要带 alpha 通道，1024 那张除外。workflow 对两个方向都做了校验。
+- Rust 入口函数需要 `#[cfg_attr(mobile, tauri::mobile_entry_point)]`。缺失时静态库不导出 `start_app` 符号，Tauri 会在归档前中止：does not include required runtime symbols。
+- workflow 用 `node <cli>/tauri.js` 而不是 `npx tauri` 调用 Tauri CLI。`npx` 会让 CLI 把 `npx tauri ios xcode-script` 写进 Xcode 的「Build Rust Code」脚本阶段，而该阶段的工作目录是 `src-tauri/gen/apple`（没有 package.json，也没有 node_modules），npx 在那里必然失败。改成 `node` 直调后，CLI 会写入 node 绝对路径加一段相对 `gen/apple` 的 CLI 路径，任何工作目录都能解析。
+
+`Info.plist` 必须在生成的 `.xcarchive` 里校验，而不是只看仓库源文件 —— 否则缺失的权限声明会一路绿灯走到 TestFlight。workflow 会在导出前检查归档内的 `.app/Info.plist`。
+
+打标签前先本地验证（需要 Xcode，Tauri CLI 装在全局）：
+
+```bash
+npm install --global @tauri-apps/cli@^2
+node "$(npm root -g)/@tauri-apps/cli/tauri.js" ios build --target aarch64 \
+  --config src-tauri/tauri.ios.conf.json --ci --archive-only
+```
+
+注意 Tauri 调 `xcodebuild` 时带 `-quiet`，归档步骤只会打印一行 `** ARCHIVE FAILED **` —— 真正的原因在它上面的作业日志里，或在本地去掉 `-quiet` 重跑看完整报错。
+
 ---
 
 ## 7. 已知边界

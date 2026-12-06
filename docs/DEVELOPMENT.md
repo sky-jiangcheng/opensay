@@ -224,12 +224,34 @@ Repository Secrets required, in the order they become necessary:
 
 Generate base64: `base64 -i certificate.p12 | tr -d '\n'` (macOS).
 
-Two gotchas from the field, both handled in the workflow:
+Export the `.p12` with legacy algorithms — macOS `security import` cannot read the
+PBES2/PBKDF2 files that OpenSSL 3+ produces by default:
+
+```bash
+openssl pkcs12 -export -legacy -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
+  -out certificate.p12 -inkey key.pem -in certificate.cer -passout pass:YOUR_PASSWORD
+```
+
+Four gotchas from the field, all handled in the workflow:
 
 - The large app icon (`AppIcon-512@2x.png`) must have no alpha channel or App Store rejects the binary (error 90717). It is stored flattened in `src-tauri/icons/ios/`; the workflow fails fast if it ever regains alpha.
-- `Info.plist` must be verified inside the generated `.xcarchive`, not only the repo source — otherwise a missing permission slips through to TestFlight. The workflow checks the archived `.app/Info.plist` before export.
+- Every *other* iOS icon must be RGBA, because Tauri's `generate_context!` macro validates the icon color type and panics on RGB: `icon .../AppIcon-20x20@1x.png is not RGBA`. The two rules are complementary — opaque content, alpha channel present, except for the 1024 icon. The workflow checks both directions.
+- The Rust entry point needs `#[cfg_attr(mobile, tauri::mobile_entry_point)]` on `run()`. Without it the static library exports no `start_app` symbol and Tauri aborts the archive with "does not include required runtime symbols".
+- The workflow invokes the Tauri CLI through `node <cli>/tauri.js` rather than `npx tauri`. `npx` makes the CLI bake `npx tauri ios xcode-script` into Xcode's "Build Rust Code" phase, whose working directory is `src-tauri/gen/apple` — no `package.json`, no `node_modules`, so `npx` always fails there. Calling `node` directly makes the CLI embed an absolute node path plus a CLI path relative to `gen/apple`, which resolves from any working directory.
 
-Local verification before spending a tag: `npx tauri ios build --target aarch64 --config src-tauri/tauri.ios.conf.json --ci --archive-only` (requires Xcode).
+`Info.plist` must be verified inside the generated `.xcarchive`, not only the repo source — otherwise a missing permission slips through to TestFlight. The workflow checks the archived `.app/Info.plist` before export.
+
+Local verification before spending a tag (requires Xcode; the CLI is installed globally):
+
+```bash
+npm install --global @tauri-apps/cli@^2
+node "$(npm root -g)/@tauri-apps/cli/tauri.js" ios build --target aarch64 \
+  --config src-tauri/tauri.ios.conf.json --ci --archive-only
+```
+
+Note that Tauri runs `xcodebuild` with `-quiet`, so the archive step prints only
+`** ARCHIVE FAILED **` — the underlying reason is in the job log above it, or
+re-run `xcodebuild` without `-quiet` locally to see the full message.
 
 ---
 
