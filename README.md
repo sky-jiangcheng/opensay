@@ -209,7 +209,9 @@ To release, bump the version in `src-tauri/tauri.conf.json` and push a `v*` tag;
 | Phase 2.5 | Voice input (browser / http ASR) | ✅ |
 | Phase 3 | Read-only LAN config sync + pairing code | ✅ |
 | Phase 4 | System keychain for master key | ✅ |
-| Next | Edge TTS, iOS client, frontend test runner | ⏳ |
+| Phase 5 | Deeper practice: upgraded expressions, conversation review, level assessment, two modes, English counterpart + Chinese hint | ✅ |
+| Phase 6 | Frontend test runner (vitest) and a three-surface capability parity gate | ✅ |
+| Next | Edge TTS, iOS client | ⏳ |
 
 ---
 

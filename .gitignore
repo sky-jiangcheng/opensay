@@ -32,3 +32,10 @@ Thumbs.db
 
 # Browser test artifacts
 .playwright-cli/
+
+# 打分稳定性实测的本地产物（scripts/measure_scoring.py --out out/）
+# 结论已整理进 docs/PHASE0-MEASUREMENT*.md，原始报告不入库
+out/
+
+# Vite 依赖预构建的临时目录
+.vite/

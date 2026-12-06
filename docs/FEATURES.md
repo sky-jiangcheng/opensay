@@ -21,6 +21,8 @@ A complete description of behavior, from a single practice turn to session manag
 
 If the threshold is still not reached after `max_attempts`, the system "passes on a best-effort basis" to `turn_complete` to avoid trapping the user — note that this is a **pass-through**, not a pass.
 
+Two characters take part in a turn: the **counterpart** (teacher / classmate / family / parrot) talks to you in **English**, while **Yi** gives you a hint in **Chinese** — what this round means, what to fix, and a more natural sentence you can copy. Their jobs are separate; neither replaces the other.
+
 ### State machine
 
 ```text
@@ -57,6 +59,13 @@ Teacher messages include:
 
 Dimensions and weights come from `correction.rubric`, defaulting to grammar / word choice naturalness / sentence variety / coherence. Model-returned scores are re-weighted to recompute the total score, avoiding inconsistency between the model's self-reported total and the dimensions.
 
+The scorecard also carries an **upgraded expression**:
+
+- `upgrade` — your sentence rewritten more naturally: same meaning, better wording and structure;
+- `alternatives` — one or two alternatives in different registers (more casual / more formal / more advanced).
+
+Both are stored with the score, so **older records can still be copied**. The "copy this sentence" button drops the upgrade straight into the input box.
+
 ---
 
 ## 3. Session management
@@ -71,6 +80,8 @@ Dimensions and weights come from `correction.rubric`, defaulting to grammar / wo
 | Delete | Delete the session and its turns, messages, and scores |
 | Export | Markdown / JSON |
 | Restore | Rebuild the state machine from the database and replay the conversation, scorecard, and trail |
+| Review | `analyze_session`: break a whole conversation down into highlights, problems (with better phrasings) and next steps |
+| Mode badge | Every session says whether it is practice or free chat; opening one switches the UI back to that mode |
 
 The desktop app operates in the left sidebar; the CLI equivalents are `/sessions` `/pick` `/pin` `/rename` `/delete` `/export` `/restore`.
 
@@ -87,18 +98,56 @@ Commands: `list_mistakes` / `low_score_turns`; CLI: `/review`.
 
 ---
 
-## 5. Free chat
+## 5. Review and level assessment
 
-- Chat only; no scoring, no state machine advancement;
-- Shares the chat context with practice-partner mode to keep multi-turn coherence;
-- Both user and teacher messages are persisted and can be restored with the session;
-- Suitable for warm-ups, impromptu expression, or pure speaking practice.
+| Capability | Command | Description |
+| :--- | :--- | :--- |
+| Conversation review | `analyze_session` | Hands the whole conversation (every sentence plus that turn's score) to the model and returns an overall verdict, highlights, problems with better phrasings, next steps and suggested topics |
+| Level assessment | `assess_level` | Uses recent real answers and scores to judge the current level: band, score range, evidence, strengths / weaknesses, plus a recommended partner and topics |
+
+- The review entry lives in the session row menu ("review this conversation");
+- The assessment shows in the sidebar card, collapsed to one line, refreshable by hand (it also refreshes on an interval, and fails silently at startup);
+- Both are produced by the model; the backend only assembles the material and tolerates imperfect output;
+- Recommended partners are restricted to the ones that actually exist in the product (teacher / classmate / mum / dad / friend).
+
+---
+
+## 6. Two modes
+
+| | Practice partner | Free chat |
+| :--- | :--- | :--- |
+| What it does | Score → keep revising until it passes | Chat only |
+| State machine | Runs the full state machine | Not advanced |
+| Yi's Chinese hint | Yes | No (no score, nothing to explain) |
+| Persisted | Session / turn / message / score | Session / message |
+
+**The two modes are two separate conversations**: the mode lives on the session (`sessions.mode`), so switching modes restores that mode's most recent session and never carries the previous context over. Every row in the session list carries a mode badge.
 
 The desktop input area switches between "Practice partner / Free chat"; the CLI uses `/chat`.
 
 ---
 
-## 6. Voice
+## 7. Conversation language: English for the counterpart, Chinese for Yi
+
+The hard rule in this release: **the counterpart always replies in English.**
+
+- Each character's speaking style (persona) and opening line are written in English in `core/src/roles.rs`;
+- The chat system prompt carries an `Always reply in English` constraint;
+- The context seed given to the model is English too (`Topic: …`) — no Chinese hints;
+- The Chinese in the scoring side (dimension names, comments) are **scoring labels**: they are used to judge the score and never enter the chat instruction.
+
+**Fallback**: the model still occasionally slips back into Chinese. When Chinese characters make up more than 20% of a reply (with at least two of them), the backend discards that reply, asks again explicitly, and emits `opensay://chat-reset` so the UI drops the half-Chinese sentence. That rule lives in exactly one place, `core/src/language.rs`.
+
+**Yi's Chinese hint** (practice mode):
+
+- It starts as soon as the score is stored, in parallel with the English reply, so it adds no waiting;
+- Its material comes from the score and upgraded expression just persisted — read by the backend from the database, never passed through the UI;
+- The hint is stored under its own message role (`hint`) and is filtered out when a session is restored (`user` / `assistant` only), so **Chinese never enters the English conversation context**;
+- In the UI it is a distinct bubble (cool left border, its own character, a copy button), instantly distinguishable from the teacher's English bubble.
+
+---
+
+## 8. Voice
 
 ### TTS read-aloud
 
@@ -121,7 +170,7 @@ Recognized text is not submitted automatically; the user sends it as usual after
 
 ---
 
-## 7. LAN sync
+## 9. LAN sync
 
 Purpose: let clients such as iOS read the desktop's read-only configuration.
 
@@ -141,7 +190,7 @@ Implementation: `src-tauri/src/lan_server.rs`; end-to-end test: `src-tauri/tests
 
 ---
 
-## 8. Errors and retries
+## 10. Errors and retries
 
 All commands return uniformly:
 
@@ -160,17 +209,17 @@ Logging uses `tracing`, controlled by `RUST_LOG`; the default is `opensay=info,w
 
 ---
 
-## 9. Desktop interface
+## 11. Desktop interface
 
-- **Left sidebar**: brand and version, new conversation (⌘T), conversation history / practice trail / mistakes notebook / model settings; sessions are grouped by "Today / Yesterday / date"; a data-boundary notice is displayed at the bottom.
+- **Left sidebar**: brand and version, new conversation (⌘T), conversation history / practice trail / mistakes notebook / model settings; sessions are grouped by "Today / Yesterday / date"; a data-boundary notice is displayed at the bottom. The sidebar width is draggable and remembered (220–440px, capped lower on narrow screens); the sidebar also carries the smart assessment card (band / score range / evidence / strengths and weaknesses / recommended partner and topics, all one-click applicable).
 - **Top bar**: current topic + turn number / pass threshold / model / session id; on the right, switch between "Conversation / Trail".
-- **Conversation view**: user bubbles are right-aligned; teacher messages include the four-dimension scorecard and action buttons.
+- **Conversation view**: user bubbles are right-aligned; teacher messages include the four-dimension scorecard (with the upgraded expression) and action buttons; Yi's Chinese hint is a different bubble sitting next to the English conversation.
 - **Trail view**: lists actions such as starting a session, submitting an answer, model scoring, and entering the next turn in sequence, along with scores.
 - **Input area**: goal bar, topic templates, practice partner / free chat, current model, auto read-aloud, voice input, and send.
 
 ---
 
-## 10. Tauri commands
+## 12. Tauri commands
 
 | Command | Purpose |
 | :--- | :--- |
@@ -182,7 +231,12 @@ Logging uses `tracing`, controlled by `RUST_LOG`; the default is `opensay=info,w
 | `submit_answer` | Submit an answer |
 | `apply_score` / `apply_raw_score` | Apply structured / raw scoring |
 | `score_answer` | Full pipeline: Prompt → model → parse → state machine |
-| `chat_stream` | Streaming chat; emits `opensay://token` per token |
+| `chat_stream` | Streaming chat; emits `opensay://token` per token, plus `opensay://chat-reset` when a Chinese reply is discarded |
+| `coach_feedback_message` | The feedback message for the teacher (carries the round's score; wording generated by core) |
+| `coach_hint` | Yi's Chinese hint |
+| `chat_opening` | The counterpart's opening line (English, with the topic) |
+| `analyze_session` / `assess_level` | Review / level assessment |
+| `define_word` | Dictionary lookup: one English–Chinese entry |
 | `next_turn` / `reset_practice` | Next turn / reset |
 | `start_session` / `restore_session` | New / restore session |
 | `get_session` / `get_session_history` | Session / full history |

@@ -209,7 +209,9 @@ npm --prefix frontend run build
 | Phase 2.5 | 语音输入（browser / http ASR） | ✅ |
 | Phase 3 | 局域网只读配置同步 + 配对码 | ✅ |
 | Phase 4 | 主密钥入系统钥匙串 | ✅ |
-| 后续 | Edge TTS、iOS 客户端、前端测试运行器 | ⏳ |
+| Phase 5 | 陪练深化：升级表达、对话复盘、水平评估、两种模式、对方讲英语 + 小译讲中文 | ✅ |
+| Phase 6 | 前端测试运行器（vitest）与三端能力对齐门禁 | ✅ |
+| 后续 | Edge TTS、iOS 客户端 | ⏳ |
 
 ---
 
