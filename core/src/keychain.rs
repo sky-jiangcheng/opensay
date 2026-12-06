@@ -13,6 +13,7 @@ const SERVICE: &str = "opensay-master-key";
 const ACCOUNT: &str = "opensay";
 pub const DISABLE_ENV: &str = "OPENSAY_NO_KEYCHAIN";
 
+#[derive(Clone, Copy)]
 enum Op {
     Load,
     Save,
@@ -85,12 +86,11 @@ fn call(op: Op, value: Option<&str>) -> Option<String> {
                 ]);
                 return run(ps, None);
             }
-            Op::Save => {
-                let pass = format!("/pass:{}", value?);
-                cmd.args(["/generic:" + SERVICE, "/user:" + ACCOUNT, &pass]);
-            }
-            Op::Delete => {
-                cmd.args(["/delete:" + SERVICE]);
+            Op::Save | Op::Delete => {
+                let Some(args) = windows_cmdkey_args(op, value) else {
+                    return None;
+                };
+                cmd.args(args);
             }
         }
         run(cmd, None)
@@ -125,6 +125,27 @@ fn call(op: Op, value: Option<&str>) -> Option<String> {
     {
         let _ = (op, value);
         None
+    }
+}
+
+/// cmdkey 的参数拼装。
+///
+/// 这段逻辑原先直接写在 `#[cfg(target_os = "windows")]` 分支里，用
+/// `"/generic:" + SERVICE` 拼接——`&str + &str` 在 Windows 上根本编译不过
+/// （E0369），而且只有 Windows 作业才会暴露，本地 macOS 永远跑不到那一段。
+/// 挪到平台无关的位置后，所有平台都能编译这段代码并被单测覆盖。
+// 非 Windows 平台只有测试用它，否则 clippy -D warnings 会报 dead_code。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_cmdkey_args(op: Op, value: Option<&str>) -> Option<Vec<String>> {
+    match op {
+        // Load 走 PowerShell 直接读凭据，不用 cmdkey。
+        Op::Load => None,
+        Op::Save => Some(vec![
+            format!("/generic:{SERVICE}"),
+            format!("/user:{ACCOUNT}"),
+            format!("/pass:{}", value?),
+        ]),
+        Op::Delete => Some(vec![format!("/delete:{SERVICE}")]),
     }
 }
 
@@ -188,5 +209,31 @@ mod tests {
         assert!(!save("probe"));
         assert!(!delete());
         std::env::remove_var(DISABLE_ENV);
+    }
+
+    #[test]
+    fn windows_save_args_carry_service_account_and_secret() {
+        let args = windows_cmdkey_args(Op::Save, Some("s3cret")).expect("save args");
+        assert_eq!(args[0], format!("/generic:{SERVICE}"));
+        assert_eq!(args[1], format!("/user:{ACCOUNT}"));
+        assert_eq!(args[2], "/pass:s3cret");
+    }
+
+    #[test]
+    fn windows_delete_args_target_service_only() {
+        assert_eq!(
+            windows_cmdkey_args(Op::Delete, None).expect("delete args"),
+            vec![format!("/delete:{SERVICE}")]
+        );
+    }
+
+    #[test]
+    fn windows_save_without_secret_is_skipped() {
+        assert!(windows_cmdkey_args(Op::Save, None).is_none());
+    }
+
+    #[test]
+    fn windows_load_does_not_use_cmdkey() {
+        assert!(windows_cmdkey_args(Op::Load, None).is_none());
     }
 }
