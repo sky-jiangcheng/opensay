@@ -4,6 +4,7 @@
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getVersion } from '@tauri-apps/api/app';
 import type {
   AsrEngine,
   Config,
@@ -61,6 +62,24 @@ async function call<T>(name: string, args: CommandArgs = {}): Promise<T> {
 }
 
 export const desktopReady = isTauri();
+
+/**
+ * 版本兜底常量。只在拿不到运行时版本时用（浏览器预览、单测）。
+ * 真机上界面显示的版本来自 Tauri 运行时，与 src-tauri/tauri.conf.json 同源，
+ * 不会再出现「安装包 0.4.0、界面写着 0.3.0」这种错位。
+ */
+export const APP_VERSION = '0.5.0';
+
+/** 取应用版本：真机读运行时，非桌面环境返回兜底常量。 */
+export async function appVersion(): Promise<string> {
+  if (!desktopReady) return APP_VERSION;
+  try {
+    const v = await getVersion();
+    return typeof v === 'string' && v ? v : APP_VERSION;
+  } catch {
+    return APP_VERSION;
+  }
+}
 
 export const api = {
   config: () => call<Config>('get_config'),

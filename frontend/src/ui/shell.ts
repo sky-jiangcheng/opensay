@@ -3,7 +3,7 @@
  * 只负责呈现，不含业务规则。
  */
 import { FAMILY_MEMBERS, familyMemberHtml, mascotImg } from '../mascots';
-import { desktopReady } from '../bridge';
+import { desktopReady, appVersion, APP_VERSION } from '../bridge';
 import { el, byId } from '../lib/dom';
 import { dimensionLabel, providerLabel, PROVIDERS, stateLabel } from '../lib/labels';
 import { thresholds, store } from '../state/store';
@@ -88,7 +88,7 @@ export function mountShell(): void {
           <span class="brand-mark">${mascotImg('kou-avatar', 'brand-mark-img')}</span>
           <span class="brand-copy">
             <span class="brand-name">OpenSay</span>
-            <span class="brand-ver">v0.3.0</span>
+            <span class="brand-ver">v${APP_VERSION}</span>
           </span>
         </button>
 
@@ -305,6 +305,18 @@ export function mountShell(): void {
   `;
 
   renderProviderOptions();
+  void renderVersion();
+}
+
+/**
+ * 侧边栏版本号：真机跟随安装包版本。
+ * 先用兜底常量渲染，再异步换成运行时版本，避免闪一下旧号。
+ */
+async function renderVersion(): Promise<void> {
+  const node = document.querySelector('.brand-ver');
+  if (!node) return;
+  const v = await appVersion();
+  node.textContent = `v${v}`;
 }
 
 export function renderProviderOptions(): void {
