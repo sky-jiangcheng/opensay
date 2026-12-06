@@ -325,7 +325,16 @@ jobs:
 
       - name: Build iOS archive
         run: |
-          npx tauri ios build --target aarch64 --config src-tauri/tauri.ios.conf.json --ci --archive-only
+          # 没有签名证书时跳过签名：xcodebuild 会因为「requires a development team」
+          # 直接失败，而这个作业的设计意图是「证书 secrets 缺失时构建到 archive 为止，
+          # 不上传」。签名齐全时按正常流程走。
+          SIGN_ARGS="--target aarch64 --config src-tauri/tauri.ios.conf.json --ci --archive-only"
+          if [ "$HAS_IOS_CERT" = "true" ] && [ "$HAS_IOS_PROFILE" = "true" ]; then
+            npx tauri ios build $SIGN_ARGS
+          else
+            echo "未配置 iOS 签名 secrets，跳过代码签名，仅产出未签名归档"
+            npx tauri ios build $SIGN_ARGS --no-sign
+          fi
           ARCHIVE=$(find src-tauri/gen/apple/build -name "*.xcarchive" -type d | head -1)
           if [ -z "$ARCHIVE" ]; then
             echo "::error::未找到 xcarchive，构建失败"
