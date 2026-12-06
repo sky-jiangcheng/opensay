@@ -230,12 +230,15 @@ openssl pkcs12 -export -legacy -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -mac
   -out certificate.p12 -inkey key.pem -in certificate.cer -passout pass:你的密码
 ```
 
-四个实战踩坑，workflow 里都做了处理：
+五个实战踩坑，workflow 里都做了处理：
 
 - 1024 大图标（`AppIcon-512@2x.png`）必须无 alpha 通道，否则 App Store 拒收（错误 90717）。它以扁平形式存放在 `src-tauri/icons/ios/`，workflow 会在它重新带上 alpha 时立刻失败。
 - 其余 iOS 图标必须是 RGBA：Tauri 的 `generate_context!` 宏会校验图标色彩类型，遇到 RGB 直接 panic（`icon .../AppIcon-20x20@1x.png is not RGBA`）。两条规则是互补的 —— 内容满幅不透明、但要带 alpha 通道，1024 那张除外。workflow 对两个方向都做了校验。
+- iOS 包里不能嵌进 macOS 的编译产物。基础配置 `bundle.resources` 里的 `icons/Assets.car` 是 macOS 资产目录（Platform `macosx`），iOS 构建会把它当资源注入 `gen/apple/assets/`，Xcode 又把该目录作为 folder reference 整体拷进 `.app`，结果 App Store Connect 以 ITMS-90562 拒绝（Invalid Bundle: nested bundle built for a different platform）。iOS 配置用 `"resources": []` 覆盖基础配置（JSON merge patch 里数组整体替换 map），workflow 也会逐个检查归档内 `Assets.car` 的平台，不是 ios 就直接失败。
 - Rust 入口函数需要 `#[cfg_attr(mobile, tauri::mobile_entry_point)]`。缺失时静态库不导出 `start_app` 符号，Tauri 会在归档前中止：does not include required runtime symbols。
 - workflow 用 `node <cli>/tauri.js` 而不是 `npx tauri` 调用 Tauri CLI。`npx` 会让 CLI 把 `npx tauri ios xcode-script` 写进 Xcode 的「Build Rust Code」脚本阶段，而该阶段的工作目录是 `src-tauri/gen/apple`（没有 package.json，也没有 node_modules），npx 在那里必然失败。改成 `node` 直调后，CLI 会写入 node 绝对路径加一段相对 `gen/apple` 的 CLI 路径，任何工作目录都能解析。
+
+`CFBundleVersion`（构建号）与 `CFBundleShortVersionString`（展示版本号）是两回事：前者由 `bundle.iOS.bundleVersion` 决定，后者取自 `version`。重发同一个版本号时必须抬高构建号，否则 App Store Connect 会拒绝重复的构建号。
 
 `Info.plist` 必须在生成的 `.xcarchive` 里校验，而不是只看仓库源文件 —— 否则缺失的权限声明会一路绿灯走到 TestFlight。workflow 会在导出前检查归档内的 `.app/Info.plist`。
 

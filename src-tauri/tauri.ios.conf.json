@@ -22,8 +22,10 @@
   "bundle": {
     "active": true,
     "iOS": {
-      "developmentTeam": "M3A6LK593A"
+      "developmentTeam": "M3A6LK593A",
+      "bundleVersion": "0.5.1"
     },
+    "resources": [],
     "icon": [
       "icons/ios/AppIcon-20x20@1x.png",
       "icons/ios/AppIcon-20x20@2x.png",

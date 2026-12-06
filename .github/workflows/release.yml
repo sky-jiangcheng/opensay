@@ -173,6 +173,10 @@ jobs:
       HAS_IOS_CERT: ${{ secrets.IOS_APPLE_CERTIFICATE != '' }}
       HAS_IOS_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE != '' }}
       HAS_ASC_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY != '' }}
+      # iOS 构建号（CFBundleVersion）。App Store Connect 要求同一展示版本号下
+      # 构建号必须严格递增，重复上传同一构建号会被拒；用 run 号 + 重跑次数
+      # 派生，保证每次 CI 上传的构建号都是新的，且随运行递增。
+      IOS_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -264,12 +268,19 @@ jobs:
           echo "PROFILE_NAME=$NAME" >> "$GITHUB_ENV"
           echo "Profile: $NAME ($UUID)"
 
+      - name: Prepare iOS build config
+        run: |
+          # 内联配置覆盖 bundle.iOS.bundleVersion（CFBundleVersion，构建号）。
+          # Tauri CLI 的配置合并语义是「后给的值覆盖先给的值」，内联 JSON 放在最后。
+          echo "IOS_BUILD_CONFIG={\"bundle\":{\"iOS\":{\"bundleVersion\":\"${IOS_BUILD_NUMBER}\"}}}" >> "$GITHUB_ENV"
+          echo "iOS 构建号: $IOS_BUILD_NUMBER"
+
       # 必须在 ios init 之后生成图标：init 会用模板默认图标填充 appiconset。
       - name: Initialize iOS project
         env:
           APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          "$NODE_BIN" "$TAURI_CLI_JS" ios init --ci --config src-tauri/tauri.ios.conf.json
+          "$NODE_BIN" "$TAURI_CLI_JS" ios init --ci --config src-tauri/tauri.ios.conf.json --config "$IOS_BUILD_CONFIG"
 
       # init 会用模板默认图标填充 appiconset，必须在 init 之后覆盖。
       # 仓库图标已就绪（1024 大图标无 alpha），此处只复制，不重新生成。
@@ -382,12 +393,13 @@ jobs:
           # 没有签名证书时跳过签名：xcodebuild 会因为「requires a development team」
           # 直接失败，而这个作业的设计意图是「证书 secrets 缺失时构建到 archive 为止，
           # 不上传」。签名齐全时按正常流程走。
-          SIGN_ARGS="--target aarch64 --config src-tauri/tauri.ios.conf.json --ci --archive-only"
+          # 用数组传参：内联 JSON 里带引号，字符串拼接会在变量展开时丢引号。
+          SIGN_ARGS=(--target aarch64 --config src-tauri/tauri.ios.conf.json --config "$IOS_BUILD_CONFIG" --ci --archive-only)
           if [ "$HAS_IOS_CERT" = "true" ] && [ "$HAS_IOS_PROFILE" = "true" ]; then
-            "$NODE_BIN" "$TAURI_CLI_JS" ios build $SIGN_ARGS
+            "$NODE_BIN" "$TAURI_CLI_JS" ios build "${SIGN_ARGS[@]}"
           else
             echo "未配置 iOS 签名 secrets，跳过代码签名，仅产出未签名归档"
-            "$NODE_BIN" "$TAURI_CLI_JS" ios build $SIGN_ARGS --no-sign
+            "$NODE_BIN" "$TAURI_CLI_JS" ios build "${SIGN_ARGS[@]}" --no-sign
           fi
           ARCHIVE=$(find src-tauri/gen/apple/build -name "*.xcarchive" -type d | head -1)
           if [ -z "$ARCHIVE" ]; then
@@ -400,6 +412,30 @@ jobs:
             echo "::error::归档产物缺少 NSMicrophoneUsageDescription，语音输入会崩，中止导出"
             exit 1
           fi
+
+      - name: Verify no foreign-platform assets in archive
+        run: |
+          # 防回归：iOS 包里如果嵌入了 macOS 编译产物（例如 src-tauri/icons/Assets.car
+          # 被当作资源注入），App Store Connect 会以 ITMS-90562 拒绝处理。
+          APP=$(find "$ARCHIVE/Products/Applications" -maxdepth 2 -name "*.app" -type d | head -1)
+          if [ -z "$APP" ]; then
+            echo "::error::归档中未找到 .app 产物"
+            exit 1
+          fi
+          FAIL=0
+          while IFS= read -r CAR; do
+            [ -n "$CAR" ] || continue
+            PLATFORM=$(xcrun assetutil --info "$CAR" 2>/dev/null | awk -F'"' '/"Platform"/{print $4; exit}')
+            echo "asset: ${CAR#$ARCHIVE/} platform=${PLATFORM:-unknown}"
+            if [ "$PLATFORM" != "ios" ]; then
+              echo "::error::归档内嵌了非 iOS 平台资产（${PLATFORM:-unknown}）：$CAR —— 上传会被 ITMS-90562 拒绝"
+              FAIL=1
+            fi
+          done < <(find "$APP" -name "Assets.car" -type f)
+          if [ "$FAIL" -ne 0 ]; then
+            exit 1
+          fi
+          echo "归档内资产平台校验通过"
 
       - name: Export IPA
         if: env.HAS_IOS_CERT == 'true' && env.HAS_IOS_PROFILE == 'true'

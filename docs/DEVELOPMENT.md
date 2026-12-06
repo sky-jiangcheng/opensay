@@ -232,12 +232,15 @@ openssl pkcs12 -export -legacy -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -mac
   -out certificate.p12 -inkey key.pem -in certificate.cer -passout pass:YOUR_PASSWORD
 ```
 
-Four gotchas from the field, all handled in the workflow:
+Five gotchas from the field, all handled in the workflow:
 
 - The large app icon (`AppIcon-512@2x.png`) must have no alpha channel or App Store rejects the binary (error 90717). It is stored flattened in `src-tauri/icons/ios/`; the workflow fails fast if it ever regains alpha.
 - Every *other* iOS icon must be RGBA, because Tauri's `generate_context!` macro validates the icon color type and panics on RGB: `icon .../AppIcon-20x20@1x.png is not RGBA`. The two rules are complementary — opaque content, alpha channel present, except for the 1024 icon. The workflow checks both directions.
+- No macOS build artifacts may end up inside the iOS bundle. `bundle.resources` in the base config carries `icons/Assets.car`, a macOS asset catalog (Platform `macosx`); the iOS build injects it into `gen/apple/assets/`, Xcode copies that directory into the `.app` as a folder reference, and App Store Connect rejects the binary with ITMS-90562 ("Invalid Bundle ... one of the nested bundles is built for a platform which is different from the main bundle platform"). The iOS config overrides it with `"resources": []` — in a JSON merge patch an array replaces the base map wholesale — and the workflow inspects the platform of every `Assets.car` inside the archive and fails on anything that is not ios.
 - The Rust entry point needs `#[cfg_attr(mobile, tauri::mobile_entry_point)]` on `run()`. Without it the static library exports no `start_app` symbol and Tauri aborts the archive with "does not include required runtime symbols".
 - The workflow invokes the Tauri CLI through `node <cli>/tauri.js` rather than `npx tauri`. `npx` makes the CLI bake `npx tauri ios xcode-script` into Xcode's "Build Rust Code" phase, whose working directory is `src-tauri/gen/apple` — no `package.json`, no `node_modules`, so `npx` always fails there. Calling `node` directly makes the CLI embed an absolute node path plus a CLI path relative to `gen/apple`, which resolves from any working directory.
+
+`CFBundleVersion` (the build number) and `CFBundleShortVersionString` (the marketing version) are different things: the first comes from `bundle.iOS.bundleVersion`, the second from `version`. Re-shipping the same marketing version requires a higher build number, otherwise App Store Connect rejects the duplicate build number.
 
 `Info.plist` must be verified inside the generated `.xcarchive`, not only the repo source — otherwise a missing permission slips through to TestFlight. The workflow checks the archived `.app/Info.plist` before export.
 
