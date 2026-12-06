@@ -53,7 +53,7 @@ function main() {
 import sys
 from PIL import Image, ImageDraw
 
-master, masked, opaque = sys.argv[1], sys.argv[2], sys.argv[3]
+master, masked, opaque, opaque_rgba = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 src = Image.open(master).convert('RGBA')
 size = src.size[0]
 scale = 4
@@ -68,10 +68,18 @@ masked_im.save(masked)
 opaque_im = Image.new('RGB', src.size, (255, 240, 212))
 opaque_im.paste(src.convert('RGB'), (0, 0))
 opaque_im.save(opaque)
+
+# 同样是满幅不透明画面，但带 alpha 通道（alpha 全 255）。
+# iOS 除 1024 上架图外都必须走这一版：Tauri 的 generate_context! 宏校验图标
+# 色彩类型，非 RGBA 会让 iOS 编译直接 panic（"icon ... is not RGBA"）。
+opaque_rgba_im = Image.new('RGBA', src.size, (255, 240, 212, 255))
+opaque_rgba_im.paste(src.convert('RGB'), (0, 0))
+opaque_rgba_im.save(opaque_rgba)
 `;
   const maskedPng = path.join(TMP, 'master-masked.png');
   const opaquePng = path.join(TMP, 'master-opaque.png');
-  py(variants, masterPng, maskedPng, opaquePng);
+  const opaqueRgbaPng = path.join(TMP, 'master-opaque-rgba.png');
+  py(variants, masterPng, maskedPng, opaquePng, opaqueRgbaPng);
 
   const resize = (from, to, size) =>
     execFileSync('sips', ['-z', String(size), String(size), from, '--out', to], { stdio: 'ignore' });
@@ -116,7 +124,10 @@ src.save(sys.argv[2], sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128),
   // macOS .icns is NOT produced here: the Dock/Finder icon comes from the layered
   // Icon Composer document, see scripts/build-appicon.mjs.
 
-  // iOS: opaque, no alpha (App Store rejects alpha)
+  // iOS: 满幅不透明画面。两条硬约束同时成立：
+  //   1) AppIcon-512@2x.png（1024 上架图）必须无 alpha —— App Store Connect 拒收带 alpha 的营销图；
+  //   2) 其余图标必须是 RGBA —— Tauri 的 generate_context! 宏校验色彩类型，
+  //      RGB 会让 iOS 编译 panic（"icon ... is not RGBA"），整条归档链路直接失败。
   const iosDir = path.join(ICONS, 'ios');
   const ios = [
     ['AppIcon-20x20@1x.png', 20],
@@ -139,7 +150,10 @@ src.save(sys.argv[2], sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128),
     ['AppIcon-512@2x.png', 1024],
   ];
   fs.mkdirSync(iosDir, { recursive: true });
-  for (const [name, size] of ios) resize(opaquePng, path.join(iosDir, name), size);
+  for (const [name, size] of ios) {
+    const from = name === 'AppIcon-512@2x.png' ? opaquePng : opaqueRgbaPng;
+    resize(from, path.join(iosDir, name), size);
+  }
 
   // Android mipmaps
   const android = path.join(ICONS, 'android');

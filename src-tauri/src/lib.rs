@@ -27,6 +27,9 @@ fn init_tracing() {
         .try_init();
 }
 
+// iOS/Android 通过 mobile_entry_point 宏导出 `start_app` 符号，
+// Tauri's iOS 打包在归档前会校验该符号是否存在，缺失则直接报错中断构建。
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_tracing();
     opensay_core::load_master_into_env();

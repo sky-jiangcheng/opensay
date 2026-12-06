@@ -277,11 +277,25 @@ jobs:
         run: |
           mkdir -p src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
           cp src-tauri/icons/ios/AppIcon-*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
+          # 两条互补的硬约束：
+          #   1024 上架图必须无 alpha —— App Store Connect 拒收带 alpha 的营销图；
+          #   其余 iOS 图标必须有 alpha —— Tauri 的 generate_context! 宏校验图标色彩类型，
+          #   RGB（无 alpha）会让 iOS 编译 panic（"icon ... is not RGBA"），整条归档链路失败。
           S=src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
           if [ -f "$S" ] && [ "$(sips -g hasAlpha "$S" | awk '/hasAlpha/{print $2}')" = "yes" ]; then
             echo "::error::AppIcon-512@2x.png 含 alpha 通道，App Store 会拒收；请重新生成无 alpha 版本"
             exit 1
           fi
+          for I in src-tauri/icons/ios/AppIcon-*.png; do
+            case "$I" in
+              *AppIcon-512@2x.png) continue ;;
+            esac
+            if [ "$(sips -g hasAlpha "$I" | awk '/hasAlpha/{print $2}')" != "yes" ]; then
+              echo "::error::$I 缺少 alpha 通道：Tauri 的 generate_context! 要求 iOS 图标为 RGBA，否则 iOS 编译会 panic"
+              exit 1
+            fi
+          done
+          echo "iOS 图标 alpha 校验通过"
 
       # 校验归档产物（而非仓库源文件）里的麦克风权限声明，避免假绿灯到 TestFlight。
       - name: Verify microphone permission in source plist
