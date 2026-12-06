@@ -194,8 +194,24 @@ jobs:
       - name: Build frontend
         run: npm --prefix frontend run build
 
+      # 必须用 node 直接调用 CLI 入口脚本，不能用 `npx tauri`。
+      # 原因：`npx` 会让 CLI 把 `npx tauri ios xcode-script` 写进 Xcode 的
+      # "Build Rust Code" 脚本阶段，而该阶段的工作目录是 src-tauri/gen/apple
+      # （既无 package.json 也无 node_modules），npx 必然解析失败 →
+      # "Could not read package.json" → ARCHIVE FAILED。
+      # 直接 `node <tauri.js>` 调用时 CLI 会走 node_script_command 分支，
+      # 把 node 与入口脚本的绝对路径写进脚本阶段，任何工作目录都能跑。
       - name: Install Tauri CLI
-        run: npm install --global @tauri-apps/cli@^2
+        run: |
+          npm install --global @tauri-apps/cli@^2
+          TAURI_CLI_JS="$(npm root -g)/@tauri-apps/cli/tauri.js"
+          if [ ! -f "$TAURI_CLI_JS" ]; then
+            echo "::error::未找到 Tauri CLI 入口脚本: $TAURI_CLI_JS"
+            exit 1
+          fi
+          echo "TAURI_CLI_JS=$TAURI_CLI_JS" >> "$GITHUB_ENV"
+          echo "NODE_BIN=$(command -v node)" >> "$GITHUB_ENV"
+          echo "Tauri CLI entry: $TAURI_CLI_JS (node: $(command -v node))"
 
       # 证书 + keychain：hush-json 验证过的路径，build.keychain 与 login.keychain
       # 双导入，避免 Xcode 只搜 login 导致 codesign 找不到 identity。
@@ -216,7 +232,14 @@ jobs:
           security import certificate.p12 -k login.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security 2>/dev/null || true
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$APPLE_KEYCHAIN_PASSWORD" login.keychain 2>/dev/null || true
           security list-keychains -d user -s build.keychain login.keychain
-          SIGNING_ID=$(security find-identity -v -p codesigning | grep -o '"[^"]*"' | head -1 | tr -d '"')
+          SIGNING_ID=$(security find-identity -v -p codesigning | grep "Apple Distribution" | grep -o '"[^"]*"' | head -1 | tr -d '"')
+          if [ -z "$SIGNING_ID" ]; then
+            SIGNING_ID=$(security find-identity -v -p codesigning | grep -o '"[^"]*"' | head -1 | tr -d '"')
+          fi
+          if [ -z "$SIGNING_ID" ]; then
+            echo "::error::钥匙串里没有可用的签名身份"
+            exit 1
+          fi
           echo "APPLE_SIGNING_IDENTITY=$SIGNING_ID" >> "$GITHUB_ENV"
           echo "Detected signing identity: $SIGNING_ID"
 
@@ -227,8 +250,15 @@ jobs:
         run: |
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
           echo "$IOS_PROVISIONING_PROFILE" | base64 --decode > ios-profile.mobileprovision
-          UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" /dev/stdin 2>/dev/null <<< $(security cms -D -i ios-profile.mobileprovision))
-          NAME=$(/usr/libexec/PlistBuddy -c "Print Name" /dev/stdin 2>/dev/null <<< $(security cms -D -i ios-profile.mobileprovision))
+          # mobileprovision 是 CMS 签名包，先解出 plist 再取字段；
+          # 直接喂给 PlistBuddy 的写法在 CI 上会静默取空值。
+          security cms -D -i ios-profile.mobileprovision > ios-profile.plist
+          UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" ios-profile.plist)
+          NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" ios-profile.plist)
+          if [ -z "$UUID" ] || [ -z "$NAME" ]; then
+            echo "::error::描述文件解析失败，UUID='$UUID' Name='$NAME'"
+            exit 1
+          fi
           cp ios-profile.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/${UUID}.mobileprovision
           echo "PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
           echo "PROFILE_NAME=$NAME" >> "$GITHUB_ENV"
@@ -236,7 +266,10 @@ jobs:
 
       # 必须在 ios init 之后生成图标：init 会用模板默认图标填充 appiconset。
       - name: Initialize iOS project
-        run: npx tauri ios init --ci --config src-tauri/tauri.ios.conf.json
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          "$NODE_BIN" "$TAURI_CLI_JS" ios init --ci --config src-tauri/tauri.ios.conf.json
 
       # init 会用模板默认图标填充 appiconset，必须在 init 之后覆盖。
       # 仓库图标已就绪（1024 大图标无 alpha），此处只复制，不重新生成。
@@ -267,6 +300,7 @@ jobs:
         if: env.HAS_IOS_CERT == 'true'
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ env.APPLE_SIGNING_IDENTITY }}
         run: |
           PBXPROJ=$(find src-tauri/gen/apple -maxdepth 2 -name project.pbxproj | head -1)
           if [ -z "$PBXPROJ" ]; then
@@ -280,6 +314,10 @@ jobs:
           team = os.environ.get("APPLE_TEAM_ID", "")
           profile_name = os.environ.get("PROFILE_NAME", "")
           profile_uuid = os.environ.get("PROFILE_UUID", "")
+          # 证书显示名用 security 实际探测到的完整身份（形如
+          # "Apple Distribution: Cheng Jiang (M3A6LK593A)"），
+          # 旧的 "iPhone Distribution" 对新式 Apple Distribution 证书不再匹配。
+          identity = os.environ.get("APPLE_SIGNING_IDENTITY", "") or "Apple Distribution"
           with open(path) as f:
               content = f.read()
 
@@ -294,7 +332,7 @@ jobs:
           settings = {
               "DEVELOPMENT_TEAM": f'"{team}"',
               "CODE_SIGN_STYLE": "Manual",
-              "CODE_SIGN_IDENTITY": '"iPhone Distribution"',
+              "CODE_SIGN_IDENTITY": f'"{identity}"',
               "IPHONEOS_DEPLOYMENT_TARGET": '"15.0"',
           }
           if profile_name:
@@ -324,16 +362,18 @@ jobs:
           PYEOF
 
       - name: Build iOS archive
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           # 没有签名证书时跳过签名：xcodebuild 会因为「requires a development team」
           # 直接失败，而这个作业的设计意图是「证书 secrets 缺失时构建到 archive 为止，
           # 不上传」。签名齐全时按正常流程走。
           SIGN_ARGS="--target aarch64 --config src-tauri/tauri.ios.conf.json --ci --archive-only"
           if [ "$HAS_IOS_CERT" = "true" ] && [ "$HAS_IOS_PROFILE" = "true" ]; then
-            npx tauri ios build $SIGN_ARGS
+            "$NODE_BIN" "$TAURI_CLI_JS" ios build $SIGN_ARGS
           else
             echo "未配置 iOS 签名 secrets，跳过代码签名，仅产出未签名归档"
-            npx tauri ios build $SIGN_ARGS --no-sign
+            "$NODE_BIN" "$TAURI_CLI_JS" ios build $SIGN_ARGS --no-sign
           fi
           ARCHIVE=$(find src-tauri/gen/apple/build -name "*.xcarchive" -type d | head -1)
           if [ -z "$ARCHIVE" ]; then
@@ -351,15 +391,18 @@ jobs:
         if: env.HAS_IOS_CERT == 'true' && env.HAS_IOS_PROFILE == 'true'
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ env.APPLE_SIGNING_IDENTITY }}
         run: |
           mkdir -p src-tauri/gen/apple/export
+          # method 用新式的 app-store-connect；signingCertificate 用证书的真实身份名。
+          SIGNING_CERT="${APPLE_SIGNING_IDENTITY:-Apple Distribution}"
           cat > src-tauri/gen/apple/export/exportOptions.plist << PLISTEOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
               <key>method</key>
-              <string>app-store</string>
+              <string>app-store-connect</string>
               <key>teamID</key>
               <string>${APPLE_TEAM_ID}</string>
               <key>provisioningProfiles</key>
@@ -370,7 +413,7 @@ jobs:
               <key>signingStyle</key>
               <string>manual</string>
               <key>signingCertificate</key>
-              <string>iPhone Distribution</string>
+              <string>${SIGNING_CERT}</string>
           </dict>
           </plist>
           PLISTEOF

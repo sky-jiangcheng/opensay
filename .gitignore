@@ -10,6 +10,10 @@ npm-debug.log*
 # Local install / build staging
 .target-install/
 
+# Tauri 生成的 iOS Xcode 工程：CI 每次 ios init 重新生成并按环境改签名，
+# 不入库（gen/schemas 下的 ACL schema 是构建产物模板，仍需跟踪）
+src-tauri/gen/apple/
+
 # Secrets and local config
 *.key
 .env
