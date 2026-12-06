@@ -1,0 +1,107 @@
+/**
+ * 共享可变状态容器。
+ *
+ * 各视图模块从这里读写状态；不再散落成 module-level let，也不再各自复制一份。
+ */
+import type { BrowserAsr } from '../asr/browser';
+import type { Recorder } from '../asr/recorder';
+import type { MicState, Mode, Theme } from '../lib/types';
+import type { Config } from '../types/config';
+import type {
+  ChatMessage,
+  LanStatus,
+  MachineSnapshot,
+  Session,
+  SessionFilter,
+  SessionSort,
+} from '../types/desktop';
+
+export interface StoreState {
+  /** 后端共享配置。 */
+  config: Config | null;
+  /** 会话列表（后端已按置顶 + 排序返回）。 */
+  sessions: Session[];
+  /** 当前会话。 */
+  session: Session | null;
+  /** 当前练习状态机快照。 */
+  snapshot: MachineSnapshot | null;
+  /** 是否有请求在处理中；为 true 时禁用发送。 */
+  busy: boolean;
+  /** 正在流式输出的气泡。 */
+  streamTarget: HTMLElement | null;
+  /** 输入区模式：陪练或自由对话。 */
+  mode: Mode;
+  /** 是否自动朗读老师反馈。 */
+  autoSpeak: boolean;
+  /** 侧栏是否收起。 */
+  collapsed: boolean;
+  /** 会话搜索防抖句柄。 */
+  searchTimer: number | undefined;
+  /** 会话排序方式。 */
+  sortMode: SessionSort;
+  /** 会话筛选条件。 */
+  sessionFilter: SessionFilter;
+  /** 会话列表加载上限。 */
+  sessionLimit: number;
+  /** 错题本加载上限。 */
+  mistakeLimit: number;
+  /** 主题选择。 */
+  theme: Theme;
+  /** 最近一次提交的回答行：评分失败重试时复用它，避免重复气泡。 */
+  lastAnswerRow: HTMLElement | null;
+  /** 对话上下文：陪练与自由模式共用，保证多轮连贯。 */
+  chatHistory: ChatMessage[];
+  /** 语音输入状态。 */
+  micState: MicState;
+  /** 浏览器语音识别实例。 */
+  browserAsr: BrowserAsr | null;
+  /** 录音实例（http / custom 引擎）。 */
+  recorder: Recorder | null;
+  /** 局域网只读服务状态。 */
+  lanStatus: LanStatus | null;
+}
+
+export const store: StoreState = {
+  config: null,
+  sessions: [],
+  session: null,
+  snapshot: null,
+  busy: false,
+  streamTarget: null,
+  mode: 'coach',
+  autoSpeak: false,
+  collapsed: false,
+  searchTimer: undefined,
+  sortMode: 'recent',
+  sessionFilter: 'all',
+  sessionLimit: 50,
+  mistakeLimit: 30,
+  theme: 'system',
+  lastAnswerRow: null,
+  chatHistory: [],
+  micState: 'idle',
+  browserAsr: null,
+  recorder: null,
+  lanStatus: null,
+};
+
+export interface Thresholds {
+  confirm: number;
+  auto: number;
+  max: number;
+}
+
+/**
+ * 读取判定阈值。
+ *
+ * 兜底值与 Rust `core/src/config.rs` 的 `Thresholds::default()` 对齐（85 / 90 / 3），
+ * 改动需同步。判定本身仍由后端给出，这里只用于展示。
+ */
+export function thresholds(config: Config | null): Thresholds {
+  const t = config?.correction?.thresholds;
+  return {
+    confirm: t?.confirm_score ?? 85,
+    auto: t?.auto_pass_score ?? 90,
+    max: t?.max_attempts ?? 3,
+  };
+}

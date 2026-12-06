@@ -2,6 +2,12 @@
 
 export type PracticeState = 'idle' | 'awaiting_score' | 'needs_correction' | 'turn_complete';
 
+/** 练习状态机的动作，镜像 core/src/state.rs 的 `PracticeAction`。 */
+export type PracticeAction = 'submit_answer' | 'apply_score' | 'next_turn' | 'reset';
+
+/** 打分判定，镜像 core/src/scoring.rs 的 `Verdict`。判定由后端给出，前端不重算。 */
+export type Verdict = 'needs_correction' | 'confirmed' | 'auto_passed';
+
 export interface DimensionScore {
   name: string;
   score: number;
@@ -15,6 +21,18 @@ export interface ScoreReport {
   comments: string[];
 }
 
+/** 一次状态转移的记录，镜像 core/src/state.rs 的 `Transition`。 */
+export interface Transition {
+  seq: number;
+  from: PracticeState;
+  action: PracticeAction;
+  to: PracticeState;
+  attempts: number;
+  total?: number | null;
+  verdict?: Verdict | null;
+  note: string;
+}
+
 export interface MachineSnapshot {
   state: PracticeState;
   round: number;
@@ -24,15 +42,7 @@ export interface MachineSnapshot {
   max_attempts: number;
   attempts_remaining: number;
   last_report: ScoreReport | null;
-  history: Array<{
-    seq: number;
-    action: string;
-    to: PracticeState;
-    attempts: number;
-    total?: number | null;
-    verdict?: string | null;
-    note: string;
-  }>;
+  history: Transition[];
 }
 
 export interface Session {
@@ -72,7 +82,8 @@ export interface ScoreRecord {
   turn_id: string;
   attempt: number;
   total: number;
-  verdict: string;
+  /** 后端落库的权威判定。 */
+  verdict: Verdict;
   dimensions: DimensionScore[];
   model_id: string;
   created_at: number;

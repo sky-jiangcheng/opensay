@@ -189,12 +189,6 @@ button {
   display: block;
 }
 
-.brand-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
 .brand-copy {
   min-width: 0;
   display: flex;
