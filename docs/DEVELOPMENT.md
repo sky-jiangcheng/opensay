@@ -96,6 +96,18 @@ npm --prefix frontend run check   # tsc --noEmit
 npm --prefix frontend run build   # vite build
 ```
 
+**The lock file must be generated with npm 10** (the version bundled with the
+Node 20 image CI uses). npm 11 writes the other-platform esbuild optional
+dependencies as `"extraneous": true`; npm 10 then treats them as regular
+dependencies and fails `npm ci` with `EBADPLATFORM`:
+
+```bash
+cd frontend && npx --yes npm@10 install --package-lock-only
+```
+
+After changing dependencies, regenerate `frontend/package-lock.json` — otherwise
+both CI and the release workflow fail at "Install frontend dependencies".
+
 ---
 
 ## 4. Test Matrix

@@ -96,6 +96,17 @@ npm --prefix frontend run check   # tsc --noEmit
 npm --prefix frontend run build   # vite build
 ```
 
+**lock 文件必须用 npm 10 生成**（CI 的 Node 20 自带版本）。npm 11 会把其他平台的
+esbuild 可选依赖写成 `"extraneous": true`，npm 10 读到这种条目会当普通依赖安装，
+直接在 `npm ci` 阶段报 `EBADPLATFORM`：
+
+```bash
+npx --yes npm@10 install --package-lock-only   # 在 frontend/ 下执行
+```
+
+改依赖后别忘了同步更新 `frontend/package-lock.json`，否则 CI 与发版作业都会挂在
+「Install frontend dependencies」这一步。
+
 ---
 
 ## 4. 测试矩阵
