@@ -1,0 +1,9 @@
+Premium 3D clay-render app icon mascot: a cheerful young girl character, stylized cartoon proportions with a large expressive head and very large eyes, framed as a head-and-shoulders bust portrait.
+
+Exact character design: warm deep cocoa-brown skin; glossy jet-black hair parted into two large round side buns (space-bun pigtails) at the upper left and upper right of her head, each bun bound with a bright red hair tie; straight blunt bangs cut flat across her forehead; huge round white eyes with big black pupils, dark lashes and glossy double catchlights; a wide joyful open laughing mouth showing a clean row of white upper teeth and a red tongue; both hands raised and pressed flat against her own cheeks with fingers spread; royal-blue t-shirt with a bright yellow lightning-bolt emblem on the chest.
+
+Render style: soft clay 3D character render, matte smooth surfaces, rounded organic volumes, gentle gradients and broad diffuse highlights, warm subsurface scattering in the skin, soft global illumination from the upper left with a warm fill light, delicate contact shadows, no harsh specular hotspots. Ultra fine detail: individually rendered hair strands, fine woven fabric weave on the t-shirt, a softly beveled yellow bolt emblem, subtle blush and a warm subsurface gradient on the cheeks and around the nose.
+
+Composition: she is framed inside a rounded-square app icon tile in warm cream #F3EDE1 with a subtle inner bevel rim, a soft vignette and a gentle top-light gradient; her head fills most of the tile with generous padding and is entirely inside the safe area, shoulders cropped by the bottom edge. Straight-on front-facing camera, orthographic feel, no perspective distortion, no tilt.
+
+One square image, hyper detailed, clean studio lighting, no text, no letters, no numbers, no watermark, no signature, no drop shadow outside the tile.

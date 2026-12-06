@@ -1,0 +1,154 @@
+/* 「开口家族」in-app 插画样式。
+   界面系统是暗色优先、暖纸感、低饱和、几乎无渐变；插画本身已经压低过饱和度，
+   这里只负责尺寸、留白和与主题的融合，不给插画加高光或投影。 */
+
+/* 插画本体：透明底，永远用 contain，不裁切角色。
+   默认撑满外层盒子：角色图都由外层容器定尺寸，图片本身不写死像素，
+   免得某处忘了传尺寸类就让 512px 的原图把卡片顶穿。
+   需要图片自己定尺寸时（头像、空状态、名牌）再叠加 *.png 尺寸类覆盖。 */
+.mascot-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* 侧边栏品牌位：阿叩头像。 */
+.brand-mark-img {
+  width: 34px;
+  height: 34px;
+}
+
+/* 每条教练消息旁的头像：鼓励型是阿叩，严谨型是格瑞。 */
+.avatar-coach-img {
+  width: 32px;
+  height: 32px;
+}
+
+/* 欢迎页主视觉：阿叩侧头倾听。 */
+.welcome-art {
+  width: 132px;
+  height: 132px;
+  margin: 0 auto 10px;
+}
+
+.welcome-mark {
+  width: 100%;
+  height: 100%;
+}
+
+/* 统一空状态：小卡陪你等。 */
+.mascot-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  color: var(--text-faint);
+}
+
+.mascot-empty-sm {
+  padding: 12px 10px 14px;
+}
+
+.mascot-empty-lg {
+  padding: 26px 16px 30px;
+}
+
+.mascot-empty-art {
+  width: 72px;
+  height: 72px;
+  opacity: 0.94;
+}
+
+.mascot-empty-lg .mascot-empty-art {
+  width: 118px;
+  height: 118px;
+}
+
+.mascot-empty-text {
+  margin: 0;
+  max-width: 32ch;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+/* 得分卡里的角色：达标是阿叩在欢呼，没达标是格瑞来批注。 */
+.score-mascot {
+  width: 68px;
+  height: 68px;
+  margin: 0 auto 2px;
+}
+
+.score-mascot-line {
+  margin: 0 0 10px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+/* 聆听态：噗噜在对话流里探头。 */
+.mascot-listen-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px 4px;
+}
+
+.mascot-listen-art {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  animation: mascot-listen-bob 1.6s ease-in-out infinite;
+}
+
+@keyframes mascot-listen-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot-listen-art {
+    animation: none;
+  }
+}
+
+/* 角色家族条：设置面板里的四位成员。 */
+.family-strip {
+  display: flex;
+  gap: 10px;
+  margin: 4px 0 10px;
+  padding: 14px 10px 12px;
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line-soft);
+}
+
+.family-member {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.family-member-art {
+  width: 56px;
+  height: 56px;
+}
+
+.family-member-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.family-member-role {
+  font-size: 11px;
+  color: var(--text-faint);
+  text-align: center;
+  line-height: 1.4;
+}

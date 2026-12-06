@@ -1,0 +1,400 @@
+diff --git a/brand/BRAND.md b/brand/BRAND.md
+index d2e04ea..54f5acf 100644
+--- a/brand/BRAND.md
++++ b/brand/BRAND.md
+@@ -52,6 +52,20 @@
+ 
+ 橙色对应"开口/行动"，青色对应"被听见/正反馈"，避免用红色做错误提示（红色=惩罚感，与鼓励型人格冲突），错误提示改用橙色系。
+ 
++### 5.1 人物色板
++
++图标与插画共用一套取色，全部取自品牌插画，不另行调色：
++
++| 角色 | 名称 | HEX | 用途 |
++|---|---|---|---|
++| 肤色 | 暖棕 | `#C98544` | 人物主色 |
++| 发色 | 近黑 | `#120A06` | 双马尾与刘海，与肤色形成最大对比 |
++| 发圈 | 发圈红 | `#E8322A` | 只用于发圈，是人物唯一的纯红 |
++| 上衣 | 上衣蓝 | `#0052B0` | 与米白底、肤色都拉得开 |
++| 闪电 | 闪电黄 | `#FFD43B` | 面积最小的高饱和色，作能量点 |
++
++> 发圈红是**人物资产色**，不参与 UI 状态语义；「不用红色做错误提示」的规则不变。
++
+ ## 6. 字体
+ 
+ - 中文：**PingFang SC**（macOS）/ 思源黑体（跨平台兜底）
+@@ -60,13 +74,29 @@
+ 
+ ## 7. 图标概念
+ 
+-**「气泡里的声波」**
++**「敢开口的小孩」**
++
++- 米白圆角底 + 双马尾小女孩头像：黑发双马尾、红发圈、大白眼、张口大笑、蓝衣黄闪电；
++- 三组识别特征按「多小还能认」排序：
++  1. **双马尾剪影**——16px 仍可辨，是图标唯一的轮廓记忆点；
++  2. **张口大笑**——品牌名「开口」的字面化，也是人物情绪的核心；
++  3. **蓝衣 + 黄闪电**——能量与突破，32px 以上才出现，小尺寸主动舍弃。
++- 只取头部特写：全人物（含双手托脸）在 16–24px 会糊成色块，不适合做图标；
++- 不用麦克风（太工具）、不用字母 O、不用抽象笑脸（太泛）。
++
++| 文件 | 用途 | 规格 |
++|---|---|---|
++| [`opensay-icon.svg`](opensay-icon.svg) | 主图标：应用图标、品牌板、README | 1024，圆角方底 |
++| [`opensay-icon-small.svg`](opensay-icon-small.svg) | 16–32px 优化：favicon、任务栏 | 去衣身、放大五官 |
++| [`opensay-icon-mono.svg`](opensay-icon-mono.svg) | 单色剪影：托盘、单色场景 | `currentColor`，深色底设 `color:#fff` |
++
++生成应用图标全套（PNG / icns / ico）：
+ 
+-- 圆角方形橙底，中央一个白色对话气泡；
+-- 气泡内嵌 4 根高低不一的珊瑚色声波柱，形成"正在说话"的节拍；
+-- 不用麦克风（太工具）、不用字母 O（Parlo 已占）、不用笑脸（太泛）。
++```bash
++npx @tauri-apps/cli icon brand/opensay-icon-1024.png
++```
+ 
+-设计资产见 [`opensay-icon.svg`](opensay-icon.svg)，品牌板见 [`brand-board.html`](brand-board.html)。
++旧版「气泡里的声波」已停用：`opensay-icon.svg` 已替换为新形象，橙色不再出现在图标中，只保留为 UI 强调色。
+ 
+ ## 8. 产品文案
+ 
+diff --git a/brand/opensay-icon-mono.svg b/brand/opensay-icon-mono.svg
+new file mode 100644
+index 0000000..e3a5f33
+--- /dev/null
++++ b/brand/opensay-icon-mono.svg
+@@ -0,0 +1,14 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024" role="img" aria-label="开口 OpenSay 单色标记">
++  <mask id="os-mono" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
++  <rect width="64" height="64" fill="#FFFFFF"/>
++  <ellipse cx="25.9" cy="27" rx="4.4" ry="5" fill="#000000"/>
++  <ellipse cx="38.1" cy="27" rx="4.4" ry="5" fill="#000000"/>
++  <path d="M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8C41.4 39.2 37.2 42.2 32 42.2C26.8 42.2 22.6 39.2 22.8 32.8Z" fill="#000000"/>
++  </mask>
++  <g mask="url(#os-mono)" fill="currentColor">
++  <ellipse cx="11.2" cy="23.6" rx="8.2" ry="10.8" transform="rotate(-18 11.2 23.6)"/>
++  <ellipse cx="52.8" cy="23.6" rx="8.2" ry="10.8" transform="rotate(18 52.8 23.6)"/>
++  <path d="M32 13.2C40.8 13.2 45.6 19.4 45.6 28.2C45.6 37 40.6 42.6 32 42.6C23.4 42.6 18.4 37 18.4 28.2C18.4 19.4 23.2 13.2 32 13.2Z"/>
++  <path d="M18.4 31.4C17.8 17.6 24 11.8 32 11.8C40 11.8 46.2 17.6 45.6 31.4C45.2 29.2 44.4 26.8 43.4 25.4C41 23.8 37.6 23.4 35.4 24.4C33.6 23 30.4 23 28.6 24.4C26.4 23.4 23 23.8 20.6 25.4C19.6 26.8 18.8 29.2 18.4 31.4Z"/>
++  </g>
++</svg>
+diff --git a/brand/opensay-icon-small.svg b/brand/opensay-icon-small.svg
+new file mode 100644
+index 0000000..f7e7e18
+--- /dev/null
++++ b/brand/opensay-icon-small.svg
+@@ -0,0 +1,27 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024" role="img" aria-label="开口 OpenSay">
++  <rect width="64" height="64" rx="14" fill="#F3EDE1"/>
++  <clipPath id="os-tile"><rect width="64" height="64" rx="14"/></clipPath>
++  <g clip-path="url(#os-tile)">
++  <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="#3B2A1E" stroke-opacity=".1"/>
++  <g>
++  <ellipse cx="11.2" cy="23.6" rx="8.2" ry="10.8" transform="rotate(-18 11.2 23.6)" fill="#120A06"/>
++  <ellipse cx="52.8" cy="23.6" rx="8.2" ry="10.8" transform="rotate(18 52.8 23.6)" fill="#120A06"/>
++  <path d="M32 13.2C40.8 13.2 45.6 19.4 45.6 28.2C45.6 37 40.6 42.6 32 42.6C23.4 42.6 18.4 37 18.4 28.2C18.4 19.4 23.2 13.2 32 13.2Z" fill="#C98544"/>
++  <path d="M18.4 31.4C17.8 17.6 24 11.8 32 11.8C40 11.8 46.2 17.6 45.6 31.4C45.2 29.2 44.4 26.8 43.4 25.4C41 23.8 37.6 23.4 35.4 24.4C33.6 23 30.4 23 28.6 24.4C26.4 23.4 23 23.8 20.6 25.4C19.6 26.8 18.8 29.2 18.4 31.4Z" fill="#120A06"/>
++  <circle cx="18.6" cy="23.2" r="3.5" fill="#E8322A"/>
++  <circle cx="45.4" cy="23.2" r="3.5" fill="#E8322A"/>
++  <ellipse cx="25.9" cy="27.0" rx="5.1" ry="5.6" fill="#FFFDF8"/>
++  <ellipse cx="38.1" cy="27.0" rx="5.1" ry="5.6" fill="#FFFDF8"/>
++  <circle cx="25.9" cy="27.3" r="3.15" fill="#120A06"/>
++  <circle cx="38.1" cy="27.3" r="3.15" fill="#120A06"/>
++  <circle cx="24.7" cy="26.0" r="1.15" fill="#FFFFFF"/>
++  <circle cx="36.9" cy="26.0" r="1.15" fill="#FFFFFF"/>
++  <path d="M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8C41.4 39.2 37.2 42.2 32 42.2C26.8 42.2 22.6 39.2 22.8 32.8Z" fill="#3A1C15"/>
++  <clipPath id="os-mouth"><path d="M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8C41.4 39.2 37.2 42.2 32 42.2C26.8 42.2 22.6 39.2 22.8 32.8Z"/></clipPath>
++  <g clip-path="url(#os-mouth)">
++  <path d="M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8L41 35.2C39.6 34.2 36 33.7 32 33.7C28 33.7 24.4 34.2 23 35.2Z" fill="#FFFDF8"/>
++  <ellipse cx="32" cy="41.8" rx="5.8" ry="2.5" fill="#D72624"/>
++  </g>
++  </g>
++  </g>
++</svg>
+diff --git a/brand/opensay-icon.svg b/brand/opensay-icon.svg
+index 50a72ff..5851dca 100644
+--- a/brand/opensay-icon.svg
++++ b/brand/opensay-icon.svg
+@@ -1,29 +1,31 @@
+-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="开口 OpenSay 图标">
+-  <defs>
+-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+-      <stop offset="0" stop-color="#FF8A6B"/>
+-      <stop offset="1" stop-color="#F2502F"/>
+-    </linearGradient>
+-    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1">
+-      <stop offset="0" stop-color="#FF6B4A"/>
+-      <stop offset="1" stop-color="#F2502F"/>
+-    </linearGradient>
+-  </defs>
+-
+-  <!-- 圆角方形底 -->
+-  <rect width="1024" height="1024" rx="230" fill="url(#bg)"/>
+-
+-  <!-- 对话气泡 + 尾巴 -->
+-  <g fill="#FFFFFF">
+-    <rect x="232" y="280" width="560" height="380" rx="108"/>
+-    <path d="M 366 596 L 512 596 L 344 800 Z"/>
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024" role="img" aria-label="开口 OpenSay">
++  <rect width="64" height="64" rx="14" fill="#F3EDE1"/>
++  <clipPath id="os-tile"><rect width="64" height="64" rx="14"/></clipPath>
++  <g clip-path="url(#os-tile)">
++  <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="#3B2A1E" stroke-opacity=".1"/>
++  <g>
++  <ellipse cx="11.2" cy="23.6" rx="8.2" ry="10.8" transform="rotate(-18 11.2 23.6)" fill="#120A06"/>
++  <ellipse cx="52.8" cy="23.6" rx="8.2" ry="10.8" transform="rotate(18 52.8 23.6)" fill="#120A06"/>
++  <path d="M11.6 64C11.6 55 16.4 50 23.8 48C26.2 47.4 28.8 47.2 32 47.2C35.2 47.2 37.8 47.4 40.2 48C47.6 50 52.4 55 52.4 64Z" fill="#0052B0"/>
++  <path d="M26.4 36.2H37.6V44.8A5.6 5.6 0 0 1 26.4 44.8Z" fill="#C98544"/>
++  <path d="M32 13.2C40.8 13.2 45.6 19.4 45.6 28.2C45.6 37 40.6 42.6 32 42.6C23.4 42.6 18.4 37 18.4 28.2C18.4 19.4 23.2 13.2 32 13.2Z" fill="#C98544"/>
++  <path d="M18.4 31.4C17.8 17.6 24 11.8 32 11.8C40 11.8 46.2 17.6 45.6 31.4C45.2 29.2 44.4 26.8 43.4 25.4C41 23.8 37.6 23.4 35.4 24.4C33.6 23 30.4 23 28.6 24.4C26.4 23.4 23 23.8 20.6 25.4C19.6 26.8 18.8 29.2 18.4 31.4Z" fill="#120A06"/>
++  <circle cx="18.6" cy="23.2" r="3.5" fill="#E8322A"/>
++  <circle cx="45.4" cy="23.2" r="3.5" fill="#E8322A"/>
++  <ellipse cx="25.9" cy="27.0" rx="4.4" ry="5.0" fill="#FFFDF8"/>
++  <ellipse cx="38.1" cy="27.0" rx="4.4" ry="5.0" fill="#FFFDF8"/>
++  <circle cx="25.9" cy="27.3" r="2.95" fill="#120A06"/>
++  <circle cx="38.1" cy="27.3" r="2.95" fill="#120A06"/>
++  <circle cx="24.7" cy="26.0" r="1.15" fill="#FFFFFF"/>
++  <circle cx="36.9" cy="26.0" r="1.15" fill="#FFFFFF"/>
++  <path d="M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8C41.4 39.2 37.2 42.2 32 42.2C26.8 42.2 22.6 39.2 22.8 32.8Z" fill="#3A1C15"/>
++  <clipPath id="os-mouth"><path d="M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8C41.4 39.2 37.2 42.2 32 42.2C26.8 42.2 22.6 39.2 22.8 32.8Z"/></clipPath>
++  <g clip-path="url(#os-mouth)">
++  <path d="M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8L41 35.2C39.6 34.2 36 33.7 32 33.7C28 33.7 24.4 34.2 23 35.2Z" fill="#FFFDF8"/>
++  <ellipse cx="32" cy="41.8" rx="5.8" ry="2.5" fill="#D72624"/>
+   </g>
+-
+-  <!-- 气泡内的声波柱 -->
+-  <g fill="url(#bar)">
+-    <rect x="370" y="410" width="44" height="120" rx="22"/>
+-    <rect x="450" y="370" width="44" height="200" rx="22"/>
+-    <rect x="530" y="340" width="44" height="260" rx="22"/>
+-    <rect x="610" y="390" width="44" height="160" rx="22"/>
++  <path d="M32.7 29.7c.6.2.9.7.8 1.2" fill="none" stroke="#AE6B30" stroke-width="1.1" stroke-linecap="round"/>
++  </g>
++  <path d="M33.8 51.6L27.6 58.2H31.4L29.8 63.2L36.6 56.2H32.4Z" fill="#FFD43B"/>
+   </g>
+ </svg>
+diff --git a/frontend/src/brand.ts b/frontend/src/brand.ts
+index e605884..133529d 100644
+--- a/frontend/src/brand.ts
++++ b/frontend/src/brand.ts
+@@ -1,104 +1,141 @@
+ /**
+- * OpenSay brand mark: an open mouth that is also a speech bubble.
++ * OpenSay brand mark: a kid with her mouth wide open, mid-sentence.
+  *
+- * The mouth has a small bubble tail on the lower lip, so it reads as
+- * "open your mouth and say it" — a talking mouth with a wink.
+- * The mark is fully self-contained (tile + mouth), so the same SVG is the
+- * single source of truth for the in-app logo and the exported app icons.
++ * The mark is a head-and-shoulders crop of the brand character: black twin
++ * ponytails with red ties, big eyes, and a wide open laugh that reads as
++ * "say it" at 16px. The blue tee and the yellow bolt are the energy cue and
++ * only survive at 32px and above — that is why the geometry keeps them in a
++ * separate band at the bottom instead of mixing them into the face.
+  *
+- * The lips are deliberately bold and plump — a full cupid's bow, a deep
+- * open cavity and a rounded speech-bubble tail — for a bold, exaggerated,
+- * American-style mark rather than a quiet, minimal one.
++ * Three identification features, ordered by how small they still work:
++ * 1. twin-ponytail silhouette (legible at 16px)
++ * 2. wide open mouth (the brand name, literally)
++ * 3. blue tee + yellow bolt (32px and up)
++ *
++ * Colours are sampled from the brand illustration so the mark and the artwork
++ * stay in one palette. Paths are duplicated on purpose: this file is the
++ * single source of truth for both the in-app logo and the app icons.
+  */
+ 
+-/** Tile background: warm ivory, deliberately flat (no glossy gradient). */
++/** Tile background: warm ivory, same as the rest of the brand surfaces. */
+ const TILE = '#F3EDE1';
+ const TILE_EDGE = '#3B2A1E';
+-/** Lips: bold clay-red, matching the UI accent. */
+-const LIP_TOP = '#E05A3C';
+-const LIP_BOTTOM = '#C2442A';
++const WHITE = '#FFFFFF';
++/** Character palette, sampled from the brand illustration. */
++const SKIN = '#C98544';
++const SKIN_DARK = '#AE6B30';
++const HAIR = '#120A06';
++const TIE = '#E8322A';
++const SHIRT = '#0052B0';
++const BOLT = '#FFD43B';
+ const CAVITY = '#3A1C15';
+ const TEETH = '#FFFDF8';
+-const TONGUE = '#EF8A6E';
++const TONGUE = '#D72624';
+ 
+-/**
+- * Vertical lift applied to the mouth inside the tile.
+- * The raw paths sit at y 25..56 (the bubble tail pulls the bbox down), which
+- * leaves the mark sitting low; lifting by 8.5 puts the optical mass slightly
+- * above the geometric centre, so the mark reads as centred.
+- */
+-const LIFT = -8.5;
++/** Face: round, slightly wider than tall; the chin sits at y=42.6. */
++const FACE =
++  'M32 13.2C40.8 13.2 45.6 19.4 45.6 28.2' +
++  'C45.6 37 40.6 42.6 32 42.6C23.4 42.6 18.4 37 18.4 28.2' +
++  'C18.4 19.4 23.2 13.2 32 13.2Z';
+ 
+-/**
+- * Outer lip silhouette: a plump upper lip with a pronounced cupid's bow,
+- * a full lower lip, and a rounded speech-bubble tail at the lower right.
+- */
+-const LIPS =
+-  'M11 32C15 26.5 20.5 23.2 25.5 25' +
+-  'C28.5 26.2 30.5 27.2 32 27.5C33.5 27.2 35.5 26.2 38.5 25' +
+-  'C43.5 23.2 49 26.5 53 32C53.3 36.8 53.3 40.8 52.5 44.5' +
+-  'C51.8 47.2 50.5 48.8 49 49.5C50 51 50.8 52.5 51 54' +
+-  'C51.1 55 50.7 55.8 49.7 55.8C48.7 55.8 48.3 55 48.2 54' +
+-  'C47.7 52.5 46.7 51 45.5 50C40 51.4 34 52.5 32 52.5' +
+-  'C30 52.5 24 51.4 20 50.2C16 49.2 12.5 46.5 11 43.5' +
+-  'C10.6 39.5 10.6 35.5 11 32Z';
++/** Bangs: a cap that also drops into sideburns; the lower edge is a shallow wave. */
++const BANGS =
++  'M18.4 31.4C17.8 17.6 24 11.8 32 11.8C40 11.8 46.2 17.6 45.6 31.4' +
++  'C45.2 29.2 44.4 26.8 43.4 25.4' +
++  'C41 23.8 37.6 23.4 35.4 24.4' +
++  'C33.6 23 30.4 23 28.6 24.4' +
++  'C26.4 23.4 23 23.8 20.6 25.4' +
++  'C19.6 26.8 18.8 29.2 18.4 31.4Z';
+ 
+-/** The dark mouth opening: a tall, sensuous cavity with a deep cupid's-bow dip. */
++/** Mouth: wide open, bottom edge stays inside the face. */
+ const MOUTH =
+-  'M15 30C19 28.5 23 28.2 26 31' +
+-  'C29 33.5 30.5 34.5 32 34.5C33.5 34.5 35 33.5 38 31' +
+-  'C41 28.2 45 28.5 49 30C49 42 46.5 48 32 50' +
+-  'C17.5 48 15 42 15 30Z';
++  'M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8' +
++  'C41.4 39.2 37.2 42.2 32 42.2C26.8 42.2 22.6 39.2 22.8 32.8Z';
++
++/** Upper teeth: a thin arc, slightly lower in the middle. */
++const TEETH_PATH =
++  'M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8L41 35.2' +
++  'C39.6 34.2 36 33.7 32 33.7C28 33.7 24.4 34.2 23 35.2Z';
++
++/** Neck: trapezoid with a rounded base, tucked into the collar. */
++const NECK = 'M26.4 36.2H37.6V44.8A5.6 5.6 0 0 1 26.4 44.8Z';
++
++/** Shoulders: a soft trapezoid, clipped by the tile radius. */
++const SHIRT_PATH =
++  'M11.6 64C11.6 55 16.4 50 23.8 48C26.2 47.4 28.8 47.2 32 47.2' +
++  'C35.2 47.2 37.8 47.4 40.2 48C47.6 50 52.4 55 52.4 64Z';
++
++const BOLT_PATH = 'M33.8 51.6L27.6 58.2H31.4L29.8 63.2L36.6 56.2H32.4Z';
+ 
+ /** Standalone SVG (with xmlns) used to rasterize the app icons. */
+-export const BRAND_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024">
+-  <defs>
+-    <linearGradient id="os-lip" x1="0" y1="0" x2="0" y2="1">
+-      <stop offset="0" stop-color="${LIP_TOP}"/>
+-      <stop offset="1" stop-color="${LIP_BOTTOM}"/>
+-    </linearGradient>
+-    <clipPath id="os-mouth"><path d="${MOUTH}"/></clipPath>
+-  </defs>
++export const BRAND_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024" role="img" aria-label="开口 OpenSay">
+   <rect width="64" height="64" rx="14" fill="${TILE}"/>
++  <clipPath id="os-tile"><rect width="64" height="64" rx="14"/></clipPath>
++  <g clip-path="url(#os-tile)">
+   <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="${TILE_EDGE}" stroke-opacity=".1"/>
+-  <g transform="translate(0 ${LIFT})">
+-    <path d="${LIPS}" fill="url(#os-lip)"/>
+-    <path d="${MOUTH}" fill="${CAVITY}"/>
+-    <g clip-path="url(#os-mouth)">
+-      <rect x="18" y="31" width="28" height="4.5" rx="2.2" fill="${TEETH}"/>
+-      <path d="M25 32v3M32 31.6v3.4M39 32v3" stroke="${CAVITY}" stroke-opacity=".2" stroke-width="1" stroke-linecap="round"/>
+-      <ellipse cx="32" cy="43.5" rx="11" ry="6" fill="${TONGUE}"/>
+-      <path d="M32 38.5v5" stroke="${CAVITY}" stroke-opacity=".18" stroke-width="1.1" stroke-linecap="round"/>
+-    </g>
+-    <path d="M16 27c5-2.2 10-3.4 16-3.4s11 1.2 16 3.4" fill="none" stroke="#FFF" stroke-opacity=".3" stroke-width="1.4" stroke-linecap="round"/>
++  <g>
++  <ellipse cx="11.2" cy="23.6" rx="8.2" ry="10.8" transform="rotate(-18 11.2 23.6)" fill="${HAIR}"/>
++  <ellipse cx="52.8" cy="23.6" rx="8.2" ry="10.8" transform="rotate(18 52.8 23.6)" fill="${HAIR}"/>
++  <path d="${SHIRT_PATH}" fill="${SHIRT}"/>
++  <path d="${NECK}" fill="${SKIN}"/>
++  <path d="${FACE}" fill="${SKIN}"/>
++  <path d="${BANGS}" fill="${HAIR}"/>
++  <circle cx="18.6" cy="23.2" r="3.5" fill="${TIE}"/>
++  <circle cx="45.4" cy="23.2" r="3.5" fill="${TIE}"/>
++  <ellipse cx="25.9" cy="27.0" rx="4.4" ry="5.0" fill="${TEETH}"/>
++  <ellipse cx="38.1" cy="27.0" rx="4.4" ry="5.0" fill="${TEETH}"/>
++  <circle cx="25.9" cy="27.3" r="2.95" fill="${HAIR}"/>
++  <circle cx="38.1" cy="27.3" r="2.95" fill="${HAIR}"/>
++  <circle cx="24.7" cy="26.0" r="1.15" fill="${WHITE}"/>
++  <circle cx="36.9" cy="26.0" r="1.15" fill="${WHITE}"/>
++  <path d="${MOUTH}" fill="${CAVITY}"/>
++  <clipPath id="os-mouth"><path d="${MOUTH}"/></clipPath>
++  <g clip-path="url(#os-mouth)">
++  <path d="${TEETH_PATH}" fill="${TEETH}"/>
++  <ellipse cx="32" cy="41.8" rx="5.8" ry="2.5" fill="#D72624"/>
++  </g>
++  <path d="M32.7 29.7c.6.2.9.7.8 1.2" fill="none" stroke="${SKIN_DARK}" stroke-width="1.1" stroke-linecap="round"/>
++  </g>
++  <path d="${BOLT_PATH}" fill="#FFD43B"/>
+   </g>
+ </svg>
+ `;
+ 
+-/** Inline mark for the UI. Gradient/clip ids are namespaced to stay unique. */
++
++/** Inline mark for the UI. Clip ids are namespaced so two marks can coexist. */
+ export function brandMark(className = ''): string {
+   const classes = ['brand-svg', className].filter(Boolean).join(' ');
+   const id = `os-${Math.random().toString(36).slice(2, 8)}`;
+-  return `<svg class="${classes}" viewBox="0 0 64 64" role="img" aria-label="OpenSay">
+-    <defs>
+-      <linearGradient id="${id}-lip" x1="0" y1="0" x2="0" y2="1">
+-        <stop offset="0" stop-color="${LIP_TOP}"/>
+-        <stop offset="1" stop-color="${LIP_BOTTOM}"/>
+-      </linearGradient>
+-      <clipPath id="${id}-mouth"><path d="${MOUTH}"/></clipPath>
+-    </defs>
+-    <rect width="64" height="64" rx="14" fill="${TILE}"/>
+-    <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="${TILE_EDGE}" stroke-opacity=".1"/>
+-    <g transform="translate(0 ${LIFT})">
+-      <path d="${LIPS}" fill="url(#${id}-lip)"/>
+-      <path d="${MOUTH}" fill="${CAVITY}"/>
+-      <g clip-path="url(#${id}-mouth)">
+-        <rect x="18" y="31" width="28" height="4.5" rx="2.2" fill="${TEETH}"/>
+-        <path d="M25 32v3M32 31.6v3.4M39 32v3" stroke="${CAVITY}" stroke-opacity=".2" stroke-width="1" stroke-linecap="round"/>
+-        <ellipse cx="32" cy="43.5" rx="11" ry="6" fill="${TONGUE}"/>
+-        <path d="M32 38.5v5" stroke="${CAVITY}" stroke-opacity=".18" stroke-width="1.1" stroke-linecap="round"/>
+-      </g>
+-      <path d="M16 27c5-2.2 10-3.4 16-3.4s11 1.2 16 3.4" fill="none" stroke="#FFF" stroke-opacity=".3" stroke-width="1.4" stroke-linecap="round"/>
+-    </g>
+-  </svg>`;
++  return `<svg class="${classes}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="开口 OpenSay">
++  <rect width="64" height="64" rx="14" fill="${TILE}"/>
++  <clipPath id="${id}-tile"><rect width="64" height="64" rx="14"/></clipPath>
++  <g clip-path="url(#${id}-tile)">
++  <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="${TILE_EDGE}" stroke-opacity=".1"/>
++  <g>
++  <ellipse cx="11.2" cy="23.6" rx="8.2" ry="10.8" transform="rotate(-18 11.2 23.6)" fill="${HAIR}"/>
++  <ellipse cx="52.8" cy="23.6" rx="8.2" ry="10.8" transform="rotate(18 52.8 23.6)" fill="${HAIR}"/>
++  <path d="${SHIRT_PATH}" fill="${SHIRT}"/>
++  <path d="${NECK}" fill="${SKIN}"/>
++  <path d="${FACE}" fill="${SKIN}"/>
++  <path d="${BANGS}" fill="${HAIR}"/>
++  <circle cx="18.6" cy="23.2" r="3.5" fill="${TIE}"/>
++  <circle cx="45.4" cy="23.2" r="3.5" fill="${TIE}"/>
++  <ellipse cx="25.9" cy="27.0" rx="4.4" ry="5.0" fill="${TEETH}"/>
++  <ellipse cx="38.1" cy="27.0" rx="4.4" ry="5.0" fill="${TEETH}"/>
++  <circle cx="25.9" cy="27.3" r="2.95" fill="${HAIR}"/>
++  <circle cx="38.1" cy="27.3" r="2.95" fill="${HAIR}"/>
++  <circle cx="24.7" cy="26.0" r="1.15" fill="${WHITE}"/>
++  <circle cx="36.9" cy="26.0" r="1.15" fill="${WHITE}"/>
++  <path d="${MOUTH}" fill="${CAVITY}"/>
++  <clipPath id="${id}-mouth"><path d="${MOUTH}"/></clipPath>
++  <g clip-path="url(#${id}-mouth)">
++  <path d="${TEETH_PATH}" fill="${TEETH}"/>
++  <ellipse cx="32" cy="41.8" rx="5.8" ry="2.5" fill="#D72624"/>
++  </g>
++  <path d="M32.7 29.7c.6.2.9.7.8 1.2" fill="none" stroke="${SKIN_DARK}" stroke-width="1.1" stroke-linecap="round"/>
++  </g>
++  <path d="${BOLT_PATH}" fill="#FFD43B"/>
++  </g>
++</svg>
++`;
+ }

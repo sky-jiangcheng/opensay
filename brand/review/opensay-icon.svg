@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="1024" height="1024" role="img" aria-label="开口 OpenSay">
+  <rect width="64" height="64" rx="14" fill="#F3EDE1"/>
+  <clipPath id="os-tile"><rect width="64" height="64" rx="14"/></clipPath>
+  <g clip-path="url(#os-tile)">
+  <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="#3B2A1E" stroke-opacity=".1"/>
+  <g>
+  <ellipse cx="11.2" cy="23.6" rx="8.2" ry="10.8" transform="rotate(-18 11.2 23.6)" fill="#120A06"/>
+  <ellipse cx="52.8" cy="23.6" rx="8.2" ry="10.8" transform="rotate(18 52.8 23.6)" fill="#120A06"/>
+  <path d="M11.6 64C11.6 55 16.4 50 23.8 48C26.2 47.4 28.8 47.2 32 47.2C35.2 47.2 37.8 47.4 40.2 48C47.6 50 52.4 55 52.4 64Z" fill="#0052B0"/>
+  <path d="M26.4 36.2H37.6V44.8A5.6 5.6 0 0 1 26.4 44.8Z" fill="#C98544"/>
+  <path d="M32 13.2C40.8 13.2 45.6 19.4 45.6 28.2C45.6 37 40.6 42.6 32 42.6C23.4 42.6 18.4 37 18.4 28.2C18.4 19.4 23.2 13.2 32 13.2Z" fill="#C98544"/>
+  <path d="M18.4 31.4C17.8 17.6 24 11.8 32 11.8C40 11.8 46.2 17.6 45.6 31.4C45.2 29.2 44.4 26.8 43.4 25.4C41 23.8 37.6 23.4 35.4 24.4C33.6 23 30.4 23 28.6 24.4C26.4 23.4 23 23.8 20.6 25.4C19.6 26.8 18.8 29.2 18.4 31.4Z" fill="#120A06"/>
+  <circle cx="18.6" cy="23.2" r="3.5" fill="#E8322A"/>
+  <circle cx="45.4" cy="23.2" r="3.5" fill="#E8322A"/>
+  <ellipse cx="25.9" cy="27.0" rx="4.4" ry="5.0" fill="#FFFDF8"/>
+  <ellipse cx="38.1" cy="27.0" rx="4.4" ry="5.0" fill="#FFFDF8"/>
+  <circle cx="25.9" cy="27.3" r="2.95" fill="#120A06"/>
+  <circle cx="38.1" cy="27.3" r="2.95" fill="#120A06"/>
+  <circle cx="24.7" cy="26.0" r="1.15" fill="#FFFFFF"/>
+  <circle cx="36.9" cy="26.0" r="1.15" fill="#FFFFFF"/>
+  <path d="M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8C41.4 39.2 37.2 42.2 32 42.2C26.8 42.2 22.6 39.2 22.8 32.8Z" fill="#3A1C15"/>
+  <clipPath id="os-mouth"><path d="M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8C41.4 39.2 37.2 42.2 32 42.2C26.8 42.2 22.6 39.2 22.8 32.8Z"/></clipPath>
+  <g clip-path="url(#os-mouth)">
+  <path d="M22.8 32.8C26.6 31.2 37.4 31.2 41.2 32.8L41 35.2C39.6 34.2 36 33.7 32 33.7C28 33.7 24.4 34.2 23 35.2Z" fill="#FFFDF8"/>
+  <ellipse cx="32" cy="41.8" rx="5.8" ry="2.5" fill="#D72624"/>
+  </g>
+  <path d="M32.7 29.7c.6.2.9.7.8 1.2" fill="none" stroke="#AE6B30" stroke-width="1.1" stroke-linecap="round"/>
+  </g>
+  <path d="M33.8 51.6L27.6 58.2H31.4L29.8 63.2L36.6 56.2H32.4Z" fill="#FFD43B"/>
+  </g>
+</svg>

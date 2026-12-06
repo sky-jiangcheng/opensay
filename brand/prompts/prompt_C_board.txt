@@ -1,0 +1,11 @@
+A clean brand identity presentation board for a 3D clay-style mascot app icon, laid out like a designer handoff sheet on a flat warm off-white #F6F4F1 background, with generous margins and thin hairline dividers between panels.
+
+Every panel shows the SAME character, rendered identically: a cheerful young girl mascot with warm deep cocoa-brown skin; glossy jet-black hair in two large round side buns (space-bun pigtails) at the upper left and upper right of her head, each bound with a bright red hair tie; straight blunt bangs cut flat across her forehead; huge round white eyes with big black pupils, dark lashes and glossy double catchlights; a wide joyful open laughing mouth showing a row of white upper teeth and a red tongue; both hands raised and pressed flat against her own cheeks with fingers spread; royal-blue t-shirt with a bright yellow lightning-bolt emblem on the chest. Soft clay 3D render: matte smooth surfaces, rounded organic volumes, broad diffuse highlights, warm subsurface scattering, individually rendered hair strands, soft blush, fine woven fabric texture on the shirt, softly beveled yellow bolt emblem. Consistent studio lighting and identical color across every panel.
+
+Panel layout:
+1. Large hero panel on the left half: the character as a head-and-shoulders bust inside a rounded-square cream #F3EDE1 app icon tile with a subtle inner bevel and soft vignette, filling most of the panel.
+2. Top right: a horizontal logo lockup — the character's head in three-quarter view on the left, and beside it the wordmark "OpenSay" set in a clean rounded geometric sans-serif in deep ink navy, with the smaller Chinese characters "开口" directly underneath, both correctly spelled and legible.
+3. Middle right: the full character in three-quarter view on the flat cream background with a soft grounding shadow, no tile.
+4. Bottom right: the rounded-square tile icon shown at four decreasing sizes on a light background to prove it stays readable when small, next to the same tile on a deep ink-navy background.
+
+Studio-quality presentation board, crisp, hyper detailed, no watermark, no signature.
