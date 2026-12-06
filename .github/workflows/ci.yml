@@ -28,6 +28,20 @@ jobs:
             . -> target
             src-tauri -> src-tauri/target
 
+      - name: 安装 Linux 构建依赖
+        run: |
+          # tauri / glib-sys 需要 webkit2gtk 等系统库；缺了会在 cargo build 阶段
+          # 以 "failed to run custom build command for `glib-sys`" 的形式失败。
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            xdg-utils \
+            libssl-dev \
+            pkg-config
+
       - name: 格式检查
         run: |
           cargo fmt --all -- --check
