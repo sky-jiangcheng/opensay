@@ -49,7 +49,7 @@
 
 | 入口 | 适合 | 能做什么 |
 | :--- | :--- | :--- |
-| **桌面 App** | 日常练习 | 对话 / 轨迹双视图、四维评分卡、会话搜索与置顶、错题本、自由对话、TTS 朗读、语音输入、局域网只读同步。 |
+| **桌面 App** | 日常练习 | 对话 / 轨迹 / 洞察三视图、四维评分卡、带分数的会话列表、搜索与置顶、错题 / 进步 / 评估、自由对话、TTS 朗读、语音输入、局域网只读同步。 |
 | **CLI** | 键盘流 / 远程环境 | 全屏 TUI 与轻量行模式，`/sessions` `/restore` `/review` `/trail` `/chat` 等会话命令，与桌面共用配置。 |
 | **评测 CLI** | 模型选型 / 回归 | 金标集回放、均分与方差报告、期望判定、CI 退出码。 |
 
@@ -117,7 +117,7 @@ flowchart LR
 | **练习闭环** | 话题 → 回答 → 打分 → 纠错 / 下一轮，状态机可恢复、可回放。 | ✅ |
 | **可解释评分** | 四维 rubric、权重、逐项评语、达标线；判定分为自动放行 / 达标确认 / 需要修改。 | ✅ |
 | **会话管理** | 搜索、筛选、排序、置顶、重命名、删除、Markdown / JSON 导出。 | ✅ |
-| **错题本** | 聚合低于达标线的轮次，一键回到原会话重练。 | ✅ |
+| **洞察** | 错题（有过低分的轮次，一键回到原会话）、长期进步（14 天趋势与维度均分）、水平评估（推荐角色与话题一键应用）。 | ✅ |
 | **自由对话** | 只聊天、不打分、不推进状态机，适合热身或即兴表达。 | ✅ |
 | **语音朗读（TTS）** | `browser` 零配置；`openai` / `azure` 走 `/audio/speech`。 | ✅（`edge` 待实现） |
 | **语音输入（ASR）** | `browser` 在 WebView 内识别；`http` 录音后调 `/audio/transcriptions`，文本回填输入框。 | ✅ |
@@ -168,7 +168,7 @@ opensay/
 | :--- | :--- |
 | [QUICKSTART.zh-CN.md](docs/QUICKSTART.zh-CN.md) | 安装、首次配置、桌面 / CLI 用法、常见问题 |
 | [CONFIGURATION.zh-CN.md](docs/CONFIGURATION.zh-CN.md) | 配置契约、供应商预设、双模型、密钥、TTS / ASR |
-| [FEATURES.zh-CN.md](docs/FEATURES.zh-CN.md) | 练习闭环、状态机、会话 / 错题本、语音、局域网、命令表 |
+| [FEATURES.zh-CN.md](docs/FEATURES.zh-CN.md) | 练习闭环、状态机、会话 / 洞察、语音、局域网、命令表 |
 | [DEVELOPMENT.zh-CN.md](docs/DEVELOPMENT.zh-CN.md) | 目录结构、测试矩阵、金标回归、发版流程 |
 | [ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md) | 分层、ADR、数据模型、Actor 并发、迁移记录 |
 | [PHASE0-MEASUREMENT.zh-CN.md](docs/PHASE0-MEASUREMENT.zh-CN.md) | 多模型打分稳定性实测方法与决策标准 |
@@ -211,6 +211,7 @@ npm --prefix frontend run build
 | Phase 4 | 主密钥入系统钥匙串 | ✅ |
 | Phase 5 | 陪练深化：升级表达、对话复盘、水平评估、两种模式、对方讲英语 + 小译讲中文 | ✅ |
 | Phase 6 | 前端测试运行器（vitest）与三端能力对齐门禁 | ✅ |
+| Phase 7 | 洞察视图（错题 / 进步 / 评估合一）、会话列表带分数、全界面巡检与 18 处交互修复 | ✅ |
 | 后续 | Edge TTS、iOS 客户端 | ⏳ |
 
 ---

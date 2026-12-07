@@ -82,19 +82,21 @@ Both are stored with the score, so **older records can still be copied**. The "c
 | Restore | Rebuild the state machine from the database and replay the conversation, scorecard, and trail |
 | Review | `analyze_session`: break a whole conversation down into highlights, problems (with better phrasings) and next steps |
 | Mode badge | Every session says whether it is practice or free chat; opening one switches the UI back to that mode |
+| Score | Every session carries its latest score (`last_score`); the list shows "score · partner · time" on a second line, and the CLI `/sessions` prints the same |
 
 The desktop app operates in the left sidebar; the CLI equivalents are `/sessions` `/pick` `/pin` `/rename` `/delete` `/export` `/restore`.
 
 ---
 
-## 4. Mistakes notebook
+## 4. Insights: mistakes / progress / assessment
 
-- Aggregates turns below the pass threshold; the default threshold is `confirm_score`;
-- Each entry shows the topic, turn, state, score, and latest verdict;
-- Clicking opens the original session to continue practicing from history;
-- The data source is the append-only `scores` table, so later retries never overwrite history.
+Three sub-tabs live together in the main-area **Insights** view (switched from the top bar; they no longer each occupy a modal):
 
-Commands: `list_mistakes` / `low_score_turns`; CLI: `/review`.
+- **Mistakes**: aggregates turns that had at least one attempt below the pass threshold (default `confirm_score`); each entry shows the topic, turn, attempt count and that turn's latest score; clicking opens the original session to keep practicing. The data source is the append-only `scores` table, so later retries never overwrite history.
+- **Progress**: sessions, scoring count, average, best and pass rate; a 14-day daily-average bar chart; per-dimension averages; recent hints from Yi (each can be pasted into the input). Supports "back up all sessions" and refresh.
+- **Assessment**: the level card, collapsed to one line by default, refreshable by hand (it also refreshes on an interval, and fails silently at startup); the recommended partner and topics apply with one click.
+
+Commands: `list_mistakes` / `low_score_turns` / `progress_overview` / `assess_level`; CLI: `/review`.
 
 ---
 
@@ -106,7 +108,7 @@ Commands: `list_mistakes` / `low_score_turns`; CLI: `/review`.
 | Level assessment | `assess_level` | Uses recent real answers and scores to judge the current level: band, score range, evidence, strengths / weaknesses, plus a recommended partner and topics |
 
 - The review entry lives in the session row menu ("review this conversation");
-- The assessment shows in the sidebar card, collapsed to one line, refreshable by hand (it also refreshes on an interval, and fails silently at startup);
+- The assessment lives under "Insights → Assessment", collapsed to one line, refreshable by hand (it also refreshes on an interval, and fails silently at startup);
 - Both are produced by the model; the backend only assembles the material and tolerates imperfect output;
 - Recommended partners are restricted to the ones that actually exist in the product (teacher / classmate / mum / dad / friend).
 
@@ -211,11 +213,13 @@ Logging uses `tracing`, controlled by `RUST_LOG`; the default is `opensay=info,w
 
 ## 11. Desktop interface
 
-- **Left sidebar**: brand and version, new conversation (⌘T), conversation history / practice trail / mistakes notebook / model settings; sessions are grouped by "Today / Yesterday / date"; a data-boundary notice is displayed at the bottom. The sidebar width is draggable and remembered (220–440px, capped lower on narrow screens); the sidebar also carries the smart assessment card (band / score range / evidence / strengths and weaknesses / recommended partner and topics, all one-click applicable).
-- **Top bar**: current topic + turn number / pass threshold / model / session id; on the right, switch between "Conversation / Trail".
-- **Conversation view**: user bubbles are right-aligned; teacher messages include the four-dimension scorecard (with the upgraded expression) and action buttons; Yi's Chinese hint is a different bubble sitting next to the English conversation.
-- **Trail view**: lists actions such as starting a session, submitting an answer, model scoring, and entering the next turn in sequence, along with scores.
-- **Input area**: goal bar, topic templates, practice partner / free chat, current model, auto read-aloud, voice input, and send.
+- **Left sidebar**: new conversation (⌘T), session search / sort / filter, the session list (grouped by "Today / Yesterday / date", pinned first; two lines per row — the topic, then "score · partner · time"), the profile block at the bottom (level, medals, best score) and a data-boundary notice. The sidebar width is draggable and remembered; narrow windows shrink it automatically without overwriting the preference.
+- **Top bar**: current topic plus "who you are practicing with · turn number"; on the right, the "Conversation / Trail / Insights" view tabs and the settings entry.
+- **Welcome page**: pick who to practice with today (five partners with a one-line relationship), then start from that partner's topics or the sample topics.
+- **Conversation view**: user bubbles are right-aligned; teacher messages include the four-dimension scorecard (with the upgraded expression) and action buttons; Yi's Chinese hint is a different bubble sitting next to the English conversation; restoring a session adds a "current question" card at the end of the stream.
+- **Trail view**: four stats (rounds / average / best / latest), a score line chart (pass line, dots jump to the matching detail row) and a collapsible state-machine log.
+- **Insights view**: the mistakes / progress / assessment sub-tabs (see section 4).
+- **Input area**: goal bar, topic templates, dictionary lookup, practice partner / free chat, voice input, auto read-aloud and send.
 
 ---
 

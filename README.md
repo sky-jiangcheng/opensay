@@ -49,7 +49,7 @@ Most speaking tools stop at input. What learners actually lack is a loop that **
 
 | Entry point | Best for | What you get |
 | :--- | :--- | :--- |
-| **Desktop app** | Daily practice | Chat / trail views, four-dimension scorecard, session search and pinning, mistakes notebook, free chat, TTS, voice input, read-only LAN sync. |
+| **Desktop app** | Daily practice | Conversation / trail / insights views, four-dimension scorecard, session list with scores, search and pinning, mistakes / progress / assessment, free chat, TTS, voice input, read-only LAN sync. |
 | **CLI** | Keyboard-first and remote environments | Full-screen TUI and a lightweight line mode, with `/sessions` `/restore` `/review` `/trail` `/chat` and more, sharing config with the desktop app. |
 | **Eval CLI** | Model selection and regression | Gold-set replay, mean / variance reports, expected-verdict checks, and CI exit codes. |
 
@@ -117,7 +117,7 @@ The state machine has four states: `idle → awaiting_score → needs_correction
 | **Practice loop** | Topic → answer → score → revise / next turn; recoverable and replayable state machine. | ✅ |
 | **Explainable scoring** | Four-dimension rubric, weights, per-dimension comments, pass threshold; verdicts: auto-pass / pass confirmation / needs revision. | ✅ |
 | **Session management** | Search, filter, sort, pin, rename, delete, export to Markdown / JSON. | ✅ |
-| **Mistakes notebook** | Aggregates turns below the pass threshold; jump back into the original session. | ✅ |
+| **Insights** | Mistakes (turns that had a low attempt, jump back into the original session), long-term progress (14-day trend and dimension averages), level assessment (recommended partner and topics apply in one click). | ✅ |
 | **Free chat** | Chat only, no scoring, no state transitions. Good for warm-ups. | ✅ |
 | **Text-to-speech** | `browser` works with zero setup; `openai` / `azure` use `/audio/speech`. | ✅ (`edge` pending) |
 | **Speech-to-text** | `browser` recognizes inside the WebView; `http` records audio and calls `/audio/transcriptions`, then fills the input box. | ✅ |
@@ -168,7 +168,7 @@ For the full layering, ADRs, data model, and concurrency design, see [ARCHITECTU
 | :--- | :--- |
 | [QUICKSTART.md](docs/QUICKSTART.md) | Install, first config, desktop / CLI usage, FAQ |
 | [CONFIGURATION.md](docs/CONFIGURATION.md) | Config contract, provider presets, dual models, secrets, TTS / ASR |
-| [FEATURES.md](docs/FEATURES.md) | Practice loop, state machine, sessions / mistakes, voice, LAN, commands |
+| [FEATURES.md](docs/FEATURES.md) | Practice loop, state machine, sessions / insights, voice, LAN, commands |
 | [DEVELOPMENT.md](docs/DEVELOPMENT.md) | Project layout, test matrix, gold-set regression, release |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layering, ADRs, data model, Actor concurrency, migration |
 | [PHASE0-MEASUREMENT.md](docs/PHASE0-MEASUREMENT.md) | Multi-model scoring stability method and decision criteria |
@@ -211,6 +211,7 @@ To release, bump the version in `src-tauri/tauri.conf.json` and push a `v*` tag;
 | Phase 4 | System keychain for master key | ✅ |
 | Phase 5 | Deeper practice: upgraded expressions, conversation review, level assessment, two modes, English counterpart + Chinese hint | ✅ |
 | Phase 6 | Frontend test runner (vitest) and a three-surface capability parity gate | ✅ |
+| Phase 7 | Insights view (mistakes / progress / assessment in one place), session list with scores, full-UI audit with 18 interaction fixes | ✅ |
 | Next | Edge TTS, iOS client | ⏳ |
 
 ---
