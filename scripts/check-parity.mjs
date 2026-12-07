@@ -41,6 +41,7 @@ const coreScoringSrc = read('core/src/scoring.rs');
 const coreRolesSrc = read('core/src/roles.rs');
 const tsConfigSrc = read('frontend/src/types/config.ts');
 const tsDesktopSrc = read('frontend/src/types/desktop.ts');
+const schemaSrc = JSON.parse(read('config.schema.json'));
 
 const cliCommands = new Set(
   [...cliSrc.matchAll(/"(\/[a-z-]+)"/g)].map((match) => match[1]),
@@ -317,6 +318,22 @@ for (const [name, rustSrc, tsSrc] of mirroredEnums) {
   if (d.length) fail(`[类型镜像] enum ${name} 取值不一致：${d.join(' ')}`);
 }
 
+// 5b. JSON Schema 是给用户和第三方工具看的契约。漏字段时编辑器把合法配置
+//     标红，老 CLI 二进制还会用 deny_unknown_fields 直接拒绝加载。
+const schemaStructs = {
+  app: 'AppConfig',
+  model: 'ModelConfig',
+  tts: 'TtsConfig',
+  asr: 'AsrConfig',
+  correction: 'CorrectionConfig',
+  persistence: 'PersistenceConfig',
+};
+for (const [section, name] of Object.entries(schemaStructs)) {
+  const schemaFields = Object.keys(schemaSrc.properties?.[section]?.properties ?? {});
+  const d = diff(rustFields(rustBlock(coreConfigSrc, name)), schemaFields);
+  if (d.length) fail(`[配置 Schema] ${section} 与 ${name} 字段不一致：${d.join(' ')}`);
+}
+
 // 6. 默认值一致：前端在配置缺失时的兜底必须与 Rust 的默认值一致。
 //    （曾经前端兜底 80、Rust 默认 85，导致「达标线」在两端口径不同。）
 //
@@ -409,5 +426,6 @@ if (failures.length) {
 
 console.log(
   `\n通过：${rows.length} 项能力在三端均已覆盖；` +
-  `${mirroredStructs.length} 个 struct / ${mirroredEnums.length} 个 enum 类型镜像对齐。`,
+  `${mirroredStructs.length} 个 struct / ${mirroredEnums.length} 个 enum 类型镜像对齐；` +
+  `配置 schema ${Object.keys(schemaStructs).length} 段与 Rust 对齐。`,
 );
