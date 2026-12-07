@@ -50,7 +50,6 @@ impl Message {
 /// 直接内联会让整个枚举都按最大变体分配。
 #[derive(Debug, Clone)]
 struct StatusUpdate {
-    state: Option<String>,
     attempts: Option<String>,
     hint: Option<String>,
     busy: Option<bool>,
@@ -102,12 +101,11 @@ async fn run_turn(
                 crate::turn::TurnEvent::Status {
                     hint,
                     busy,
-                    state,
+                    state: _,
                     attempts,
                 } => UiEvent::Status(Box::new(StatusUpdate {
                     hint,
                     busy,
-                    state,
                     attempts,
                 })),
                 crate::turn::TurnEvent::Token(delta) => UiEvent::Token(delta),
@@ -122,9 +120,8 @@ async fn run_turn(
     .await;
 
     if let Ok(s) = service.snapshot().await {
-        let (state, attempts) = crate::turn::state_line(&s);
+        let (_, attempts) = crate::turn::state_line(&s);
         let _ = tx.send(UiEvent::Status(Box::new(StatusUpdate {
-            state: Some(state),
             attempts: Some(attempts),
             hint: None,
             busy: None,
@@ -133,7 +130,6 @@ async fn run_turn(
     let _ = tx.send(UiEvent::Status(Box::new(StatusUpdate {
         hint: Some("输入回答".to_string()),
         busy: Some(false),
-        state: None,
         attempts: None,
     })));
     let _ = tx.send(UiEvent::History(history));
@@ -154,7 +150,6 @@ async fn run_chat(
     send(UiEvent::Status(Box::new(StatusUpdate {
         hint: Some("老师回复中…".to_string()),
         busy: Some(true),
-        state: None,
         attempts: None,
     })));
 
@@ -209,7 +204,6 @@ async fn run_chat(
     send(UiEvent::Status(Box::new(StatusUpdate {
         hint: Some("自由对话".to_string()),
         busy: Some(false),
-        state: None,
         attempts: None,
     })));
     send(UiEvent::History(history));
@@ -224,7 +218,6 @@ struct Picker {
 struct Status {
     provider: String,
     model: String,
-    state: String,
     attempts: String,
     hint: String,
 }
@@ -258,6 +251,8 @@ pub struct Tui {
     input: String,
     status: Status,
     scroll: usize,
+    /// 追加内容时是否跟到最新一行；用户主动上滚后暂停，提交时恢复。
+    follow: bool,
     busy: bool,
     chat_history: Vec<ChatMessage>,
     free_chat: bool,
@@ -286,7 +281,7 @@ impl Tui {
         messages.push(Message::new(
             Role::System,
             if has_session {
-                format!("会话已开始。当前问题：{topic}\n输入回答提交打分，/help 查看会话命令，Esc 退出。")
+                "会话已开始。输入回答提交打分，/help 查看会话命令，Esc 退出。".to_string()
             } else {
                 "尚未开始会话：/topic <话题> 新建，或 /pick、/restore 恢复历史。\n/help 查看命令，Esc 退出。".to_string()
             },
@@ -302,7 +297,6 @@ impl Tui {
             status: Status {
                 provider,
                 model,
-                state: "idle".to_string(),
                 attempts: "0/0".to_string(),
                 hint: if has_session {
                     "输入回答".to_string()
@@ -311,6 +305,7 @@ impl Tui {
                 },
             },
             scroll: 0,
+            follow: true,
             busy: false,
             chat_history: Vec::new(),
             free_chat: false,
@@ -343,14 +338,10 @@ impl Tui {
             }
             UiEvent::Status(update) => {
                 let StatusUpdate {
-                    state,
                     attempts,
                     hint,
                     busy,
                 } = *update;
-                if let Some(v) = state {
-                    self.status.state = v;
-                }
                 if let Some(v) = attempts {
                     self.status.attempts = v;
                 }
@@ -380,6 +371,21 @@ impl Tui {
             }
             UiEvent::Done => {}
         }
+    }
+
+    /// 对话区可滚动的最大行数。标题栏 / 输入区 / 状态栏各占 3 行，正文再扣上下边框。
+    fn max_scroll(&self, terminal: &Term) -> usize {
+        let height = match terminal.size() {
+            Ok(size) => size.height,
+            Err(_) => return 0,
+        };
+        let view_height = height.saturating_sub(11) as usize;
+        let lines: usize = self
+            .messages
+            .iter()
+            .map(|m| m.text.split('\n').count() + 1)
+            .sum();
+        lines.saturating_sub(view_height)
     }
 
     fn apply_command(&mut self, outcome: commands::Outcome) {
@@ -473,7 +479,6 @@ impl Tui {
         }
 
         if let Some(snapshot) = &outcome.snapshot {
-            self.status.state = format!("{:?}", snapshot.state).to_lowercase();
             self.status.attempts = format!("{}/{}", snapshot.attempts, snapshot.max_attempts);
             self.status.hint = match snapshot.state {
                 PracticeState::NeedsCorrection => "修改后重新提交",
@@ -482,7 +487,6 @@ impl Tui {
             }
             .to_string();
         } else if reset_status {
-            self.status.state = "idle".to_string();
             self.status.attempts = "0/0".to_string();
         }
         if self.session_id.is_none() {
@@ -513,7 +517,6 @@ impl Tui {
                 .add_modifier(Modifier::BOLD),
         )
         .block(Block::default().borders(Borders::BOTTOM));
-        terminal.draw(|f| f.render_widget(title, chunks[0]))?;
 
         let lines: Vec<Line> = self
             .messages
@@ -542,7 +545,11 @@ impl Tui {
 
         let view_height = chunks[1].height.saturating_sub(2) as usize;
         let max_scroll = lines.len().saturating_sub(view_height);
-        let scroll = self.scroll.min(max_scroll);
+        let scroll = if self.follow {
+            max_scroll
+        } else {
+            self.scroll.min(max_scroll)
+        };
         let body = Paragraph::new(lines)
             .wrap(Wrap { trim: false })
             .scroll((scroll as u16, 0))
@@ -555,7 +562,6 @@ impl Tui {
                         format!(" 对话 · 当前问题：{} ", self.topic)
                     }),
             );
-        terminal.draw(|f| f.render_widget(body, chunks[1]))?;
 
         let input_widget = Paragraph::new(format!("> {}", self.input))
             .style(Style::default().fg(Color::White))
@@ -564,59 +570,63 @@ impl Tui {
             } else {
                 " 输入 "
             }));
-        terminal.draw(|f| f.render_widget(input_widget, chunks[2]))?;
 
         let status = Paragraph::new(format!(
-            " {}  |  {}  |  ↑↓ 滚动 · Enter 提交 · Esc 退出",
-            self.status.hint, self.status.state
+            " {}  |  ↑↓ 滚动 · Enter 提交 · Esc 退出",
+            self.status.hint
         ))
         .style(Style::default().fg(Color::DarkGray))
         .block(Block::default().borders(Borders::TOP));
-        terminal.draw(|f| f.render_widget(status, chunks[3]))?;
 
-        if let Some(picker) = &self.picker {
-            let picker_area = centered_rect(72, 60, area);
-            let lines: Vec<Line> = picker
-                .sessions
-                .iter()
-                .enumerate()
-                .map(|(index, session)| {
-                    let selected = index == picker.selected;
-                    Line::from(vec![
-                        Span::styled(
-                            if selected { "▸ " } else { "  " },
-                            Style::default()
-                                .fg(Color::Cyan)
-                                .add_modifier(Modifier::BOLD),
-                        ),
-                        Span::styled(
-                            format!(
-                                "{}{} · {}",
-                                if session.pinned { "[置顶] " } else { "" },
-                                session.topic,
-                                commands::relative_time(
-                                    session.started_at,
-                                    std::time::SystemTime::now()
-                                        .duration_since(std::time::UNIX_EPOCH)
-                                        .map(|d| d.as_millis() as i64)
-                                        .unwrap_or(0)
-                                )
+        // 一帧画完：ratatui 每次 draw 都会清掉上一帧，分块画只会留下最后一块。
+        terminal.draw(|f| {
+            f.render_widget(title, chunks[0]);
+            f.render_widget(body, chunks[1]);
+            f.render_widget(input_widget, chunks[2]);
+            f.render_widget(status, chunks[3]);
+
+            if let Some(picker) = &self.picker {
+                let picker_area = centered_rect(72, 60, area);
+                let lines: Vec<Line> = picker
+                    .sessions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, session)| {
+                        let selected = index == picker.selected;
+                        Line::from(vec![
+                            Span::styled(
+                                if selected { "▸ " } else { "  " },
+                                Style::default()
+                                    .fg(Color::Cyan)
+                                    .add_modifier(Modifier::BOLD),
                             ),
-                            Style::default().fg(if selected { Color::White } else { Color::Gray }),
-                        ),
-                    ])
-                })
-                .collect();
-            let widget = Paragraph::new(lines).block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .title(" 选择会话 · ↑↓ 移动 · Enter 打开 · Esc 关闭 "),
-            );
-            terminal.draw(|f| {
+                            Span::styled(
+                                format!(
+                                    "{}{} · {}",
+                                    if session.pinned { "[置顶] " } else { "" },
+                                    session.topic,
+                                    commands::relative_time(
+                                        session.started_at,
+                                        std::time::SystemTime::now()
+                                            .duration_since(std::time::UNIX_EPOCH)
+                                            .map(|d| d.as_millis() as i64)
+                                            .unwrap_or(0)
+                                    )
+                                ),
+                                Style::default().fg(if selected { Color::White } else { Color::Gray }),
+                            ),
+                        ])
+                    })
+                    .collect();
+                let widget = Paragraph::new(lines).block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title(" 选择会话 · ↑↓ 移动 · Enter 打开 · Esc 关闭 "),
+                );
                 f.render_widget(Clear, picker_area);
                 f.render_widget(widget, picker_area);
-            })?;
-        }
+            }
+        })?;
 
         Ok(())
     }
@@ -658,7 +668,6 @@ impl Tui {
         use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 
         if let Ok(s) = self.service.snapshot().await {
-            self.status.state = format!("{:?}", s.state).to_lowercase();
             self.status.attempts = format!("{}/{}", s.attempts, s.max_attempts);
             if !s.prompt.trim().is_empty() {
                 self.topic = s.prompt;
@@ -724,10 +733,42 @@ impl Tui {
                             match key.code {
                                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
                                 KeyCode::Esc => break,
-                                KeyCode::Up => { self.scroll = self.scroll.saturating_sub(1); }
-                                KeyCode::Down => { self.scroll += 1; }
-                                KeyCode::PageUp => { self.scroll = self.scroll.saturating_sub(10); }
-                                KeyCode::PageDown => { self.scroll += 10; }
+                                KeyCode::Up => {
+                                    if self.follow {
+                                        self.scroll = self.max_scroll(terminal);
+                                        self.follow = false;
+                                    }
+                                    self.scroll = self.scroll.saturating_sub(1);
+                                }
+                                KeyCode::Down => {
+                                    let max = self.max_scroll(terminal);
+                                    if self.follow {
+                                        self.scroll = max;
+                                    } else {
+                                        self.scroll = (self.scroll + 1).min(max);
+                                        if self.scroll == max {
+                                            self.follow = true;
+                                        }
+                                    }
+                                }
+                                KeyCode::PageUp => {
+                                    if self.follow {
+                                        self.scroll = self.max_scroll(terminal);
+                                        self.follow = false;
+                                    }
+                                    self.scroll = self.scroll.saturating_sub(10);
+                                }
+                                KeyCode::PageDown => {
+                                    let max = self.max_scroll(terminal);
+                                    if self.follow {
+                                        self.scroll = max;
+                                    } else {
+                                        self.scroll = (self.scroll + 10).min(max);
+                                        if self.scroll == max {
+                                            self.follow = true;
+                                        }
+                                    }
+                                }
                                 KeyCode::Backspace => { self.input.pop(); }
                                 KeyCode::Char(ch) => self.input.push(ch),
                                 KeyCode::Enter => {
@@ -819,7 +860,6 @@ impl Tui {
                                                                     "输入回答".to_string(),
                                                                 ),
                                                                 busy: Some(false),
-                                                                state: None,
                                                                 attempts: None,
                                                             })));
                                                         }

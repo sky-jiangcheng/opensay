@@ -132,7 +132,7 @@ where
     }
 
     on_event(TurnEvent::Status {
-        state: Some(format!("{:?}", snapshot.state).to_lowercase()),
+        state: Some(state_text(snapshot.state).to_string()),
         attempts: Some(format!("{}/{}", snapshot.attempts, snapshot.max_attempts)),
         hint: None,
         busy: None,
@@ -273,7 +273,7 @@ async fn emit_chinese_hint<F>(
 /// 把快照里的状态渲染成「状态 / 次数」提示行。
 pub fn state_line(snapshot: &MachineSnapshot) -> (String, String) {
     (
-        format!("{:?}", snapshot.state).to_lowercase(),
+        state_text(snapshot.state).to_string(),
         format!("{}/{}", snapshot.attempts, snapshot.max_attempts),
     )
 }
@@ -283,8 +283,8 @@ pub fn report_text(report: &ScoreReport, thresholds: &Thresholds, released: bool
     let mut out = String::from("打分结果：\n");
     for d in &report.dimensions {
         out.push_str(&format!(
-            "  {:<12} {:>3}  (权重 {:.2})\n",
-            d.name, d.score, d.weight
+            "  {:<12} {:>3}  (权重 {:.0}%)\n",
+            d.name, d.score, d.weight * 100.0
         ));
         if let Some(c) = &d.comment {
             out.push_str(&format!("              {c}\n"));

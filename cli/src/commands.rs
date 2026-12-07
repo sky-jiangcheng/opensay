@@ -385,8 +385,8 @@ pub async fn execute(
             {
                 Ok(session) => {
                     out.lines.push(format!(
-                        "会话 {} 已开始 · 话题「{}」",
-                        session.id, session.topic
+                        "会话已开始 · 话题「{}」",
+                        session.topic
                     ));
                     out.started = Some(session);
                 }
