@@ -1,0 +1,27 @@
+{
+  "rubric": {
+    "dimensions": [
+      {
+        "name": "语法",
+        "weight": 0.3
+      },
+      {
+        "name": "用词地道性",
+        "weight": 0.3
+      },
+      {
+        "name": "句式多样性",
+        "weight": 0.2
+      },
+      {
+        "name": "连贯性",
+        "weight": 0.2
+      }
+    ]
+  },
+  "thresholds": {
+    "confirm_score": 85,
+    "auto_pass_score": 90,
+    "max_attempts": 3
+  }
+}

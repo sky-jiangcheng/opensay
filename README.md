@@ -7,9 +7,10 @@
 <h1 align="center">OpenSay</h1>
 
 <p align="center">
-  <b>A local-first speaking coach for English and IELTS.</b><br/>
-  Pick a topic → speak your answer → get a four-dimension rubric score → revise until you pass.<br/>
-  The desktop app and CLI share one config file and one SQLite session store; run models on Ollama or any OpenAI-compatible endpoint.
+  <b>A local-first speaking coach for English, Japanese, German and Spanish.</b><br/>
+  Pick a topic → speak your answer → get a rubric score in your target language → revise until you pass.<br/>
+  The desktop app and CLI share one config file and one SQLite session store; run models on Ollama or any OpenAI-compatible endpoint.<br/>
+  English is the measured baseline; Japanese, German and Spanish run end to end but are still 🧪 unmeasured.
 </p>
 
 <p align="center">
@@ -39,7 +40,7 @@ Most speaking tools stop at input. What learners actually lack is a loop that **
 | The problem today | What OpenSay does |
 | :--- | :--- |
 | 🗣️ **Input without output**: vocabulary and sample answers do not make you speak. | **A forced output loop**: every turn requires an answer; below the pass threshold, you revise and resubmit until you pass or hit the attempt limit. |
-| 🎯 **Black-box scoring**: one total score tells you nothing about what to fix. | **Explainable scoring**: grammar / idiomatic word choice / sentence variety / coherence, with weights, comments, and concrete suggestions. |
+| 🎯 **Black-box scoring**: one total score tells you nothing about what to fix. | **Explainable scoring**: the four dimensions of your target language (English: grammar / idiomatic wording / sentence variety / coherence), with weights, comments, and concrete suggestions. |
 | 🔒 **Cloud by default**: practice history, voice, and API keys go to a third party. | **Local-first**: Ollama + SQLite by default; API keys are encrypted at rest; LAN sync returns a read-only snapshot with secrets stripped. |
 | 🧩 **Desktop and CLI drift apart**: config, sessions, and rules diverge. | **One core**: business rules live only in `core/`; the desktop app, CLI, and eval CLI share the same implementation and config. |
 
@@ -49,7 +50,7 @@ Most speaking tools stop at input. What learners actually lack is a loop that **
 
 | Entry point | Best for | What you get |
 | :--- | :--- | :--- |
-| **Desktop app** | Daily practice | Conversation / trail / insights views, four-dimension scorecard, session list with scores, search and pinning, mistakes / progress / assessment, free chat, TTS, voice input, read-only LAN sync. |
+| **Desktop app** | Daily practice | Conversation / trail / insights views, per-language rubric scorecard, session list with scores, search and pinning, mistakes / progress / assessment, free chat, TTS, voice input, read-only LAN sync. |
 | **CLI** | Keyboard-first and remote environments | Full-screen TUI and a lightweight line mode, with `/sessions` `/restore` `/review` `/trail` `/chat` and more, sharing config with the desktop app. |
 | **Eval CLI** | Model selection and regression | Gold-set replay, mean / variance reports, expected-verdict checks, and CI exit codes. |
 
@@ -99,7 +100,7 @@ The desktop app and CLI share `~/.config/opensay/config.json`: save in one and t
 ```mermaid
 flowchart LR
     T["Pick a topic"] --> A["Speak / voice input"]
-    A --> S["Four-dimension scoring"]
+    A --> S["Rubric scoring"]
     S -->|"Below threshold"| C["Read feedback · revise · resubmit"]
     C --> S
     S -->|"Passed"| N["Next turn"]
@@ -110,17 +111,38 @@ The state machine has four states: `idle → awaiting_score → needs_correction
 
 ---
 
+## Languages and status
+
+| Target language | Rubric basis | Status |
+| :--- | :--- | :--- |
+| **English** (`en` / `en-US` / `en-GB`) | Grammar · Idiomatic wording · Sentence variety · Coherence | ✅ Measured baseline (Phase 0 runs + gold set) |
+| **Japanese** (`ja`) | Particles & grammar · Honorifics & register · Collocation · Natural flow | 🧪 End to end, no gold-set run yet |
+| **German** (`de`) | Case & gender · Word order · Register · Coherence | 🧪 Same as above |
+| **Spanish** (`es`) | Conjugation & mood · ser/estar · Register · Coherence | 🧪 Same as above |
+
+Two rules keep the languages from bleeding into each other:
+
+- **Characters speak the target language.** Personas, openings and topics are written per language, and the chat prompt forbids switching language mid-conversation.
+- **Yi (the hint companion) and every coach note speak the UI language.** Interface text follows 中文 / English / 日本語 / Deutsch / Español, independent of what you are practising.
+
+Switching the target language moves the preset rubric (dimensions you edited by hand are left alone), the voice locale (TTS and recognition) and the role topics. Sessions keep the language they started in; restoring one under a different setting shows a one-click "switch to that language" notice.
+
+Preset dimensions and weights: [RUBRIC-PRESETS.zh-CN.md](RUBRIC-PRESETS.zh-CN.md) · migration plan and risks: [I18N.zh-CN.md](I18N.zh-CN.md).
+
+---
+
 ## Core capabilities
 
 | Capability | What it does | Status |
 | :--- | :--- | :--- |
+| **Target language** | `en` / `ja` / `de` / `es`; switching moves the rubric, role copy, voice locale and recognition together. | ✅ (`ja` / `de` / `es` 🧪) |
 | **Practice loop** | Topic → answer → score → revise / next turn; recoverable and replayable state machine. | ✅ |
-| **Explainable scoring** | Four-dimension rubric, weights, per-dimension comments, pass threshold; verdicts: auto-pass / pass confirmation / needs revision. | ✅ |
+| **Explainable scoring** | Four dimensions **per target language** (particles and honorifics for Japanese, case and register for German, mood and ser/estar for Spanish), weights, per-dimension comments, pass threshold; verdicts: auto-pass / pass confirmation / needs revision. | ✅ |
 | **Session management** | Search, filter, sort, pin, rename, delete, export to Markdown / JSON. | ✅ |
 | **Insights** | Mistakes (turns that had a low attempt, jump back into the original session), long-term progress (14-day trend and dimension averages), level assessment (recommended partner and topics apply in one click). | ✅ |
 | **Free chat** | Chat only, no scoring, no state transitions. Good for warm-ups. | ✅ |
-| **Text-to-speech** | `browser` works with zero setup; `openai` / `azure` use `/audio/speech`. | ✅ (`edge` pending) |
-| **Speech-to-text** | `browser` recognizes inside the WebView; `http` records audio and calls `/audio/transcriptions`, then fills the input box. | ✅ |
+| **Text-to-speech** | `browser` works with zero setup; `openai` / `azure` use `/audio/speech` and pick a per-language voice from `tts.voices`. | ✅ (`edge` pending) |
+| **Speech-to-text** | `browser` recognizes inside the WebView using the target locale (`ja-JP`, `de-DE`…); `http` records audio and calls `/audio/transcriptions`, then fills the input box. | ✅ |
 | **LAN sync** | Manual read-only server with a 6-digit pairing code, private addresses only, secrets stripped. | ✅ |
 | **Model evaluation** | Gold-set regression, variance and pass-rate reports, stub / replay / live models. | ✅ |
 
@@ -172,20 +194,22 @@ For the full layering, ADRs, data model, and concurrency design, see [ARCHITECTU
 | [DEVELOPMENT.md](docs/DEVELOPMENT.md) | Project layout, test matrix, gold-set regression, release |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layering, ADRs, data model, Actor concurrency, migration |
 | [PHASE0-MEASUREMENT.md](docs/PHASE0-MEASUREMENT.md) | Multi-model scoring stability method and decision criteria |
+| [I18N.zh-CN.md](I18N.zh-CN.md) | Multi-language plan: target / UI / voice split, staged migration, risks (Chinese) |
+| [RUBRIC-PRESETS.zh-CN.md](RUBRIC-PRESETS.zh-CN.md) | Scoring dimensions and weights for the four target languages (Chinese) |
 
 ---
 
 ## Development and verification
 
 ```bash
-cd core && cargo test --offline        # 73: config / state machine / scoring / secrets
-cd model && cargo test --offline       # 34: retry / streaming / TTS / ASR / live HTTP
-cd store && cargo test --offline       # 21: persistence / restore / search / mistakes
-cd app && cargo test --offline         # 22: Actor serialization / rollback
-cd eval && cargo test --offline        #  9: statistics / variance / verdicts
-cd cli && cargo test --offline         # 12: command parsing / rendering
-cd src-tauri && cargo test             #  9: LAN unit + end-to-end
-node scripts/check-parity.mjs          # CLI / App parity (15 capabilities + 23 type mirrors)
+cd core && cargo test --offline        # 160: config / state machine / scoring / prompts / roles
+cd model && cargo test --offline       #  53: retry / streaming / TTS / ASR / live HTTP
+cd store && cargo test --offline       #  26: persistence / restore / search / mistakes
+cd app && cargo test --offline         #  25: Actor serialization / rollback
+cd eval && cargo test --offline        #   9: statistics / variance / verdicts
+cd cli && cargo test --offline         #  13: command parsing / rendering
+cd src-tauri && cargo test             #  15: LAN unit + end-to-end
+node scripts/check-parity.mjs          # CLI / App parity (17 capabilities, 17 struct + 9 enum mirrors)
 ```
 
 Frontend type-check and build:
@@ -212,7 +236,8 @@ To release, bump the version in `src-tauri/tauri.conf.json` and push a `v*` tag;
 | Phase 5 | Deeper practice: upgraded expressions, conversation review, level assessment, two modes, English counterpart + Chinese hint | ✅ |
 | Phase 6 | Frontend test runner (vitest) and a three-surface capability parity gate | ✅ |
 | Phase 7 | Insights view (mistakes / progress / assessment in one place), session list with scores, full-UI audit with 18 interaction fixes | ✅ |
-| Next | Edge TTS, iOS client | ⏳ |
+| Phase 8 | Multi-language: target / UI / voice split, per-language rubrics and role copy, five UI dictionaries | ✅ code · 🧪 `ja` / `de` / `es` unmeasured |
+| Next | Edge TTS, iOS client, gold-set runs for `ja` / `de` / `es`, human review of role copy | ⏳ |
 
 ---
 
@@ -222,6 +247,8 @@ To release, bump the version in `src-tauri/tauri.conf.json` and push a `v*` tag;
 - Secrets are stream-obfuscated with a master key (no integrity protection). The master key now lives in the OS keychain by default, falling back to a `0600` file when unavailable; set `OPENSAY_NO_KEYCHAIN=1` to force file-only mode. On macOS/Windows the key is briefly visible in the process list during writes — use a locked screen in shared environments.
 - Browser speech recognition depends on the WebView's SpeechRecognition support; use `http` ASR when unavailable.
 - Model calls need a working OpenAI-compatible endpoint; integration tests use local fake servers and do not require internet access.
+- Japanese, German and Spanish have **no gold-set measurement yet**: their scores are indicative, and the role personas / coach copy are model-drafted and still need human review (tone, honorifics, register).
+- Wrong-language detection only recognizes Chinese today. Correct Japanese would be misread as Chinese, so the retry guard is disabled for `ja` until a script-aware check lands; German and Spanish still use the Chinese check.
 
 ---
 

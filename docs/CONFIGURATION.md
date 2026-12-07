@@ -28,7 +28,9 @@ The desktop app persists immediately after saving, while the CLI takes effect on
   "app": {
     "name": "OpenSay",
     "persona": "encouraging",     // encouraging | strict
-    "language": "en"              // en | en-US | en-GB
+    "language": "en",             // target language: en | en-US | en-GB | ja | de | es
+    "ui_language": "zh-CN",       // UI + coach-note language: zh-CN | en-US | ja-JP | de-DE | es-ES
+    "voice_locale": null          // optional BCP-47 override; derived from language when null
   },
   "model": {
     "provider": "ollama",
@@ -45,13 +47,14 @@ The desktop app persists immediately after saving, while the CLI takes effect on
     "engine": "browser",          // browser | openai | azure | edge
     "enabled": true,
     "voice": null,
+    "voices": {},                 // per-language voices, e.g. { "ja": "japanese-voice" }
     "rate": 1.0,
     "pitch": 1.0
   },
   "asr": {
     "engine": "browser",          // browser | http | custom
     "enabled": true,
-    "language": null,
+    "language": null,             // null = follow the target locale (ja-JP, de-DE…)
     "base_url": null,
     "model_id": "whisper-1",
     "api_key": null
@@ -134,6 +137,10 @@ Rules:
 | `model.base_url` | OpenAI-compatible address; when empty, the preset is used (`custom` / `azure` require it) |
 | `model.api_key` | **Stored as ciphertext only**; stripped when exporting a snapshot |
 | `model.temperature` | A fixed low temperature is recommended for scoring |
+| `app.language` | Target language; switching it also rewrites the preset rubric, the voice locale and the role topics |
+| `app.ui_language` | Interface and coach-note language; independent of `app.language` |
+| `app.voice_locale` | Optional BCP-47 override for TTS / ASR; derived from `app.language` when null |
+| `tts.voices` | Per-language voice map (`{ "ja": "..." }`); falls back to `tts.voice` |
 | `model.chat` | Chat overrides: `provider` / `base_url` / `model_id` / `temperature`, etc. |
 | `correction.rubric` | Scoring dimensions and weights; weights must sum to 1.0 (tolerance 0.01) |
 | `correction.thresholds` | `confirm_score ≤ auto_pass_score`, `max_attempts ≥ 1` |

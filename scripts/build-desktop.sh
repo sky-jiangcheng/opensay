@@ -97,11 +97,27 @@ make_dmg_fallback() {
   done
   rm -f "$DMG_DIR"/rw.*.dmg
   mkdir -p "$DMG_DIR"
-  hdiutil create -volname "$APP_NAME" -srcfolder "$APP_DIR" -ov -format UDZO \
+
+  # 兜底路径没有 tauri 的 DMG 版面，就自己摆一个能装的：app + /Applications 软链 + 首次打开说明。
+  # 只有 app 一个图标时，用户挂载后不知道往哪拖。
+  STAGE="$DMG_DIR/stage"
+  rm -rf "$STAGE"
+  mkdir -p "$STAGE"
+  cp -R "$APP_DIR" "$STAGE/"
+  ln -s /Applications "$STAGE/Applications"
+  cat > "$STAGE/首次打开请右键.txt" <<'README'
+OpenSay 没有做 Apple 公证，首次打开会被 Gatekeeper 拦截，这是正常的。
+
+安装：把这个窗口里的 OpenSay.app 拖到右边的 Applications 文件夹。
+打开：在「应用程序」里按住 Control 点 OpenSay → 打开 → 再点一次「打开」。
+      或者执行：xattr -cr /Applications/OpenSay.app
+README
+  hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" -ov -format UDZO \
     "$DMG_DIR/${APP_NAME}_${VERSION}_${ARCH}.dmg" >/dev/null
+  rm -rf "$STAGE"
   # tauri 的 bundle_dmg.sh 失败前留下的中间镜像，一并清掉。
   rm -f "$DMG_DIR"/rw.*.dmg
-  ok "已用 hdiutil 生成 dmg"
+  ok "已用 hdiutil 生成 dmg（含 Applications 软链与首次打开说明）"
 }
 
 if [ "$NO_BUNDLE" -eq 1 ]; then
@@ -119,7 +135,8 @@ else
   fi
   BUNDLE="$TAURI/target/release/bundle"
   # tauri 的 dmg 脚本失败后会留下中间镜像与挂载点，统一清掉。
-  rm -f "$BUNDLE"/dmg/rw.*.dmg
+  # 注意 macos/ 目录同样会留 rw.*.dmg（bundle_dmg.sh 的临时镜像），不清就是每次 +50MB。
+  rm -f "$BUNDLE"/dmg/rw.*.dmg "$BUNDLE"/macos/rw.*.dmg
   for vol in /Volumes/dmg.*; do
     [ -d "$vol" ] && hdiutil detach "$vol" >/dev/null 2>&1 || true
   done

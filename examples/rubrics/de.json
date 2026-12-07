@@ -1,0 +1,27 @@
+{
+  "rubric": {
+    "dimensions": [
+      {
+        "name": "语法：格与性",
+        "weight": 0.25
+      },
+      {
+        "name": "语序与从句",
+        "weight": 0.2
+      },
+      {
+        "name": "用词与语域",
+        "weight": 0.3
+      },
+      {
+        "name": "连贯性",
+        "weight": 0.25
+      }
+    ]
+  },
+  "thresholds": {
+    "confirm_score": 85,
+    "auto_pass_score": 90,
+    "max_attempts": 3
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "rubric": {
+    "dimensions": [
+      {
+        "name": "语法与助词",
+        "weight": 0.25
+      },
+      {
+        "name": "敬语与文体",
+        "weight": 0.25
+      },
+      {
+        "name": "用词与搭配",
+        "weight": 0.25
+      },
+      {
+        "name": "连贯与自然度",
+        "weight": 0.25
+      }
+    ]
+  },
+  "thresholds": {
+    "confirm_score": 85,
+    "auto_pass_score": 90,
+    "max_attempts": 3
+  }
+}

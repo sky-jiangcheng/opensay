@@ -1,0 +1,27 @@
+{
+  "rubric": {
+    "dimensions": [
+      {
+        "name": "动词变位与式",
+        "weight": 0.3
+      },
+      {
+        "name": "ser/estar 与介词",
+        "weight": 0.2
+      },
+      {
+        "name": "用词与语域",
+        "weight": 0.25
+      },
+      {
+        "name": "连贯性",
+        "weight": 0.25
+      }
+    ]
+  },
+  "thresholds": {
+    "confirm_score": 85,
+    "auto_pass_score": 90,
+    "max_attempts": 3
+  }
+}

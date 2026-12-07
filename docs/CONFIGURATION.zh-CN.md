@@ -28,7 +28,9 @@ OpenSay 的桌面端、CLI、局域网同步共用同一份配置契约。
   "app": {
     "name": "OpenSay",
     "persona": "encouraging",     // encouraging | strict
-    "language": "en"              // en | en-US | en-GB
+    "language": "en",             // 目标语言：en | en-US | en-GB | ja | de | es
+    "ui_language": "zh-CN",       // 界面与讲评语言：zh-CN | en-US | ja-JP | de-DE | es-ES
+    "voice_locale": null          // 可选 BCP-47 覆盖；null 时由 language 推导
   },
   "model": {
     "provider": "ollama",
@@ -45,13 +47,14 @@ OpenSay 的桌面端、CLI、局域网同步共用同一份配置契约。
     "engine": "browser",          // browser | openai | azure | edge
     "enabled": true,
     "voice": null,
+    "voices": {},                 // 按语言的音色，如 { "ja": "japanese-voice" }
     "rate": 1.0,
     "pitch": 1.0
   },
   "asr": {
     "engine": "browser",          // browser | http | custom
     "enabled": true,
-    "language": null,
+    "language": null,             // null = 跟随目标 locale（ja-JP、de-DE…）
     "base_url": null,
     "model_id": "whisper-1",
     "api_key": null
@@ -132,6 +135,10 @@ OpenSay 的桌面端、CLI、局域网同步共用同一份配置契约。
 | `model.base_url` | OpenAI 兼容地址；留空取预设（`custom` / `azure` 必填） |
 | `model.api_key` | **只存密文**，导出快照时被剥离 |
 | `model.temperature` | 打分建议固定低温度 |
+| `app.language` | 目标语言；切换时会连带改写预设 rubric、音色 locale 与角色话题 |
+| `app.ui_language` | 界面与讲评语言，与 `app.language` 相互独立 |
+| `app.voice_locale` | 可选的 BCP-47 覆盖（朗读 / 识别）；null 时由 `app.language` 推导 |
+| `tts.voices` | 按语言的音色表（`{ "ja": "..." }`），缺省回落 `tts.voice` |
 | `model.chat` | 对话覆盖：`provider` / `base_url` / `model_id` / `temperature` 等 |
 | `correction.rubric` | 评分维度与权重，权重和须为 1.0（容差 0.01） |
 | `correction.thresholds` | `confirm_score ≤ auto_pass_score`，`max_attempts ≥ 1` |

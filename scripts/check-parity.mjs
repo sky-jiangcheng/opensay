@@ -38,7 +38,8 @@ const bridgeSrc = read('frontend/src/bridge.ts');
 const coreConfigSrc = read('core/src/config.rs');
 const coreStateSrc = read('core/src/state.rs');
 const coreScoringSrc = read('core/src/scoring.rs');
-const coreRolesSrc = read('core/src/roles.rs');
+const coreRolesSrc = read('core/src/roles/mod.rs');
+const coreSessionSrc = read('core/src/session.rs');
 const tsConfigSrc = read('frontend/src/types/config.ts');
 const tsDesktopSrc = read('frontend/src/types/desktop.ts');
 const schemaSrc = JSON.parse(read('config.schema.json'));
@@ -268,6 +269,7 @@ const mirroredStructs = [
   ['ScoreReport', coreScoringSrc, tsDesktopSrc],
   ['DimensionScore', coreScoringSrc, tsDesktopSrc],
   ['RoleInfo', coreRolesSrc, tsConfigSrc],
+  ['Session', coreSessionSrc, tsDesktopSrc],
 ];
 
 const snake = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
@@ -298,6 +300,7 @@ const tsEnum = (src, name) =>
 const mirroredEnums = [
   ['Persona', coreConfigSrc, tsConfigSrc],
   ['Language', coreConfigSrc, tsConfigSrc],
+  ['UiLanguage', coreConfigSrc, tsConfigSrc],
   ['ModelSource', coreConfigSrc, tsConfigSrc],
   ['TtsEngine', coreConfigSrc, tsConfigSrc],
   ['AsrEngine', coreConfigSrc, tsConfigSrc],
