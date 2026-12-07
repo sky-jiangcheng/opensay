@@ -35,6 +35,16 @@ pub fn cjk_count(text: &str) -> usize {
     text.chars().filter(|c| is_cjk(*c)).count()
 }
 
+/// 这个字符是不是日语假名。
+pub fn is_kana(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x30FF | 0x31F0..=0x31FF)
+}
+
+/// 文本里假名的个数。判「这段是不是日语」用：只有汉字分不出中日。
+pub fn kana_count(text: &str) -> usize {
+    text.chars().filter(|c| is_kana(*c)).count()
+}
+
 /// 中日韩字符占非空白字符的比例；没有非空白字符时返回 0。
 pub fn cjk_ratio(text: &str) -> f32 {
     let total = text.chars().filter(|c| !c.is_whitespace()).count();
@@ -51,6 +61,18 @@ pub fn cjk_ratio(text: &str) -> f32 {
 pub fn looks_chinese(text: &str) -> bool {
     let count = cjk_count(text);
     count >= CHINESE_MIN_CHARS && cjk_ratio(text) > CHINESE_RATIO_THRESHOLD
+}
+
+/// 回复是否偏离了目标语言，需要作废重来。
+///
+/// 现成的可靠口径只有「中文检测」一种：目标=en / de / es 时，中文出现即是跑偏；
+/// 目标=ja 时正确日语本身就含 CJK（汉字、假名），字符集分不出「日语正确」和「说成中文」，
+/// 所以日语先不判——宁可放过一次，也不误杀正确的日语。按语言分策略留到后续步骤。
+pub fn deviates_from_target(language: crate::config::Language, text: &str) -> bool {
+    match language.base() {
+        crate::config::Language::Ja => false,
+        _ => looks_chinese(text),
+    }
 }
 
 #[cfg(test)]
@@ -94,5 +116,28 @@ mod tests {
         assert!((cjk_ratio("abc") - 0.0).abs() < f32::EPSILON);
         assert!((cjk_ratio("中文") - 1.0).abs() < f32::EPSILON);
         assert_eq!(cjk_count("你好abc世界"), 4);
+    }
+
+    #[test]
+    fn kana_counts_only_kana() {
+        assert_eq!(kana_count("こんにちは、Greyです"), 7);
+        assert_eq!(kana_count("你好"), 0);
+        assert_eq!(kana_count("カタカナ"), 4);
+    }
+
+    #[test]
+    fn japanese_replies_are_not_treated_as_deviating() {
+        use crate::config::Language;
+        let reply = "こんにちは、グレイです。今日は何をしましたか？";
+        assert!(looks_chinese(reply), "前提：CJK 检测分不出日语");
+        assert!(
+            !deviates_from_target(Language::Ja, reply),
+            "日语回复不该被判跑偏"
+        );
+        assert!(
+            deviates_from_target(Language::En, "这句是说成中文了"),
+            "英语练习里说中文要判跑偏"
+        );
+        assert!(deviates_from_target(Language::Es, "这句是说成中文了"));
     }
 }

@@ -12,6 +12,7 @@ use crate::keychain;
 use crate::providers::{self, ProviderId};
 use crate::roles::RoleId;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -273,6 +274,156 @@ pub enum Language {
     EnUs,
     #[serde(rename = "en-GB")]
     EnGb,
+    #[serde(rename = "ja")]
+    Ja,
+    #[serde(rename = "de")]
+    De,
+    #[serde(rename = "es")]
+    Es,
+}
+
+impl Language {
+    /// Wire format used by config files and database columns.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Language::En => "en",
+            Language::EnUs => "en-US",
+            Language::EnGb => "en-GB",
+            Language::Ja => "ja",
+            Language::De => "de",
+            Language::Es => "es",
+        }
+    }
+
+    /// Parse a stored language code; unknown values are rejected, never guessed.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "en" => Some(Language::En),
+            "en-US" => Some(Language::EnUs),
+            "en-GB" => Some(Language::EnGb),
+            "ja" => Some(Language::Ja),
+            "de" => Some(Language::De),
+            "es" => Some(Language::Es),
+            _ => None,
+        }
+    }
+
+    /// Collapse accent variants to the base target language.
+    pub fn base(self) -> Language {
+        match self {
+            Language::EnUs | Language::EnGb => Language::En,
+            other => other,
+        }
+    }
+
+    /// Chinese display name used by the prompt text and the UI.
+    pub fn label_zh(self) -> &'static str {
+        match self.base() {
+            Language::Ja => "日语",
+            Language::De => "德语",
+            Language::Es => "西班牙语",
+            _ => "英语",
+        }
+    }
+
+    /// English name used inside English instructions ("reply in Japanese").
+    pub fn label_en(self) -> &'static str {
+        match self.base() {
+            Language::Ja => "Japanese",
+            Language::De => "German",
+            Language::Es => "Spanish",
+            _ => "English",
+        }
+    }
+
+    /// BCP-47 locale for speech synthesis and recognition.
+    pub fn voice_locale(self) -> &'static str {
+        match self {
+            Language::En | Language::EnUs => "en-US",
+            Language::EnGb => "en-GB",
+            Language::Ja => "ja-JP",
+            Language::De => "de-DE",
+            Language::Es => "es-ES",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiLanguage {
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+    #[serde(rename = "en-US")]
+    EnUs,
+    #[serde(rename = "ja-JP")]
+    JaJp,
+    #[serde(rename = "de-DE")]
+    DeDe,
+    #[serde(rename = "es-ES")]
+    EsEs,
+}
+
+impl UiLanguage {
+    /// Wire format used by config files and database columns.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UiLanguage::ZhCn => "zh-CN",
+            UiLanguage::EnUs => "en-US",
+            UiLanguage::JaJp => "ja-JP",
+            UiLanguage::DeDe => "de-DE",
+            UiLanguage::EsEs => "es-ES",
+        }
+    }
+
+    /// Parse a stored UI language code; unknown values are rejected.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "zh-CN" => Some(UiLanguage::ZhCn),
+            "en-US" => Some(UiLanguage::EnUs),
+            "ja-JP" => Some(UiLanguage::JaJp),
+            "de-DE" => Some(UiLanguage::DeDe),
+            "es-ES" => Some(UiLanguage::EsEs),
+            _ => None,
+        }
+    }
+
+    /// Chinese display name of the interface / comment language.
+    pub fn label_zh(self) -> &'static str {
+        match self {
+            UiLanguage::ZhCn => "中文",
+            UiLanguage::EnUs => "英文",
+            UiLanguage::JaJp => "日文",
+            UiLanguage::DeDe => "德文",
+            UiLanguage::EsEs => "西班牙文",
+        }
+    }
+
+    /// English name used when the surrounding instruction is English.
+    pub fn label_en(self) -> &'static str {
+        match self {
+            UiLanguage::ZhCn => "Chinese",
+            UiLanguage::EnUs => "English",
+            UiLanguage::JaJp => "Japanese",
+            UiLanguage::DeDe => "German",
+            UiLanguage::EsEs => "Spanish",
+        }
+    }
+
+    /// Keep the default out of serialized configs so older binaries still read them.
+    fn is_default(&self) -> bool {
+        *self == UiLanguage::ZhCn
+    }
+}
+
+impl Default for Language {
+    fn default() -> Self {
+        Language::En
+    }
+}
+
+impl Default for UiLanguage {
+    fn default() -> Self {
+        UiLanguage::ZhCn
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -445,7 +596,14 @@ pub struct Config {
 pub struct AppConfig {
     pub name: String,
     pub persona: Persona,
+    /// Target language to practise. Keeps the legacy key `language` for compatibility.
     pub language: Language,
+    /// UI and coach-note language. Defaults to zh-CN for legacy configs.
+    #[serde(default, skip_serializing_if = "UiLanguage::is_default")]
+    pub ui_language: UiLanguage,
+    /// Explicit BCP-47 locale override; falls back to `language.voice_locale()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_locale: Option<String>,
     /// 当前选择的对话对象。留空时用默认角色（英语老师）。
     ///
     /// 选谁陪你练，决定了聊天的语气与默认话题：妈妈唠叨、爸爸稳重、
@@ -665,10 +823,27 @@ pub struct TtsConfig {
     pub enabled: bool,
     #[serde(default)]
     pub voice: Option<String>,
+    /// 按目标语言指定音色，键为语种代码（`en` / `ja` / `de` / `es`）。
+    ///
+    /// 三方 TTS 的音色是按语言划分的：拿英语音色读日语会读出外语口音，
+    /// 所以换语言必须换音色。没有配置对应语言时回落到 `voice`。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub voices: BTreeMap<String, String>,
     #[serde(default = "default_rate")]
     pub rate: f32,
     #[serde(default = "default_pitch")]
     pub pitch: f32,
+}
+
+impl TtsConfig {
+    /// 目标语言对应的音色：先按完整代码找（`en-GB`），再按基础语言找（`en`），最后回落 `voice`。
+    pub fn voice_for(&self, language: Language) -> Option<&str> {
+        self.voices
+            .get(language.as_str())
+            .or_else(|| self.voices.get(language.base().as_str()))
+            .map(String::as_str)
+            .or(self.voice.as_deref())
+    }
 }
 
 fn default_rate() -> f32 {
@@ -726,13 +901,68 @@ pub struct CorrectionConfig {
     pub thresholds: Thresholds,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rubric {
     pub dimensions: Vec<RubricDimension>,
 }
 
 impl Rubric {
+    /// 目标语言的预设维度表。
+    ///
+    /// 评分标准不是语言中立的：雅思四维套到日语会漏掉敬语与文体，套到德语会漏掉格与性，
+    /// 套到西语会漏掉虚拟式。四份预设的权重见 `examples/rubrics/*.json`（与本函数一一对应，
+    /// 有测试盯着两边不许漂）。英语预设与历史默认逐字一致。
+    pub fn for_language(language: Language) -> Rubric {
+        let dims: &[(&str, f32)] = match language.base() {
+            Language::Ja => &[
+                ("语法与助词", 0.25),
+                ("敬语与文体", 0.25),
+                ("用词与搭配", 0.25),
+                ("连贯与自然度", 0.25),
+            ],
+            Language::De => &[
+                ("语法：格与性", 0.25),
+                ("语序与从句", 0.2),
+                ("用词与语域", 0.3),
+                ("连贯性", 0.25),
+            ],
+            Language::Es => &[
+                ("动词变位与式", 0.3),
+                ("ser/estar 与介词", 0.2),
+                ("用词与语域", 0.25),
+                ("连贯性", 0.25),
+            ],
+            _ => &[
+                ("语法", 0.3),
+                ("用词地道性", 0.3),
+                ("句式多样性", 0.2),
+                ("连贯性", 0.2),
+            ],
+        };
+        Rubric {
+            dimensions: dims
+                .iter()
+                .map(|(name, weight)| RubricDimension {
+                    name: (*name).to_string(),
+                    weight: *weight,
+                })
+                .collect(),
+        }
+    }
+
+    /// 是否仍是某个内置预设（也就是没被用户改过）。
+    pub fn is_builtin_preset(&self) -> bool {
+        [
+            Language::En,
+            Language::Ja,
+            Language::De,
+            Language::Es,
+        ]
+        .iter()
+        .any(|language| *self == Rubric::for_language(*language))
+    }
+
     /// 按名字查权重；找不到返回 0，交给加权总分自行兜底。
     pub fn weight_for(&self, name: &str) -> f32 {
         self.dimensions
@@ -750,7 +980,7 @@ impl Rubric {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RubricDimension {
     pub name: String,
@@ -798,6 +1028,8 @@ impl Default for Config {
                 name: "开口 OpenSay".to_string(),
                 persona: Persona::Encouraging,
                 language: Language::En,
+                ui_language: UiLanguage::ZhCn,
+                voice_locale: None,
                 role: None,
             },
             model: ModelConfig {
@@ -815,6 +1047,7 @@ impl Default for Config {
                 engine: TtsEngine::Browser,
                 enabled: true,
                 voice: None,
+                voices: BTreeMap::new(),
                 rate: default_rate(),
                 pitch: default_pitch(),
             },
@@ -857,9 +1090,26 @@ impl Default for Config {
 
 impl Config {
     pub fn from_json(raw: &str) -> Result<Self, ConfigError> {
-        let cfg: Config = serde_json::from_str(raw)?;
+        let mut cfg: Config = serde_json::from_str(raw)?;
+        // 手改配置把 language 换成日语、rubric 还停在英语预设时，按新语言对齐一次；
+        // 用户自己写的维度不动。
+        cfg.sync_rubric_preset();
         cfg.validate()?;
         Ok(cfg)
+    }
+
+    /// 切目标语言：清掉 BCP-47 覆盖，预设 rubric 换成新语言的（自定义 rubric 不动）。
+    pub fn set_target_language(&mut self, language: Language) {
+        self.app.language = language;
+        self.app.voice_locale = None;
+        self.sync_rubric_preset();
+    }
+
+    /// 预设 rubric 跟着目标语言走；用户改过维度就不碰。
+    pub fn sync_rubric_preset(&mut self) {
+        if self.correction.rubric.is_builtin_preset() {
+            self.correction.rubric = Rubric::for_language(self.app.language);
+        }
     }
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
@@ -1060,6 +1310,116 @@ mod tests {
         let back = Config::from_json(&json).unwrap();
         assert_eq!(back.model.model_id, cfg.model.model_id);
         assert_eq!(back.correction.thresholds, cfg.correction.thresholds);
+    }
+
+    #[test]
+    fn legacy_config_defaults_language_fields() {
+        let mut value: serde_json::Value =
+            serde_json::from_str(&sample().to_pretty_json().unwrap()).unwrap();
+        value["app"].as_object_mut().unwrap().remove("ui_language");
+        value["app"].as_object_mut().unwrap().remove("voice_locale");
+        let cfg = Config::from_json(&value.to_string()).unwrap();
+        assert_eq!(cfg.app.ui_language, UiLanguage::ZhCn);
+        assert_eq!(cfg.app.voice_locale, None);
+    }
+
+    #[test]
+    fn default_config_keeps_legacy_json_shape() {
+        let json = sample().to_pretty_json().unwrap();
+        assert!(!json.contains("ui_language"), "default must stay out of serialized config");
+        assert!(!json.contains("voice_locale"), "unset override must stay out");
+    }
+
+    #[test]
+    fn language_fields_roundtrip() {
+        let mut cfg = sample();
+        cfg.app.language = Language::Ja;
+        cfg.app.ui_language = UiLanguage::JaJp;
+        cfg.app.voice_locale = Some("ja-JP".into());
+        let back = Config::from_json(&cfg.to_pretty_json().unwrap()).unwrap();
+        assert_eq!(back.app.language, Language::Ja);
+        assert_eq!(back.app.ui_language, UiLanguage::JaJp);
+        assert_eq!(back.app.voice_locale.as_deref(), Some("ja-JP"));
+    }
+
+    #[test]
+    fn target_language_derives_voice_locale() {
+        assert_eq!(Language::En.voice_locale(), "en-US");
+        assert_eq!(Language::EnUs.voice_locale(), "en-US");
+        assert_eq!(Language::EnGb.voice_locale(), "en-GB");
+        assert_eq!(Language::Ja.voice_locale(), "ja-JP");
+        assert_eq!(Language::De.voice_locale(), "de-DE");
+        assert_eq!(Language::Es.voice_locale(), "es-ES");
+    }
+
+    #[test]
+    fn accent_variants_collapse_to_base_language() {
+        assert_eq!(Language::EnUs.base(), Language::En);
+        assert_eq!(Language::EnGb.base(), Language::En);
+        assert_eq!(Language::Ja.base(), Language::Ja);
+    }
+
+    #[test]
+    fn labels_follow_the_language() {
+        assert_eq!(Language::EnGb.label_zh(), "英语");
+        assert_eq!(Language::Ja.label_zh(), "日语");
+        assert_eq!(Language::De.label_zh(), "德语");
+        assert_eq!(Language::Es.label_zh(), "西班牙语");
+        assert_eq!(UiLanguage::ZhCn.label_zh(), "中文");
+        assert_eq!(UiLanguage::EnUs.label_zh(), "英文");
+        assert_eq!(Language::Ja.label_en(), "Japanese");
+        assert_eq!(Language::EnUs.label_en(), "English");
+        assert_eq!(UiLanguage::ZhCn.label_en(), "Chinese");
+    }
+
+    #[test]
+    fn switching_language_swaps_only_the_preset_rubric() {
+        let mut cfg = sample();
+        cfg.app.voice_locale = Some("en-GB".to_string());
+        cfg.set_target_language(Language::Ja);
+        assert_eq!(cfg.app.language, Language::Ja);
+        assert!(
+            cfg.app.voice_locale.is_none(),
+            "换语言后旧的 locale 覆盖必须清掉"
+        );
+        assert_eq!(cfg.correction.rubric, Rubric::for_language(Language::Ja));
+
+        // 用户自己写的维度不许被预设顶掉。
+        cfg.correction.rubric = Rubric {
+            dimensions: vec![RubricDimension {
+                name: "自建维度".to_string(),
+                weight: 1.0,
+            }],
+        };
+        cfg.set_target_language(Language::De);
+        assert_eq!(cfg.correction.rubric.dimensions[0].name, "自建维度");
+    }
+
+    #[test]
+    fn loading_a_config_realigns_the_preset_rubric() {
+        // 手改配置把 language 换成日语、rubric 还是英语预设：加载时对齐到日语。
+        let mut cfg = sample();
+        cfg.app.language = Language::Ja;
+        let raw = cfg.to_pretty_json().unwrap();
+        let back = Config::from_json(&raw).unwrap();
+        assert_eq!(back.correction.rubric, Rubric::for_language(Language::Ja));
+    }
+
+    #[test]
+    fn tts_voice_follows_the_target_language() {
+        let mut tts = sample().tts;
+        assert_eq!(tts.voice_for(Language::En), None, "没配音色时不该凭空造一个");
+
+        tts.voice = Some("alloy".into());
+        assert_eq!(tts.voice_for(Language::Ja), Some("alloy"), "缺语言音色回落到通用音色");
+
+        tts.voices.insert("ja".into(), "japanese-voice".into());
+        assert_eq!(tts.voice_for(Language::Ja), Some("japanese-voice"));
+        assert_eq!(tts.voice_for(Language::En), Some("alloy"), "空语言音色不串台");
+
+        tts.voices.insert("en-GB".into(), "british-voice".into());
+        assert_eq!(tts.voice_for(Language::EnGb), Some("british-voice"), "完整代码优先");
+        assert_eq!(tts.voice_for(Language::En), Some("alloy"), "基础语言不串到口音变体");
     }
 
     #[test]

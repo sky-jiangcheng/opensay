@@ -32,7 +32,7 @@ pub use config::{
     save_config_file, save_master_key, AppConfig, AsrConfig, AsrEngine, ChatOverride, Config,
     ConfigError, CorrectionConfig, Language, ModelConfig, ModelEndpoint, ModelSource,
     PersistenceConfig, Persona, ProviderConfigRequest, Rubric, RubricDimension, Secret, Thresholds,
-    TtsConfig, TtsEngine, CONFIG_VERSION, MASTER_ENV,
+    TtsConfig, TtsEngine, UiLanguage, CONFIG_VERSION, MASTER_ENV,
 };
 pub use dictionary::{parse_word_entry, DictionaryError, WordEntry};
 pub use error::{CoachError, ErrorPayload, Retryable};
@@ -42,20 +42,20 @@ pub use insight::{
     SessionReview,
 };
 pub use json::extract_json;
-pub use language::{cjk_count, cjk_ratio, is_cjk, looks_chinese};
+pub use language::{cjk_count, cjk_ratio, deviates_from_target, is_cjk, is_kana, kana_count, looks_chinese};
 pub use prompt::{
     chat_system_prompt, coach_feedback_fallback, coach_feedback_prompt, define_word_prompt,
     define_word_user_message, follow_up_question, hint_system_prompt, hint_user_message,
     level_assessment_prompt, level_assessment_user_message, score_system_prompt,
-    score_user_message, session_review_prompt, session_review_user_message, ENGLISH_ONLY_RULE,
-    ENGLISH_RETRY_HINT, PROMPT_VERSION,
+    score_user_message, session_review_prompt, session_review_user_message, language_retry_hint,
+    language_rule, PROMPT_VERSION,
 };
 pub use providers::{
     lookup, lookup_str, provider_infos, ProviderId, ProviderInfo, ProviderOverride, ProviderSpec,
 };
 pub use roles::{
-    default_role, hint_companion, lookup as lookup_role, opening_line, role_infos, HintCompanion,
-    RoleId, RoleInfo, RoleSpec, HINT_ROLE,
+    default_role, hint_companion, opening_line, persona_for, role_infos, HintCompanion, RoleId,
+    RoleInfo, HINT_ROLE,
 };
 pub use scoring::{parse_report, DimensionScore, ScoreReport, ScoringError, Verdict};
 pub use session::{

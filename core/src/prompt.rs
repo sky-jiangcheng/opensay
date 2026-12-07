@@ -3,26 +3,54 @@
 //! 这里是纯字符串逻辑，不依赖网络，方便用金标集回归时逐字节比对。
 //! 改动提示词时请同时提升 [`PROMPT_VERSION`]，方便回溯历史打分的口径。
 
-use crate::config::{Persona, Rubric};
+use crate::config::{Language, Persona, Rubric, UiLanguage};
 use crate::roles::RoleId;
 use crate::ScoreReport;
 
 /// 提示词版本。打分口径变化时递增。
-pub const PROMPT_VERSION: &str = "v6";
+pub const PROMPT_VERSION: &str = "v7";
 
-/// 对话时的语言硬约束：对方角色只讲英语。
+/// 英语练习的语言硬约束（[`language_rule`] 的英语分支）。
 ///
-/// 陪练的意义在于「用英语说话」——对方角色一说中文，
-/// 这一轮就变成了看中文聊天，练习全废。
+/// 陪练的意义在于「用目标语言说话」——对方角色一说别的语言，
+/// 这一轮就变成了看别的语言聊天，练习全废。英语这一句保留原文，
+/// 保证参数化之后英语提示词逐字不变。
 pub const ENGLISH_ONLY_RULE: &str = "Always reply in English. Never use Chinese characters or any \
      other language, even if the learner writes in Chinese.";
 
-/// 模型说成中文时，重试时补的一句。
+/// 英语练习里模型说成中文时，重试补的一句（[`language_retry_hint`] 的英语分支）。
 pub const ENGLISH_RETRY_HINT: &str =
     "Your previous reply was in Chinese. Please answer again, in English only.";
 
+/// 打分时语言特异的两处措辞：90 分档的描述，以及「90 分以上必须体现」的收尾要求。
+///
+/// 四档分数段跨语言一致，只有「什么算好」按目标语言换：
+/// 英语看地道与变化，日语看助词与敬语，德语看格与动词位置，西语看变位与虚拟式。
+/// 两处分开写是为了让英语保持 v6 的原文，不因参数化改动措辞。
+fn language_bands(language: Language) -> (&'static str, &'static str) {
+    const DE: &str = "格与性正确、动词位置正确、语域一致";
+    const ES: &str = "变位正确、虚拟式得当、ser/estar 准确";
+    match language.base() {
+        Language::Ja => (
+            "助词准确、文体一致、敬语得当、省略自然",
+            "助词与敬语准确、文体一致、省略自然",
+        ),
+        Language::De => (DE, DE),
+        Language::Es => (ES, ES),
+        _ => ("用词准确、句式有变化、表达连贯", "用词地道、句式变化与连贯性"),
+    }
+}
+
 /// 打分用的 system prompt。
-pub fn score_system_prompt(rubric: &Rubric, persona: Persona) -> String {
+///
+/// `language` 决定「教练是谁、按什么语言打分」，`comment_language`
+/// 决定点评用哪种话写——两者独立：可以练日语、用中文点评。
+pub fn score_system_prompt(
+    rubric: &Rubric,
+    persona: Persona,
+    language: Language,
+    comment_language: UiLanguage,
+) -> String {
     let dims = rubric
         .dimensions
         .iter()
@@ -56,25 +84,29 @@ pub fn score_system_prompt(rubric: &Rubric, persona: Persona) -> String {
         Persona::Strict => "点评语气严谨，直接指出语法与用词问题。",
     };
 
+    let coach = language.label_zh();
+    let comment = comment_language.label_zh();
+    let (band, bar) = language_bands(language);
+
     format!(
-        "你是英语口语教练。{tone}\n\n\
-         请只对用户这一句英语表达，按以下维度打分（0-100 的整数）：\n{dims}\n\n\
+        "你是{coach}口语教练。{tone}\n\n\
+         请只对用户这一句{coach}表达，按以下维度打分（0-100 的整数）：\n{dims}\n\n\
          统一标尺（适用于每个维度）：\n\
          - 0-69：语法或用词错误明显影响理解；\n\
          - 70-84：能理解，但有明确语法或用词问题，需要修改；\n\
          - 85-89：仅有轻微瑕疵，表达准确自然，可以确认；\n\
-         - 90-100：用词准确、句式有变化、表达连贯，且没有明显瑕疵。\n\
-         简短但只是正确的回答通常不超过 84 分；90 分以上必须体现用词地道、句式变化与连贯性。\n\n\
+         - 90-100：{band}，且没有明显瑕疵。\n\
+         简短但只是正确的回答通常不超过 84 分；90 分以上必须体现{bar}。\n\n\
          打分要求：\n\
          1. 只依据用户这句话，不要补全未说出的信息；\n\
          2. 分数必须反映真实水平，不要一律给高分；\n\
-         3. 每个维度给一句不超过 20 字的中文点评；\n\
+         3. 每个维度给一句不超过 20 字的{comment}点评；\n\
          4. 必须为上面列出的每一个维度（{dim_names}）各输出一个条目，维度名与上面完全一致，\
          不得省略、合并或新增维度——少一个维度，该维度就按 0 分计入总分；\n\
          5. 先在心里完成判断，最后**只输出一个 JSON 对象**：不要输出 Markdown 代码块、\
          不要写开场白、不要输出思考过程或额外说明。\n\n\
          另外给出「升级表达」：\n\
-         6. upgrade：把用户这一句改写成更地道、更自然的英语——保留原意，但用更准确的词汇\
+         6. upgrade：把用户这一句改写成更地道、更自然的{coach}——保留原意，但用更准确的词汇\
          与更自然的句式，语法必须完全正确，能直接照着用；\n\
          7. alternatives：再给 1-2 个不同风格的备选说法（如更口语 / 更正式 / 更高级），\
          同样是能直接用的完整句子。\n\n\
@@ -87,19 +119,23 @@ pub fn score_system_prompt(rubric: &Rubric, persona: Persona) -> String {
 ///
 /// 要求的是「词典条目」而不是「打分」：中文释义、音标、词性、例句、用法提示，
 /// 一条 JSON 返回，模型少写字段也不至于让整次查词失败（缺字段在前端留空即可）。
-pub fn define_word_prompt() -> String {
-    "你是面向中文母语者的英汉词典。用户会给出一个英文单词或短语，请给出它的词典条目。\n\
-     要求：\n\
-     1. meaning 用中文写释义；有多个常见义项时用「；」分隔，按常用度排序；\n\
-     2. phonetic 给国际音标，放在尖括号里，如 /ˈkrʌntʃi/；不确定就留空字符串；\n\
-     3. part_of_speech 只给词性缩写，如 n. / v. / adj. / adv.；\n\
-     4. example 给一个能体现该义项的英文例句，example_zh 给它的中文翻译；\n\
-     5. note 写用法提示：常见搭配、近义词辨析或中国学习者容易踩的坑，一句话即可；没有就留空字符串；\n\
-     6. 只输出一个 JSON 对象，不要输出 Markdown 代码块、开场白或任何解释。\n\n\
-     输出格式：\n\
-     {\"word\":\"<原词>\",\"phonetic\":\"<音标>\",\"part_of_speech\":\"<词性>\",\"meaning\":\"<中文释义>\",\
-     \"example\":\"<英文例句>\",\"example_zh\":\"<中文翻译>\",\"note\":\"<用法提示>\"}"
-        .to_string()
+/// 词条是**目标语言**的词，解释仍用中文——学习者查的是外语词，读的是母语释义。
+pub fn define_word_prompt(language: Language, note_language: UiLanguage) -> String {
+    let coach = language.label_zh();
+    let note = note_language.label_zh();
+    format!(
+        "你是面向{note}母语者的{coach}词典。用户会给出一个{coach}单词或短语，请给出它的词典条目。\n\
+         要求：\n\
+         1. meaning 用{note}写释义；有多个常见义项时用「；」分隔，按常用度排序；\n\
+         2. phonetic 给国际音标，放在尖括号里，如 /ˈkrʌntʃi/；不确定就留空字符串；\n\
+         3. part_of_speech 只给词性缩写，如 n. / v. / adj. / adv.；\n\
+         4. example 给一个能体现该义项的{coach}例句，example_zh 给它的{note}翻译；\n\
+         5. note 写用法提示：常见搭配、近义词辨析或{note}母语学习者容易踩的坑，一句话即可；没有就留空字符串；\n\
+         6. 只输出一个 JSON 对象，不要输出 Markdown 代码块、开场白或任何解释。\n\n\
+         输出格式：\n\
+         {{\"word\":\"<原词>\",\"phonetic\":\"<音标>\",\"part_of_speech\":\"<词性>\",\"meaning\":\"<中文释义>\",\
+         \"example\":\"<{coach}例句>\",\"example_zh\":\"<{note}翻译>\",\"note\":\"<用法提示>\"}}"
+    )
 }
 
 /// 查词请求里的 user message。
@@ -111,21 +147,24 @@ pub fn define_word_user_message(word: &str) -> String {
 ///
 /// 复盘和打分是两回事：打分看「这一句」，复盘看「整段对话」——
 /// 哪里说得好、哪里卡壳、下一步该练什么。
-pub fn session_review_prompt() -> String {
-    "你是英语口语教练，正在为学生复盘一段完整的练习对话。\n\
-     请根据给出的对话记录（含每轮评分与点评）给出结构化复盘：\n\
-     1. summary：两三句总体评价，用中文，说清这段对话里最值得肯定和最需要改的地方；\n\
-     2. highlights：做得好的地方，每条一句中文；\n\
-     3. issues：需要改的地方，每条包含 quote（用户的原句片段，英文）、\
-     problem（问题所在，中文）、better（更好的说法，英文，能直接照用）；\n\
-     4. next_steps：下一步练习建议，1-3 条中文，要具体可执行；\n\
-     5. recommended_topics：下一阶段适合练的英文话题，给 3 个。\n\
-     只输出一个 JSON 对象，不要输出 Markdown 代码块、开场白或解释。\n\n\
-     输出格式：\n\
-     {\"summary\":\"<总体评价>\",\"highlights\":[\"<亮点>\"],\
-     \"issues\":[{\"quote\":\"<原句>\",\"problem\":\"<问题>\",\"better\":\"<更好的说法>\"}],\
-     \"next_steps\":[\"<建议>\"],\"recommended_topics\":[\"<话题1>\",\"<话题2>\",\"<话题3>\"]}"
-        .to_string()
+pub fn session_review_prompt(language: Language, note_language: UiLanguage) -> String {
+    let coach = language.label_zh();
+    let note = note_language.label_zh();
+    format!(
+        "你是{coach}口语教练，正在为学生复盘一段完整的练习对话。\n\
+         请根据给出的对话记录（含每轮评分与点评）给出结构化复盘：\n\
+         1. summary：两三句总体评价，用{note}，说清这段对话里最值得肯定和最需要改的地方；\n\
+         2. highlights：做得好的地方，每条一句{note}；\n\
+         3. issues：需要改的地方，每条包含 quote（用户的原句片段，{coach}）、\
+         problem（问题所在，{note}）、better（更好的说法，{coach}，能直接照用）；\n\
+         4. next_steps：下一步练习建议，1-3 条{note}，要具体可执行；\n\
+         5. recommended_topics：下一阶段适合练的{coach}话题，给 3 个。\n\
+         只输出一个 JSON 对象，不要输出 Markdown 代码块、开场白或解释。\n\n\
+         输出格式：\n\
+         {{\"summary\":\"<总体评价>\",\"highlights\":[\"<亮点>\"],\
+         \"issues\":[{{\"quote\":\"<原句>\",\"problem\":\"<问题>\",\"better\":\"<更好的说法>\"}}],\
+         \"next_steps\":[\"<建议>\"],\"recommended_topics\":[\"<话题1>\",\"<话题2>\",\"<话题3>\"]}}"
+    )
 }
 
 /// 复盘请求里的 user message：把整段对话交给模型。
@@ -137,23 +176,37 @@ pub fn session_review_user_message(topic: &str, transcript: &str) -> String {
 ///
 /// 输出要能被界面直接用：等级名 + 分数区间 + 依据 + 推荐角色与话题，
 /// 角色必须是产品里真实存在的那几个（teacher/classmate/mum/dad/friend）。
-pub fn level_assessment_prompt() -> String {
-    "你是英语水平评估专家。请根据学习者最近的英文表达与评分，判断其当前真实水平。\n\
+/// 等级体系跟着目标语言走：英语看国内学段与雅思，日语看 JLPT，德语/西语看 CEFR。
+pub fn level_assessment_prompt(language: Language, note_language: UiLanguage) -> String {
+    let coach = language.label_zh();
+    let note = note_language.label_zh();
+    let scale = level_scale(language);
+    format!(
+        "你是{coach}水平评估专家。请根据学习者最近的{coach}表达与评分，判断其当前真实水平。\n\
      要求：\n\
-     1. level：从「小学」「初中」「高中」「大学四级 CET-4」「大学六级 CET-6」「雅思 IELTS」\
-     以及「基础入门」「职场商务」中选一个最贴近的；\n\
+     1. level：从{scale}中选一个最贴近的；\n\
      2. score_range：大致的分数区间，如 \"65-75 分\"；\n\
-     3. evidence：判断依据，用中文 2-3 句，要引用对方的具体表现（用词、句式、长度）；\n\
-     4. strengths：优势，数组，每条一句中文；\n\
-     5. weaknesses：薄弱项，数组，每条一句中文；\n\
+     3. evidence：判断依据，用{note} 2-3 句，要引用对方的具体表现（用词、句式、长度）；\n\
+     4. strengths：优势，数组，每条一句{note}；\n\
+     5. weaknesses：薄弱项，数组，每条一句{note}；\n\
      6. recommended_role：推荐的对话角色，只能是 teacher / classmate / mum / dad / friend 之一；\n\
-     7. recommended_topics：推荐话题，数组，给 3 个英文话题。\n\
+     7. recommended_topics：推荐话题，数组，给 3 个{coach}话题。\n\
      只输出一个 JSON 对象，不要输出 Markdown 代码块、开场白或解释。\n\n\
      输出格式：\n\
-     {\"level\":\"<等级>\",\"score_range\":\"<分数区间>\",\"evidence\":\"<依据>\",\
+     {{\"level\":\"<等级>\",\"score_range\":\"<分数区间>\",\"evidence\":\"<依据>\",\
      \"strengths\":[\"<优势>\"],\"weaknesses\":[\"<薄弱项>\"],\
-     \"recommended_role\":\"teacher\",\"recommended_topics\":[\"<话题1>\",\"<话题2>\",\"<话题3>\"]}"
-        .to_string()
+     \"recommended_role\":\"teacher\",\"recommended_topics\":[\"<话题1>\",\"<话题2>\",\"<话题3>\"]}}"
+    )
+}
+
+/// 水平评估的等级体系：英语看国内学段与雅思，日语看 JLPT，德语/西语看 CEFR。
+fn level_scale(language: Language) -> &'static str {
+    match language.base() {
+        Language::Ja => "「N5」「N4」「N3」「N2」「N1」（JLPT）以及「入门」「职场商务」",
+        Language::De => "「A1」「A2」「B1」「B2」「C1」（CEFR / Goethe）以及「入门」「职场商务」",
+        Language::Es => "「A1」「A2」「B1」「B2」「C1」（CEFR / DELE）以及「入门」「职场商务」",
+        _ => "「小学」「初中」「高中」「大学四级 CET-4」「大学六级 CET-6」「雅思 IELTS」以及「入门」「职场商务」",
+    }
 }
 
 /// 水平评估请求里的 user message。
@@ -161,21 +214,43 @@ pub fn level_assessment_user_message(samples: &str) -> String {
     format!("学习者最近的表达与评分：\n{samples}")
 }
 
+/// 对话的语言硬约束：对方角色只讲目标语言。
+///
+/// 陪练的意义在于「用目标语言说话」——对方角色一说别的语言，
+/// 这一轮就变成了看别的语言聊天，练习全废。
+/// 指令本身用英文写（模型对英文约束更稳），只有语言名随目标语言换。
+pub fn language_rule(language: Language) -> String {
+    match language.base() {
+        Language::En => ENGLISH_ONLY_RULE.to_string(),
+        base => format!(
+            "Always reply in {}. Never switch to another language, even if the learner writes in one.",
+            base.label_en()
+        ),
+    }
+}
+
+/// 模型说错语言时，重试时补的一句。
+pub fn language_retry_hint(language: Language) -> String {
+    match language.base() {
+        Language::En => ENGLISH_RETRY_HINT.to_string(),
+        base => format!(
+            "Your previous reply was not in {}. Please answer again, in {} only.",
+            base.label_en(),
+            base.label_en()
+        ),
+    }
+}
+
 /// 对话回复用的 system prompt。
 ///
 /// 人格与角色是两层：**人格**决定纠错的严厉程度，**角色**决定「谁在跟你说话」。
 /// 两者组合出具体的说话方式——妈妈唠叨、爸爸稳重、老师严谨、同学活泼、鹦鹉天真。
 ///
-/// 这一段提示词**全英文**：它直接决定对方角色说什么语言。
-/// 角色自己的 `persona` 也是英文，两者拼在一起才是一句完整的英语指令。
-pub fn chat_system_prompt(persona: Persona, role: Option<RoleId>) -> String {
+/// 角色的 `persona` 是目标语言，收尾的约束句是英文：拼在一起既定了「谁在说」，
+/// 也定了「只能用什么语言说」。
+pub fn chat_system_prompt(persona: Persona, role: Option<RoleId>, language: Language) -> String {
     let role = role.unwrap_or_else(crate::roles::default_role);
-    let voice = crate::roles::lookup(role)
-        .map(|r| r.persona.as_str())
-        .unwrap_or(
-        "You are a patient English partner. Speak naturally and briefly, keep every reply to two \
-         sentences, and end with one question that keeps the conversation going.",
-    );
+    let voice = crate::roles::persona_for(language, role);
 
     let strict = match persona {
         Persona::Encouraging => {
@@ -185,13 +260,9 @@ pub fn chat_system_prompt(persona: Persona, role: Option<RoleId>) -> String {
     };
 
     format!(
-        "{voice}\n{strict}\nDo not correct grammar inside the conversation—scoring handles that.\n{ENGLISH_ONLY_RULE}"
+        "{voice}\n{strict}\nDo not correct grammar inside the conversation—scoring handles that.\n{}",
+        language_rule(language)
     )
-}
-
-/// 角色对应的场景话题，供界面给出练习入口。
-pub fn role_topics(role: Option<RoleId>) -> Vec<String> {
-    crate::roles::topics_for(role.unwrap_or_else(crate::roles::default_role))
 }
 
 /// 打分请求里的 user message。
@@ -201,9 +272,15 @@ pub fn score_user_message(topic: &str, answer: &str) -> String {
 
 /// 把评分结果交给对话模型，避免老师反馈与分数相互矛盾。
 ///
-/// 维度名与点评是**中文**（评分口径面向中文母语者），所以这里明确告诉模型
-/// 「这些中文只是评分标签」，避免它顺着中文点评也用中文回话。
-pub fn coach_feedback_prompt(prompt: &str, answer: &str, report: &ScoreReport) -> String {
+/// 维度名与点评是**点评语言**写的（默认中文），所以这里明确告诉模型
+/// 「这些只是评分标签」，避免它顺着点评语言回话。
+pub fn coach_feedback_prompt(
+    prompt: &str,
+    answer: &str,
+    report: &ScoreReport,
+    language: Language,
+    comment_language: UiLanguage,
+) -> String {
     let dimensions = report
         .dimensions
         .iter()
@@ -222,18 +299,22 @@ pub fn coach_feedback_prompt(prompt: &str, answer: &str, report: &ScoreReport) -
         .join("\n");
     format!(
         "Current question: {prompt}\nMy answer: {answer}\n\nScore for this round: {}/100\n{dimensions}\n\n\
-         The dimension names and comments above are Chinese labels written by the scoring step; \
-         use them only to judge the score. Respond in English, keep your tone consistent with the \
-         score, and naturally ask one next question.\n{ENGLISH_ONLY_RULE}",
-        report.total
+         The dimension names and comments above are {} labels written by the scoring step; \
+         use them only to judge the score. Respond in {}, keep your tone consistent with the \
+         score, and naturally ask one next question.\n{}",
+        report.total,
+        comment_language.label_en(),
+        language.base().label_en(),
+        language_rule(language)
     )
 }
 
-/// 没有评分可用时给老师的兜底消息（同样全英文）。
-pub fn coach_feedback_fallback(prompt: &str, answer: &str) -> String {
+/// 没有评分可用时给老师的兜底消息（同样只用目标语言）。
+pub fn coach_feedback_fallback(prompt: &str, answer: &str, language: Language) -> String {
     format!(
         "Current question: {prompt}\nMy answer: {answer}\n\nThere is no score for this round, so \
-         just keep the conversation going and ask one next question.\n{ENGLISH_ONLY_RULE}"
+         just keep the conversation going and ask one next question.\n{}",
+        language_rule(language)
     )
 }
 
@@ -242,18 +323,21 @@ pub fn coach_feedback_fallback(prompt: &str, answer: &str) -> String {
 /// 陪练里有两个人：对方角色讲英语，小译讲中文。
 /// 小译不替对方说话，也不进对话上下文——她只负责把这一轮讲成中文道理，
 /// 让用户知道自己错在哪、下次怎么说。
-pub fn hint_system_prompt() -> String {
-    "你是「小译」，坐在阿叩旁边的中文提示助手。\n\
-     你的同伴（老师 / 同学 / 家人）会一直用英语跟阿叩聊天，你负责用中文帮她看懂这一轮：\n\
-     1. 先用中文说清楚阿叩这句英文想表达什么（给一句中文大意）；\n\
+pub fn hint_system_prompt(language: Language, note_language: UiLanguage) -> String {
+    let coach = language.label_zh();
+    let note = note_language.label_zh();
+    format!(
+        "你是「小译」，坐在阿叩旁边的{note}提示助手。\n\
+     你的同伴（老师 / 同学 / 家人）会一直用{coach}跟阿叩聊天，你负责用{note}帮她看懂这一轮：\n\
+     1. 先用{note}说清楚阿叩这句{coach}想表达什么（给一句{note}大意）；\n\
      2. 指出这一轮最值得改的一两处问题（语法、时态、用词、句式都可以）；\n\
-     3. 最后给出一句可以直接照着说的更地道的英语。\n\
+     3. 最后给出一句可以直接照着说的更地道的{coach}。\n\
      要求：\n\
-     - 除最后那句英语示范外，全部用中文；\n\
+     - 除最后那句{coach}示范外，全部用{note}；\n\
      - 总共不超过三句，语气像一个耐心的学习搭子，不要说教、不要打官腔；\n\
      - 不要复述分数，不要输出 JSON、Markdown 标题或列表符号；\n\
-     - 不要替同伴说英语——跟她对话的是同伴，不是你。"
-        .to_string()
+     - 不要替同伴说{coach}——跟她对话的是同伴，不是你。"
+    )
 }
 
 /// 中文提示请求里的 user message：题目、用户的表达、这一轮的评分与升级说法。
@@ -346,9 +430,13 @@ mod tests {
         }
     }
 
+    fn prompt(language: Language, persona: Persona) -> String {
+        score_system_prompt(&rubric(), persona, language, UiLanguage::ZhCn)
+    }
+
     #[test]
     fn score_prompt_contains_every_dimension() {
-        let p = score_system_prompt(&rubric(), Persona::Encouraging);
+        let p = prompt(Language::En, Persona::Encouraging);
         for d in &rubric().dimensions {
             assert!(p.contains(&d.name), "缺少维度 {}", d.name);
         }
@@ -361,7 +449,7 @@ mod tests {
     #[test]
     fn score_prompt_demands_every_dimension() {
         // 少回一个维度就按 0 分计，提示词必须明确要求维度齐全。
-        let p = score_system_prompt(&rubric(), Persona::Encouraging);
+        let p = prompt(Language::En, Persona::Encouraging);
         assert!(p.contains("每一个维度"), "缺少「必须覆盖全部维度」的要求");
         assert!(p.contains("不得省略"), "缺少禁止省略维度的要求");
         // 输出示例应带上真实维度名，条目数与维度数一致。
@@ -376,37 +464,111 @@ mod tests {
 
     #[test]
     fn persona_changes_tone() {
-        let encouraging = score_system_prompt(&rubric(), Persona::Encouraging);
-        let strict = score_system_prompt(&rubric(), Persona::Strict);
+        let encouraging = prompt(Language::En, Persona::Encouraging);
+        let strict = prompt(Language::En, Persona::Strict);
         assert_ne!(encouraging, strict);
         assert!(encouraging.contains("鼓励"));
         assert!(strict.contains("严谨"));
     }
 
     #[test]
+    fn score_prompt_follows_target_language() {
+        let ja = prompt(Language::Ja, Persona::Encouraging);
+        assert!(ja.contains("日语口语教练"), "教练语言没跟着目标语言换");
+        assert!(ja.contains("敬语得当"), "日语高分门槛没进提示词");
+        assert!(ja.contains("更自然的日语"), "升级表达没要求目标语言");
+
+        let de = prompt(Language::De, Persona::Encouraging);
+        assert!(de.contains("德语口语教练"));
+        assert!(de.contains("格与性正确"));
+
+        let es = prompt(Language::Es, Persona::Encouraging);
+        assert!(es.contains("西班牙语口语教练"));
+        assert!(es.contains("虚拟式得当"));
+    }
+
+    #[test]
+    fn english_score_prompt_keeps_v6_wording() {
+        // 英语是零回归基线：参数化之后，措辞必须与 v6 一致。
+        let en = prompt(Language::En, Persona::Encouraging);
+        assert!(en.contains("你是英语口语教练"));
+        assert!(en.contains("请只对用户这一句英语表达"));
+        assert!(en.contains("90-100：用词准确、句式有变化、表达连贯，且没有明显瑕疵。"));
+        assert!(en.contains("必须体现用词地道、句式变化与连贯性"));
+        assert!(en.contains("更自然的英语"));
+    }
+
+    #[test]
+    fn comment_language_is_independent_of_target_language() {
+        // 练日语、用中文点评是合法组合，两者不能互相绑定。
+        let p = score_system_prompt(
+            &rubric(),
+            Persona::Encouraging,
+            Language::Ja,
+            UiLanguage::EnUs,
+        );
+        assert!(p.contains("日语口语教练"));
+        assert!(p.contains("不超过 20 字的英文点评"));
+    }
+
+    fn chat(language: Language, role: Option<RoleId>) -> String {
+        chat_system_prompt(Persona::Encouraging, role, language)
+    }
+
+    #[test]
     fn chat_prompt_differs_by_persona() {
         assert_ne!(
-            chat_system_prompt(Persona::Encouraging, None),
-            chat_system_prompt(Persona::Strict, None)
+            chat_system_prompt(Persona::Encouraging, None, Language::En),
+            chat_system_prompt(Persona::Strict, None, Language::En)
         );
     }
 
     #[test]
     fn chat_prompt_differs_by_role() {
         // 换人就是换一套说话方式：妈妈和老师不该说同一句话。
-        let mum = chat_system_prompt(Persona::Encouraging, Some(RoleId::Mum));
-        let teacher = chat_system_prompt(Persona::Encouraging, Some(RoleId::Teacher));
+        let mum = chat(Language::En, Some(RoleId::Mum));
+        let teacher = chat(Language::En, Some(RoleId::Teacher));
         assert_ne!(mum, teacher);
         assert!(mum.contains("mum"));
         assert!(teacher.contains("Grey"));
     }
 
     #[test]
-    fn chat_prompt_is_english_only() {
-        // 对话提示词里出现中文，模型就会顺着中文回话——陪练直接失效。
-        let p = chat_system_prompt(Persona::Encouraging, Some(RoleId::Mum));
+    fn english_chat_prompt_stays_english_only() {
+        // 英语练习里出现中文，模型就会顺着中文回话——陪练直接失效。
+        let p = chat(Language::En, Some(RoleId::Mum));
         assert_eq!(crate::language::cjk_count(&p), 0, "对话提示词里混进了中文");
         assert!(p.contains("Always reply in English"));
+    }
+
+    #[test]
+    fn chat_prompt_follows_the_target_language() {
+        let ja = chat(Language::Ja, Some(RoleId::Mum));
+        assert!(crate::language::kana_count(&ja) > 0, "日语人设里没有假名");
+        assert!(ja.contains("Always reply in Japanese"));
+        assert!(!ja.contains("Always reply in English"));
+        assert!(ja.contains("お母さん"));
+
+        let de = chat(Language::De, Some(RoleId::Mum));
+        assert_eq!(crate::language::cjk_count(&de), 0);
+        assert!(de.contains("Always reply in German"));
+        assert!(de.contains("Mutter"));
+
+        let es = chat(Language::Es, Some(RoleId::Mum));
+        assert_eq!(crate::language::cjk_count(&es), 0);
+        assert!(es.contains("Always reply in Spanish"));
+        assert!(es.contains("madre"));
+    }
+
+    #[test]
+    fn retry_hint_names_the_target_language() {
+        assert_eq!(
+            language_retry_hint(Language::En),
+            "Your previous reply was in Chinese. Please answer again, in English only."
+        );
+        assert!(language_retry_hint(Language::Ja).contains("in Japanese only"));
+        assert!(language_retry_hint(Language::De).contains("in German only"));
+        assert!(language_retry_hint(Language::Es).contains("in Spanish only"));
     }
 
     #[test]
@@ -422,12 +584,42 @@ mod tests {
             comments: vec![],
             ..Default::default()
         };
-        let prompt = coach_feedback_prompt("Tell me more", "I go yesterday", &report);
+        let prompt = coach_feedback_prompt(
+            "Tell me more",
+            "I go yesterday",
+            &report,
+            Language::En,
+            UiLanguage::ZhCn,
+        );
         // 维度名与点评是中文标签，但指令本身必须是英文。
         assert!(prompt.contains("Current question: Tell me more"));
         assert!(prompt.contains("55/100"));
         assert!(prompt.contains("注意时态"));
+        assert!(prompt.contains("Chinese labels written by the scoring step"));
+        assert!(prompt.contains("Respond in English"));
         assert!(prompt.contains("Always reply in English"));
+    }
+
+    #[test]
+    fn feedback_prompt_follows_the_target_language() {
+        let report = ScoreReport {
+            dimensions: vec![crate::DimensionScore {
+                name: "语法".into(),
+                score: 55,
+                weight: 1.0,
+                comment: Some("注意时态".into()),
+            }],
+            total: 55,
+            comments: vec![],
+            ..Default::default()
+        };
+        let ja = coach_feedback_prompt("x", "y", &report, Language::Ja, UiLanguage::ZhCn);
+        assert!(ja.contains("Respond in Japanese"));
+        assert!(ja.contains("Chinese labels"));
+        assert!(ja.contains("Always reply in Japanese"));
+
+        let fallback = coach_feedback_fallback("x", "y", Language::De);
+        assert!(fallback.contains("Always reply in German"));
     }
 
     #[test]
@@ -444,11 +636,12 @@ mod tests {
             upgrade: Some("I went there yesterday".into()),
             ..Default::default()
         };
-        let system = hint_system_prompt();
+        let system = hint_system_prompt(Language::En, UiLanguage::ZhCn);
         assert!(
             system.contains("中文"),
             "中文提示的 system prompt 必须要求中文"
         );
+        assert!(system.contains("更地道的英语"), "提示里的目标语言没跟上");
         let user = hint_user_message("Describe yesterday", "I go yesterday", &report);
         assert!(user.contains("Describe yesterday"));
         assert!(user.contains("I go yesterday"));
@@ -460,10 +653,71 @@ mod tests {
     }
 
     #[test]
+    fn auxiliary_prompts_follow_the_target_language() {
+        // 切到日语后，小译 / 复盘 / 查词 / 评估都不该再说「英语」。
+        let hint = hint_system_prompt(Language::Ja, UiLanguage::ZhCn);
+        assert!(hint.contains("一直用日语跟阿叩聊天"));
+        assert!(hint.contains("更地道的日语"));
+        assert!(!hint.contains("英语"));
+
+        let review = session_review_prompt(Language::Ja, UiLanguage::ZhCn);
+        assert!(review.contains("你是日语口语教练"));
+        assert!(review.contains("适合练的日语话题"));
+        assert!(!review.contains("英语"));
+
+        let word = define_word_prompt(Language::De, UiLanguage::ZhCn);
+        assert!(word.contains("德语词典"));
+        assert!(word.contains("德语例句"));
+        assert!(!word.contains("英汉"));
+
+        let level = level_assessment_prompt(Language::Ja, UiLanguage::ZhCn);
+        assert!(level.contains("日语水平评估专家"));
+        assert!(level.contains("JLPT"), "日语的等级体系应是 JLPT");
+        assert!(!level.contains("雅思"));
+
+        let de_level = level_assessment_prompt(Language::De, UiLanguage::ZhCn);
+        assert!(de_level.contains("CEFR / Goethe"));
+        assert!(!de_level.contains("CET-6"));
+    }
+
+    #[test]
+    fn note_language_is_independent_of_target_language() {
+        // 练日语、用英文写提示：两个语言轴互不干扰。
+        let hint = hint_system_prompt(Language::Ja, UiLanguage::EnUs);
+        assert!(hint.contains("英文提示助手"));
+        assert!(hint.contains("一直用日语跟阿叩聊天"));
+        assert!(hint.contains("全部用英文"));
+
+        let review = session_review_prompt(Language::Ja, UiLanguage::EnUs);
+        assert!(review.contains("总体评价，用英文"));
+        assert!(review.contains("problem（问题所在，英文）"));
+
+        let word = define_word_prompt(Language::De, UiLanguage::EnUs);
+        assert!(word.contains("面向英文母语者的德语词典"));
+        assert!(word.contains("meaning 用英文写释义"));
+
+        let level = level_assessment_prompt(Language::Es, UiLanguage::EnUs);
+        assert!(level.contains("每条一句英文"));
+        assert!(level.contains("DELE"));
+    }
+
+    #[test]
+    fn english_auxiliary_prompts_keep_the_old_wording() {
+        assert!(hint_system_prompt(Language::En, UiLanguage::ZhCn).contains("一直用英语跟阿叩聊天"));
+        assert!(session_review_prompt(Language::En, UiLanguage::ZhCn).contains("你是英语口语教练"));
+        assert!(level_assessment_prompt(Language::En, UiLanguage::ZhCn).contains("雅思 IELTS"));
+        assert!(level_assessment_prompt(Language::En, UiLanguage::ZhCn).contains("CET-6"));
+    }
+
+    #[test]
     fn chat_prompt_defaults_to_the_teacher() {
         assert_eq!(
-            chat_system_prompt(Persona::Encouraging, None),
-            chat_system_prompt(Persona::Encouraging, Some(crate::roles::default_role()))
+            chat_system_prompt(Persona::Encouraging, None, Language::En),
+            chat_system_prompt(
+                Persona::Encouraging,
+                Some(crate::roles::default_role()),
+                Language::En
+            )
         );
     }
 
@@ -497,7 +751,13 @@ mod tests {
             comments: vec![],
             ..Default::default()
         };
-        let prompt = coach_feedback_prompt("Tell me more", "I go yesterday", &report);
+        let prompt = coach_feedback_prompt(
+            "Tell me more",
+            "I go yesterday",
+            &report,
+            Language::En,
+            UiLanguage::ZhCn,
+        );
         assert!(prompt.contains("55/100"));
         assert!(prompt.contains("注意时态"));
         assert!(prompt.contains("Tell me more"));

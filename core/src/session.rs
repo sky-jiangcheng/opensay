@@ -3,6 +3,7 @@
 //! 这里只定义「有什么」和「能做什么」，不关心底层是 SQLite、内存还是文件。
 //! 具体实现放在 `opensay-store`，测试时可用内存实现。
 
+use crate::config::{Language, UiLanguage};
 use crate::roles::RoleId;
 use crate::scoring::{DimensionScore, Verdict};
 use crate::state::PracticeState;
@@ -27,6 +28,10 @@ pub struct Session {
     pub role: Option<RoleId>,
     /// 这段对话是陪练还是自由对话。
     pub mode: SessionMode,
+    /// Target language fixed at creation; restoring must not rewrite it.
+    pub target_language: Language,
+    /// UI / coach-note language fixed at creation.
+    pub ui_language: UiLanguage,
     /// 这段练习最后一次拿到的总分（没有打分时为 None）。
     ///
     /// 记在会话上，会话列表就能直接显示「这段练得怎么样」——
@@ -210,6 +215,10 @@ pub struct SessionSpec<'a> {
     pub role: Option<RoleId>,
     /// 本次会话的模式（陪练 / 自由对话）。
     pub mode: SessionMode,
+    /// Target language taken from config at creation time.
+    pub target_language: Language,
+    /// UI / coach-note language taken from config at creation time.
+    pub ui_language: UiLanguage,
 }
 
 /// 新建轮次所需的参数。
@@ -279,6 +288,8 @@ pub trait SessionRepo {
         at: i64,
         role: Option<RoleId>,
         mode: SessionMode,
+        target_language: Language,
+        ui_language: UiLanguage,
     ) -> Result<Session, RepoError>;
 
     /// 换陪练对象时同步更新当前会话的记录。

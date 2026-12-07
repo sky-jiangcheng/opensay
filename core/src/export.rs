@@ -207,6 +207,8 @@ mod tests {
             pinned: false,
             role: None,
             mode: crate::session::SessionMode::Coach,
+            target_language: crate::Language::En,
+            ui_language: crate::UiLanguage::ZhCn,
             last_score: None,
         }
     }

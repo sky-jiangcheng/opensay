@@ -122,3 +122,49 @@ fn thresholds_drive_verdict() {
     assert_eq!(report.verdict(&strict), Verdict::NeedsCorrection);
     assert_eq!(report.verdict(&lenient), Verdict::Confirmed);
 }
+
+/// 四份 rubric 预设：权重合计为 1，英语预设与历史默认逐字一致。
+#[test]
+fn rubric_presets_are_well_formed() {
+    use opensay_core::{Language, Rubric};
+
+    let en = Rubric::for_language(Language::En);
+    let default = Config::default().correction.rubric;
+    assert_eq!(en, default, "英语预设必须与默认维度逐字一致");
+
+    for language in [Language::En, Language::Ja, Language::De, Language::Es] {
+        let rubric = Rubric::for_language(language);
+        assert_eq!(rubric.dimensions.len(), 4, "{} 应有四个维度", language.as_str());
+        let sum: f32 = rubric.dimensions.iter().map(|d| d.weight).sum();
+        assert!(
+            (sum - 1.0).abs() < 0.001,
+            "{} 的权重合计是 {sum}",
+            language.as_str()
+        );
+        assert!(rubric.is_builtin_preset(), "预设置自身都认不出来");
+    }
+}
+
+/// examples/rubrics/*.json 与代码里的预设是一份事实：两边不许多一个维度、差一点权重。
+#[test]
+fn example_rubric_files_match_the_code() {
+    use opensay_core::{Language, Rubric};
+
+    let files = [
+        (Language::En, include_str!("../../examples/rubrics/en.json")),
+        (Language::Ja, include_str!("../../examples/rubrics/ja.json")),
+        (Language::De, include_str!("../../examples/rubrics/de.json")),
+        (Language::Es, include_str!("../../examples/rubrics/es.json")),
+    ];
+    for (language, raw) in files {
+        let parsed: serde_json::Value = serde_json::from_str(raw).expect("预设文件应是合法 JSON");
+        let rubric: Rubric = serde_json::from_value(parsed["rubric"].clone())
+            .expect("预设文件里的 rubric 段应能解析");
+        assert_eq!(
+            rubric,
+            Rubric::for_language(language),
+            "{} 的示例文件与代码预设不一致",
+            language.as_str()
+        );
+    }
+}

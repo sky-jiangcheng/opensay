@@ -25,6 +25,12 @@ pub struct TtsRequest {
     /// 音色标识；`None` 表示使用引擎默认音色。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<String>,
+    /// BCP-47 语种（如 `ja-JP`）；`None` 时浏览器按界面语言兜底。
+    ///
+    /// 三方引擎从音色就能推语种，这里主要是给 Web Speech API 用：
+    /// 同一个音色读日语和读英语的发音完全不同，语种不能靠猜。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
     /// 语速，[0.5, 2.0]，1.0 为原速。
     #[serde(default = "default_rate")]
     pub rate: f32,
@@ -38,6 +44,7 @@ impl TtsRequest {
         TtsRequest {
             text: text.into(),
             voice: None,
+            lang: None,
             rate: default_rate(),
             pitch: default_pitch(),
         }
@@ -106,6 +113,7 @@ mod tests {
         let req = TtsRequest {
             text: "hello".into(),
             voice: None,
+            lang: None,
             rate: 3.0,
             pitch: 1.0,
         };
@@ -117,6 +125,7 @@ mod tests {
         let req = TtsRequest {
             text: "hello".into(),
             voice: None,
+            lang: None,
             rate: 1.0,
             pitch: 0.1,
         };
@@ -133,6 +142,7 @@ mod tests {
         let req = TtsRequest {
             text: "你好".into(),
             voice: Some("zh-CN-XiaoxiaoNeural".into()),
+            lang: Some("zh-CN".into()),
             rate: 1.2,
             pitch: 0.9,
         };
