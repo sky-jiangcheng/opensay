@@ -4,7 +4,7 @@
  */
 import { api, ApiError } from '../bridge';
 import { mascotEmpty, mascotImg } from '../mascots';
-import { t } from '../i18n';
+import { languageName, t } from '../i18n';
 import { el, byId, iconLabelButton, scrollBottom } from '../lib/dom';
 import { reportFromScore } from '../lib/verdict';
 import { clock } from '../lib/format';
@@ -185,7 +185,7 @@ export function showWelcome(): void {
   title.append(document.createTextNode(t('welcome.title')));
   wrap.append(title);
   wrap.append(
-    el('p', undefined, t('welcome.body')),
+    el('p', undefined, t('welcome.body', { lang: languageName(store.config?.app?.language) })),
   );
 
   // 选人：换一个人，语气和话题都跟着换。
@@ -223,12 +223,36 @@ export function showWelcome(): void {
   box.append(wrap);
 }
 
-export function system(text: string): void {
+export interface SystemAction {
+  label: string;
+  onClick: () => void;
+}
+
+/**
+ * 对话流里的系统提示。
+ *
+ * 带 `action` 时改成一块可点的提示：光说「去设置里改」等于把活推给用户，
+ * 能一键解决的事就别让他自己找路。
+ */
+export function system(text: string, action?: SystemAction): void {
   const box = byId('messages');
   box.classList.remove('welcome-mode');
   box.querySelector('.welcome')?.remove();
-  const row = el('div', 'msg msg-system');
-  row.append(el('div', 'sys', text));
+  const row = el('div', action ? 'msg msg-notice' : 'msg msg-system');
+  if (action) {
+    const body = el('div', 'notice');
+    body.append(el('span', 'notice-text', text));
+    const btn = el('button', 'btn btn--ghost btn--sm', action.label);
+    btn.type = 'button';
+    btn.addEventListener('click', () => {
+      row.remove();
+      action.onClick();
+    });
+    body.append(btn);
+    row.append(body);
+  } else {
+    row.append(el('div', 'sys', text));
+  }
   box.append(row);
   scrollBottom();
   announce(text);

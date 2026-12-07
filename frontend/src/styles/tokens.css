@@ -63,6 +63,8 @@
   --text: #f6f5ef;
   --text-dim: #bcbab0;
   --text-faint: #8d8b82;
+  /* 次要但「必须读得清」的文案（目标栏、设置说明、模型名）：对比度 ≥4.5:1 */
+  --text-soft: #a6a49a;
   --accent: #d97757;
   --accent-strong: #cd6845;
   --accent-soft: rgba(217, 119, 87, 0.16);
@@ -103,6 +105,7 @@
   --text-strong: var(--text);
   --text-base: var(--text-dim);
   --text-muted: var(--text-faint);
+  --text-read: var(--text-soft);
   --line-hair: var(--line-soft);
   --line-border: var(--line);
   --line-emphasis: var(--line-strong);
@@ -127,6 +130,8 @@
   --text: #1f1e1d;
   --text-dim: #5c5b55;
   --text-faint: #8b8981;
+  /* 次要但「必须读得清」的文案（目标栏、设置说明、模型名）：对比度 ≥4.5:1 */
+  --text-soft: #6b6a63;
   --accent: #c96442;
   --accent-strong: #b85535;
   --accent-soft: rgba(201, 100, 66, 0.11);
@@ -164,6 +169,7 @@
   --text-strong: var(--text);
   --text-base: var(--text-dim);
   --text-muted: var(--text-faint);
+  --text-read: var(--text-soft);
   --line-hair: var(--line-soft);
   --line-border: var(--line);
   --line-emphasis: var(--line-strong);

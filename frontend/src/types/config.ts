@@ -1,7 +1,8 @@
 /** 与 core/src/config.rs 一一对应的配置类型。字段命名遵循 schema 的 snake_case。 */
 
 export type Persona = 'encouraging' | 'strict';
-export type Language = 'en' | 'en-US' | 'en-GB';
+export type Language = 'en' | 'en-US' | 'en-GB' | 'ja' | 'de' | 'es';
+export type UiLanguage = 'zh-CN' | 'en-US' | 'ja-JP' | 'de-DE' | 'es-ES';
 export type ModelSource = 'local' | 'remote' | 'third-party';
 export type TtsEngine = 'browser' | 'edge' | 'openai' | 'azure';
 export type AsrEngine = 'browser' | 'http' | 'edge' | 'custom';
@@ -19,6 +20,10 @@ export interface AppConfig {
   name: string;
   persona: Persona;
   language: Language;
+  /** UI and coach-note language; defaults to zh-CN when absent. */
+  ui_language?: UiLanguage;
+  /** BCP-47 override; falls back to the target language. */
+  voice_locale?: string | null;
   /** 当前选择的对话对象；缺省时后端用默认角色（老师）。 */
   role?: RoleId | null;
 }
@@ -57,6 +62,8 @@ export interface TtsConfig {
   engine: TtsEngine;
   enabled: boolean;
   voice: string | null;
+  /** 按目标语言指定音色，键为语种代码（en / ja / de / es），缺省回落 voice。 */
+  voices?: Record<string, string>;
   rate: number;
   pitch: number;
 }

@@ -74,6 +74,8 @@ export const zh = {
   'action.retry': '重试',
   'action.retryScore': '重试评分',
   'action.restartRound': '重新开始本轮',
+  'model.unreachable':
+    "模型端点 {url} 连不上：先启动 Ollama，或在设置里换一个 provider / 填 API Key。",
   'action.openSettings': '打开设置',
   'action.continueNext': '继续下一轮',
 
@@ -169,12 +171,14 @@ export const zh = {
   'settings.asrEdge': 'Edge 识别',
   'settings.asrCustom': '自定义',
   'settings.asrLanguage': '识别语言',
+  'settings.targetLanguage': '目标语言',
+  'settings.targetLanguageDesc': '角色对话、打分口径、朗读与识别都跟着换。',
   'settings.asrFollow': '跟随应用',
 
   'settings.appearanceTitle': '外观',
   'settings.appearanceDesc': '只影响本机界面，不写入共享配置。',
   'settings.cardTheme': '主题与语言',
-  'settings.cardThemeDesc': '切换立即生效，不需要保存。',
+  'settings.cardThemeDesc': '切换立即生效，不需要保存；界面语言同时决定小译与点评说什么语言。',
   'settings.cardRole': '对话角色',
   'settings.cardRoleDesc': '换个人陪你练：语气、话题、开场都会跟着换。',
   'settings.cardProfile': '我的成长',
@@ -297,7 +301,13 @@ export const zh = {
   'goal.dims': '评分维度 {dims}',
   'goal.freeNote': '不打分，只做语言交换',
   'goal.target': '本轮目标',
-  'goal.answer': '用英文作答',
+  'goal.answer': '用{lang}作答',
+  'language.en': '英语',
+  'language.ja': '日语',
+  'language.de': '德语',
+  'language.es': '西班牙语',
+  'language.en-US': '英语（美）',
+  'language.en-GB': '英语（英）',
   'goal.pass': '≥ {score} 分通过',
   'goal.attempted': '已尝试 {n}/{max}',
 
@@ -305,6 +315,15 @@ export const zh = {
   'dim.natural': '用词地道性',
   'dim.variety': '句式多样性',
   'dim.coherence': '连贯性',
+  'dim.jaGrammar': '语法与助词',
+  'dim.jaRegister': '敬语与文体',
+  'dim.jaWording': '用词与搭配',
+  'dim.jaFlow': '连贯与自然度',
+  'dim.deCase': '语法：格与性',
+  'dim.deWordOrder': '语序与从句',
+  'dim.register': '用词与语域',
+  'dim.esConjugation': '动词变位与式',
+  'dim.esSerEstar': 'ser/estar 与介词',
 
   'model.configMissing': '配置未加载',
   'model.preview': '浏览器预览 · 未连接桌面运行时',
@@ -338,6 +357,18 @@ export const zh = {
   'walk.empty': '这个会话还没有消息记录，直接开始作答吧。',
   'walk.prevAnswer': '上一轮回答（历史不可用）',
   'restore.done': '已恢复会话「{topic}」，第 {round} 轮',
+  'restore.languageMismatch':
+    '这是{lang}会话，当前目标语言是{current}；接着对话会用{current}回复。',
+  'restore.switchLanguage': '改用{lang}',
+  'restore.switched': '目标语言已切换为{lang}',
+  'restore.switchFailed': '切换目标语言失败：{msg}',
+
+  'lang.en': '英语',
+  'lang.en-US': '英语（美音）',
+  'lang.en-GB': '英语（英音）',
+  'lang.ja': '日语',
+  'lang.de': '德语',
+  'lang.es': '西班牙语',
   'restore.failed': '恢复会话失败：{msg}',
   'restore.noSnapshot': '后端没有返回这个会话的状态',
   'restore.currentPrompt': '当前问题',
@@ -347,7 +378,7 @@ export const zh = {
 
   'welcome.title': '今天想练什么？',
   'welcome.body':
-    '设定一个话题，用英文作答。我会按四个维度打分，并给出像老师一样的反馈。',
+    '设定一个话题，用{lang}作答。我会按四个维度打分，并给出像老师一样的反馈。',
 
   'restart.done': '已重新开始本轮，请重新作答。',
   'restart.failed': '重新开始失败',

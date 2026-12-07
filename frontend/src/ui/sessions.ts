@@ -9,6 +9,7 @@ import { clockOf, isSameDay, monthDayLabel } from '../lib/format';
 import { authoritativeVerdict } from '../lib/verdict';
 import { setIcon } from '../icons';
 import { isSnapshot, store, thresholds } from '../state/store';
+import type { Language } from '../types/config';
 import type { MessageRecord, Session, SessionExport, SessionSort } from '../types/desktop';
 import {
   addMessage,
@@ -22,7 +23,8 @@ import {
 import { renderGoal, renderHeader, updateSendState, applyMode, showChatView } from './shell';
 import { attachScore } from './score';
 import { renderTimeline } from './timeline';
-import { coachLabel } from './roles';
+import { coachLabel, setRoleInfos } from './roles';
+import { renderMic } from './voice';
 import { openReview } from './review';
 import type { Mode } from '../lib/types';
 
@@ -341,6 +343,42 @@ async function togglePin(s: Session): Promise<void> {
   }
 }
 
+/** 语种在界面上的名字（英语 / 日本語 / Deutsch…），按当前界面语言取。 */
+function languageName(code: string): string {
+  return t(`lang.${code}`);
+}
+
+/**
+ * 会话的语言和当前设置不一致时的提示。
+ *
+ * 恢复出来的历史是日语，但接着聊会用当前设置的语言回复——不说明白，
+ * 用户只会觉得「它怎么突然换语言了」。能给一键对齐就别让人自己去设置里翻。
+ */
+function warnLanguageMismatch(sessionLanguage: Language, current: Language): void {
+  const lang = languageName(sessionLanguage);
+  const now = languageName(current);
+  system(t('restore.languageMismatch', { lang, current: now }), {
+    label: t('restore.switchLanguage', { lang }),
+    onClick: () => {
+      void switchTargetLanguage(sessionLanguage);
+    },
+  });
+}
+
+/** 把目标语言对齐到会话的语言：预设评分维度、音色 locale、角色话题一起跟着换。 */
+async function switchTargetLanguage(language: Language): Promise<void> {
+  try {
+    store.config = await api.saveTargetLanguage(language);
+    setRoleInfos(await api.listRoles());
+    renderHeader();
+    renderGoal();
+    renderMic();
+    system(t('restore.switched', { lang: languageName(language) }));
+  } catch (e) {
+    system(t('restore.switchFailed', { msg: errorMessage(e) }));
+  }
+}
+
 /** 恢复会话：拉回状态机快照并重放历史对话。 */
 export async function openSession(s: Session): Promise<void> {
   if (store.busy) return;
@@ -400,6 +438,11 @@ export async function openSession(s: Session): Promise<void> {
     if (store.mode !== 'free' && restored.state !== 'turn_complete') {
       const prompt = restored.prompt.trim() || s.topic.trim();
       if (prompt) currentPromptCard(prompt);
+    }
+    // 语言不一致要说在明处：新回复跟的是当前设置，不是这段历史。
+    const current = store.config?.app?.language ?? 'en';
+    if (s.target_language && s.target_language !== current) {
+      warnLanguageMismatch(s.target_language, current);
     }
     scrollBottom();
   } catch (e) {

@@ -8,12 +8,14 @@ import { getVersion } from '@tauri-apps/api/app';
 import type {
   AsrEngine,
   Config,
+  Language,
   Persona,
   ProviderId,
   ProviderInfo,
   RoleId,
   RoleInfo,
   TtsEngine,
+  UiLanguage,
 } from './types/config';
 import type {
   AsrResult,
@@ -154,6 +156,9 @@ export const api = {
   /** 换陪练对象：写入配置并同步当前会话的角色记录。 */
   setRole: (role: RoleId) => call<Config>('set_role', { role }),
 
+  /** 只探端点通不通（TCP），用于启动时提醒「模型根本没连上」。不花额度。 */
+  probeEndpoint: (baseUrl: string) => call<boolean>('probe_endpoint', { baseUrl }),
+
   /** 拉取供应商可用模型列表；不支持该接口的供应商会返回错误，界面回退到手动输入。 */
   listModels: (baseUrl: string, apiKey?: string | null) =>
     call<string[]>('list_models', { baseUrl, apiKey: apiKey ?? null }),
@@ -168,6 +173,7 @@ export const api = {
     chatModelId?: string | null;
     chatTemperature?: number | null;
     persona: Persona;
+    language?: Language;
     confirmScore: number;
     autoPassScore: number;
     maxAttempts: number;
@@ -188,6 +194,14 @@ export const api = {
     chatModelId?: string | null;
     chatTemperature?: number | null;
   }) => call<Config>('configure_provider', args),
+
+  /** 界面与提示语言：即时落盘（不等整份设置保存）。 */
+  saveUiLanguage: (uiLanguage: UiLanguage) =>
+    call<Config>('save_ui_language', { uiLanguage }),
+
+  /** 目标语言：连预设评分维度与音色 locale 一起切。 */
+  saveTargetLanguage: (targetLanguage: Language) =>
+    call<Config>('save_target_language', { targetLanguage }),
 
   savePreferences: (args: {
     persona: Persona;

@@ -8,6 +8,7 @@ import { api, desktopReady, onChatReset, onToken, onTts } from './bridge';
 import { createBrowserTts } from './tts/browser';
 import { applyI18n, getLang, loadLang, setLang, t, type Lang } from './i18n';
 import { el, byId } from './lib/dom';
+import { langOfUiLanguage, UI_LANGUAGE_BY_LANG } from './lib/locale';
 import type { Mode, View } from './lib/types';
 import { store } from './state/store';
 import {
@@ -51,7 +52,7 @@ import {
   openSettings,
   refreshRoleCard,
 } from './ui/settings';
-import { setProviderInfos } from './lib/labels';
+import { providerBaseUrl, setProviderInfos } from './lib/labels';
 import { renderMic, setMicState, toggleMic } from './ui/voice';
 import { copyLan, renderLan, toggleLan } from './ui/lan';
 import { refreshCoachLabels, refreshRolePickers, setRoleInfos } from './ui/roles';
@@ -148,6 +149,39 @@ export function switchLang(lang: Lang): void {
 
   // 欢迎页没有历史消息，可以随语言重绘；已追加的消息保持原样。
   if (document.querySelector('.welcome')) showWelcome();
+}
+
+/**
+ * 启动时的模型连通性预检。
+ *
+ * 只探 TCP：不打模型接口、不花额度，也不会把「自定义端点不支持 /models」误判成故障。
+ * 连不上就挂一条横幅，并给一个直达设置的口子——本地优先的产品里，
+ * 模型不可达等于整个练习不可用，这件事必须发生在用户开口之前。
+ */
+async function warnIfModelUnreachable(): Promise<void> {
+  if (!desktopReady) return;
+  const cfg = store.config;
+  if (!cfg) return;
+  const baseUrl = cfg.model.base_url || providerBaseUrl(cfg.model.provider ?? 'custom');
+  if (!baseUrl) return;
+  let reachable = true;
+  try {
+    reachable = await api.probeEndpoint(baseUrl);
+  } catch {
+    return; // 探测本身失败不代表模型不可用，安静放过。
+  }
+  if (reachable) return;
+  const banner = byId('startup-banner');
+  const row = el('div', 'startup-warning');
+  row.append(
+    el('span', undefined, t('model.unreachable', { url: baseUrl })),
+  );
+  const btn = el('button', 'startup-warning-action', t('action.openSettings'));
+  btn.type = 'button';
+  btn.addEventListener('click', () => openSettings());
+  row.append(btn);
+  banner.append(row);
+  banner.classList.remove('hidden');
 }
 
 // --- 事件绑定 ---------------------------------------------------------------
@@ -324,7 +358,14 @@ async function boot(): Promise<void> {
   bindEvents();
   // 设置页切换界面语言时由设置模块派发事件，这里统一处理重绘。
   document.addEventListener('opensay:ui-lang', (e) => {
-    switchLang((e as CustomEvent<string>).detail as Lang);
+    const lang = (e as CustomEvent<string>).detail as Lang;
+    switchLang(lang);
+    // 界面语言也是「小译 / 点评 / 复盘」的说话语言：同步落盘，CLI 与提示词立刻跟上。
+    if (desktopReady) {
+      void api.saveUiLanguage(UI_LANGUAGE_BY_LANG[lang]).catch(() => {
+        /* 落盘失败不影响界面切换 */
+      });
+    }
   });
   // 换陪练对象：重绘欢迎页与顶栏，让新角色立刻可见。
   document.addEventListener('opensay:role-change', () => {
@@ -392,6 +433,9 @@ async function boot(): Promise<void> {
 
   try {
     store.config = await api.config();
+    // 界面语言以共享配置为准：换台机器打开也保持一致（本机偏好只影响主题）。
+    const fromConfig = langOfUiLanguage(store.config?.app?.ui_language);
+    if (fromConfig) switchLang(fromConfig);
     renderModel();
     renderGoal();
     renderMic();
@@ -409,6 +453,8 @@ async function boot(): Promise<void> {
   const banner = byId('startup-banner');
   banner.replaceChildren(...warnings.map((warning) => el('div', 'startup-warning', warning)));
   banner.classList.toggle('hidden', warnings.length === 0);
+  // 模型端点连不上 = 一句话都练不了。启动时先探一次 TCP，别等用户打完再报错。
+  void warnIfModelUnreachable();
 
   try {
     await refreshSessions();

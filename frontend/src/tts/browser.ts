@@ -12,6 +12,7 @@
  * ```
  */
 
+import { localeOf } from '../lib/locale';
 import type { TtsRequest } from '../types/tts';
 import { TTS_EVENT } from '../types/tts';
 
@@ -41,12 +42,7 @@ interface SpeechSynthesisUtteranceCtor {
   new (text: string): SpeechSynthesisUtteranceLike;
 }
 
-/** 目标语种。语言与配置里的 `app.language` 对应。 */
-const LANG_BY_CODE: Record<string, string> = {
-  en: 'en-US',
-  'en-US': 'en-US',
-  'en-GB': 'en-GB',
-};
+// 语种 → BCP-47 的唯一映射在 lib/locale.ts，TTS 与 ASR 共用一份。
 
 export interface BrowserTts {
   /** 开始监听 `opensay://tts` 事件。返回取消监听函数。 */
@@ -77,7 +73,7 @@ function resolveUtteranceCtor(): SpeechSynthesisUtteranceCtor | null {
  * @param language 配置里的 `app.language`，用于选择语音语种。
  */
 export function createBrowserTts(language = 'en'): BrowserTts {
-  const lang = LANG_BY_CODE[language] ?? 'en-US';
+  const lang = localeOf(language) ?? 'en-US';
 
   const pickVoice = (voices: SpeechSynthesisVoiceLike[], wanted?: string) => {
     if (wanted) {
@@ -99,7 +95,8 @@ export function createBrowserTts(language = 'en'): BrowserTts {
     synth.cancel();
 
     const utterance = new Ctor(request.text);
-    utterance.lang = lang;
+    // 后端随请求带来了语种就用它：同一个音色读日语和读英语，发音完全不同。
+    utterance.lang = request.lang || lang;
     utterance.rate = request.rate;
     utterance.pitch = request.pitch;
     utterance.voice = pickVoice(synth.getVoices(), request.voice ?? undefined);

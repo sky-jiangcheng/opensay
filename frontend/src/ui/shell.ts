@@ -11,7 +11,7 @@ import { el, byId } from '../lib/dom';
 import { dimensionLabel, providerLabel, stateLabel } from '../lib/labels';
 import { clampSideWidth, parseSideWidth, SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN } from '../lib/sidebar';
 import { thresholds, store } from '../state/store';
-import { t } from '../i18n';
+import { t, languageName } from '../i18n';
 import { icon, setIcon } from '../icons';
 import type { Mode, Theme, View } from '../lib/types';
 import { profileBlock, renderAwards } from './family';
@@ -467,7 +467,7 @@ export function renderGoal(): void {
 
   const limits = thresholds(store.config);
   bar.append(el('span', undefined, t('goal.target')));
-  bar.append(el('b', undefined, t('goal.answer')));
+  bar.append(el('b', undefined, t('goal.answer', { lang: languageName(store.config?.app?.language) })));
   bar.append(el('span', 'sep', '·'));
   bar.append(el('b', undefined, t('goal.pass', { score: limits.confirm })));
   bar.append(el('span', 'sep goal-dim-sep', '·'));

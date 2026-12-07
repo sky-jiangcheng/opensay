@@ -270,6 +270,7 @@ fn http_tts_engine_returns_audio_bytes() {
     let request = opensay_core::TtsRequest {
         text: "Hello there".to_string(),
         voice: None,
+        lang: Some("en-US".to_string()),
         rate: 1.0,
         pitch: 1.0,
     };

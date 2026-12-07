@@ -5,6 +5,7 @@
 import { api, desktopReady } from '../bridge';
 import { blobToBase64, startRecording } from '../asr/recorder';
 import { createBrowserAsr } from '../asr/browser';
+import { localeOf } from '../lib/locale';
 import { t } from '../i18n';
 import { byId } from '../lib/dom';
 import type { MicState } from '../lib/types';
@@ -12,10 +13,14 @@ import { store } from '../state/store';
 import { announce, errorMessage, hideListening, showListening, system } from './messages';
 import { updateSendState } from './shell';
 
-/** 识别语种：优先 asr.language，其次跟随 app.language。 */
+/** 识别语种：优先 asr.language，其次 app.voice_locale，最后按目标语言推导 BCP-47。 */
 export function asrLanguage(): string {
-  const raw = store.config?.asr?.language ?? store.config?.app?.language ?? 'en';
-  return raw === 'en' ? 'en-US' : raw;
+  const explicit = store.config?.asr?.language;
+  if (explicit) return explicit;
+  const locale = store.config?.app?.voice_locale;
+  if (locale) return locale;
+  const target = store.config?.app?.language ?? 'en';
+  return localeOf(target) ?? target;
 }
 
 export function setMicState(next: MicState): void {

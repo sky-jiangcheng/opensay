@@ -100,3 +100,144 @@ export const familyEn: Record<string, string> = {
   'award.round.silver': 'Silver',
   'award.round.bronze': 'Bronze',
 };
+
+export const familyJa: Record<string, string> = {
+  'family.empty.sessions': 'まだ練習記録がありません。一言話せばカーが相手をします。',
+  'family.empty.timeline': 'まだ軌跡がありません。1ラウンドで各ステップが記録されます。',
+  'family.empty.mistakes': '{below} 未満の記録はありません。安定しています。',
+  'family.empty.progress': 'まだ採点記録がありません。1ラウンドで傾向が見えます。',
+  'family.empty.restore': 'このセッションはまだメッセージがありません。そのまま回答を始めてください。',
+
+  'family.score.pass': 'これで十分です。',
+  'family.score.retry': 'もう一度。この一文をもう少し磨きましょう。',
+
+  'family.listening': '聞き取り中…',
+
+  'family.who.kou': 'コウ',
+  'family.who.grey': 'グレイ',
+  'family.who.ka': 'カー',
+  'family.who.mum': 'お母さん',
+  'family.who.dad': 'お父さん',
+  'family.who.pulu': 'プル',
+  'family.who.yi': 'イー',
+  'family.who.hint': '開口ファミリー',
+
+  'family.role.kou': 'あなた自身——このアプリの主人公',
+  'family.role.grey': '間違いを直してくれる厳しい先生',
+  'family.role.ka': '隣の席の同級生。噂話が大好き',
+  'family.role.mum': '早く寝なさいと急かす人',
+  'family.role.dad': '運動や修理に連れ出してくれる人',
+  'family.role.pulu': '窓辺の小さなインコ。無邪気で可愛い',
+  'family.role.yi': '隣に座っている中国語のヒント役',
+
+  'family.settings.title': '開口ファミリー',
+  'family.settings.note': '画面の登場人物にはそれぞれ役割があります。アイコンより顔で覚えるほうが早いです。',
+
+  'profile.name': 'コウ',
+  'profile.level': 'Lv.{level}',
+  'profile.best': '最高 {score} 点',
+
+  'award.crown': '{count} 回クリア',
+  'award.gold': '金メダル {count} 個',
+  'award.silver': '銀メダル {count} 個',
+  'award.bronze': '銅メダル {count} 個',
+
+  'award.round.crown': 'クリア',
+  'award.round.gold': '金',
+  'award.round.silver': '銀',
+  'award.round.bronze': '銅',
+};
+
+export const familyDe: Record<string, string> = {
+  'family.empty.sessions': 'Noch keine Übung — ein Satz und Ka ist dabei.',
+  'family.empty.timeline': 'Noch kein Verlauf — eine Runde hält jeden Schritt fest.',
+  'family.empty.mistakes': 'Nichts unter {below} — stabil bisher.',
+  'family.empty.progress': 'Noch keine Bewertungen — eine Runde zeigt den Trend.',
+  'family.empty.restore': 'Diese Sitzung hat noch keine Nachrichten — einfach antworten.',
+
+  'family.score.pass': 'Das passt.',
+  'family.score.retry': 'Noch einmal — wir feilen an diesem Satz.',
+
+  'family.listening': 'Hört zu…',
+
+  'family.who.kou': 'Kou',
+  'family.who.grey': 'Grey',
+  'family.who.ka': 'Ka',
+  'family.who.mum': 'Mama',
+  'family.who.dad': 'Papa',
+  'family.who.pulu': 'Pulu',
+  'family.who.yi': 'Yi',
+  'family.who.hint': 'Die OpenSay-Familie',
+
+  'family.role.kou': 'Du — die Hauptfigur der ganzen App',
+  'family.role.grey': 'Der strenge Korrektor',
+  'family.role.ka': 'Deine Sitznachbarin, immer für Klatsch zu haben',
+  'family.role.mum': 'Die dich ins Bett nörgelt',
+  'family.role.dad': 'Der mit dir Dinge repariert',
+  'family.role.pulu': 'Der kleine Papagei auf der Fensterbank',
+  'family.role.yi': 'Der Chinesisch-Helfer an deiner Seite',
+
+  'family.settings.title': 'Die OpenSay-Familie',
+  'family.settings.note': 'Jede Figur hat eine Aufgabe — Gesichter merkt man sich schneller als Symbole.',
+
+  'profile.name': 'Kou',
+  'profile.level': 'Lv.{level}',
+  'profile.best': 'Bestes {score}',
+
+  'award.crown': '{count}× geschafft',
+  'award.gold': 'Gold {count}×',
+  'award.silver': 'Silber {count}×',
+  'award.bronze': 'Bronze {count}×',
+
+  'award.round.crown': 'Geschafft',
+  'award.round.gold': 'Gold',
+  'award.round.silver': 'Silber',
+  'award.round.bronze': 'Bronze',
+};
+
+export const familyEs: Record<string, string> = {
+  'family.empty.sessions': 'Aún sin práctica: di una frase y Ka se pone.',
+  'family.empty.timeline': 'Aún sin rastro: una ronda registra cada paso.',
+  'family.empty.mistakes': 'Nada por debajo de {below}: vas firme.',
+  'family.empty.progress': 'Aún sin puntuaciones: una ronda muestra la tendencia.',
+  'family.empty.restore': 'Esta sesión aún no tiene mensajes: empieza a responder.',
+
+  'family.score.pass': 'Eso es.',
+  'family.score.retry': 'Otra vez: pulimos esta frase.',
+
+  'family.listening': 'Escuchando…',
+
+  'family.who.kou': 'Kou',
+  'family.who.grey': 'Grey',
+  'family.who.ka': 'Ka',
+  'family.who.mum': 'Mamá',
+  'family.who.dad': 'Papá',
+  'family.who.pulu': 'Pulu',
+  'family.who.yi': 'Yi',
+  'family.who.hint': 'La familia OpenSay',
+
+  'family.role.kou': 'Tú: el protagonista de toda la app',
+  'family.role.grey': 'El corrector estricto',
+  'family.role.ka': 'Tu compañera de pupitre, siempre lista para el cotilleo',
+  'family.role.mum': 'La que te insiste para que te acuestes',
+  'family.role.dad': 'El que arregla cosas contigo',
+  'family.role.pulu': 'El lorito de la ventana',
+  'family.role.yi': 'El ayudante de chino sentado a tu lado',
+
+  'family.settings.title': 'La familia OpenSay',
+  'family.settings.note': 'Cada personaje tiene su papel: las caras se recuerdan antes que los iconos.',
+
+  'profile.name': 'Kou',
+  'profile.level': 'Lv.{level}',
+  'profile.best': 'Mejor {score}',
+
+  'award.crown': '{count}× superadas',
+  'award.gold': 'Oro {count}×',
+  'award.silver': 'Plata {count}×',
+  'award.bronze': 'Bronce {count}×',
+
+  'award.round.crown': 'Superada',
+  'award.round.gold': 'Oro',
+  'award.round.silver': 'Plata',
+  'award.round.bronze': 'Bronce',
+};

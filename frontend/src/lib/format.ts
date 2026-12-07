@@ -13,23 +13,33 @@ export function clockOf(ts: number): string {
   return clock(d);
 }
 
-/** 会话分组的日期：中文用「M月D日」，英文用「MMM D」。 */
+/** 界面语言 → 日期格式用的 locale。少写一种语言就会掉回中文「12月4日」。 */
+const DATE_LOCALE: Record<Lang, string> = {
+  zh: 'zh-CN',
+  en: 'en-US',
+  ja: 'ja-JP',
+  de: 'de-DE',
+  es: 'es-ES',
+};
+
+/** 会话分组的日期：按界面语言的惯用格式（中文「3月5日」、英文「Mar 5」、德语「5. März」）。 */
 export function monthDayLabel(d: Date, lang: Lang): string {
-  if (lang === 'en') {
-    return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(d);
-  }
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat(DATE_LOCALE[lang] ?? 'en-US', {
+    month: 'short',
+    day: 'numeric',
+  }).format(d);
 }
 
 /**
- * 会话分组的短日期：英文用 M/D，中文沿用 M/D。
- * 英文下不再复用 monthDayLabel 的「Mar 5」，否则长短两版完全一样。
+ * 短日期（折线图坐标）：同样跟着界面语言走，不再固定成「M/D」。
  */
 export function monthDayShort(d: Date, lang: Lang): string {
-  if (lang === 'en') {
-    return new Intl.DateTimeFormat('en', { month: 'numeric', day: 'numeric' }).format(d);
-  }
-  return `${d.getMonth() + 1}/${d.getDate()}`;
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat(DATE_LOCALE[lang] ?? 'en-US', {
+    month: 'numeric',
+    day: 'numeric',
+  }).format(d);
 }
 
 /** 本地时区的日期分组键，用于把同一天的记录放进同一个桶。 */

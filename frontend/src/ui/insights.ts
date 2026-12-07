@@ -61,7 +61,11 @@ export function mountInsights(): void {
     btn.setAttribute('role', 'tab');
     btn.setAttribute('aria-selected', String(def.id === activeTab));
     setIcon(btn, def.icon);
-    btn.append(el('span', undefined, t(def.labelKey)));
+    const label = el('span', undefined, t(def.labelKey));
+    // 页签是启动时拼一次的静态结构，之后 applyI18n 管不到它；
+    // 打上 data-i18n，切语言时才能跟着变（否则英文界面里永远写着「错题 / 进步 / 评估」）。
+    label.dataset.i18n = def.labelKey;
+    btn.append(label);
     btn.addEventListener('click', () => switchTab(def.id));
     tabs.append(btn);
   }
@@ -370,6 +374,11 @@ function refreshActiveTab(): void {
 /** 语言切换后重绘洞察页（如果当前打开着）。 */
 export function refreshInsights(): void {
   if (byId('insights').classList.contains('hidden')) return;
+  // 页签文字也要重来一遍：它们不是 sub-tab 内容，refreshActiveTab 不会碰。
+  document.querySelectorAll<HTMLElement>('.insights-tabs [data-i18n]').forEach((node) => {
+    const key = node.dataset.i18n;
+    if (key) node.textContent = t(key);
+  });
   // 动态拼出来的文案不受 applyI18n 管，按当前 sub-tab 重画一遍。
   if (activeTab === 'assessment') rerenderAssessment();
   else refreshActiveTab();

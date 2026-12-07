@@ -127,5 +127,9 @@ export function refreshProfileBlocks(): void {
     const fresh = profileBlock();
     block.replaceChildren(...Array.from(fresh.childNodes));
   }
+  // 侧栏那块是「把 profileBlock 的子节点塞进 #side-profile」，本身没有 .profile-block，
+  // 早先只刷 .profile-block，于是英文界面里侧栏永远留着「阿叩」。
+  const side = document.querySelector<HTMLElement>('#side-profile');
+  if (side) side.replaceChildren(...Array.from(profileBlock().childNodes));
   renderAwards();
 }

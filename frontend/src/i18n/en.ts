@@ -73,6 +73,8 @@ export const en: Record<keyof typeof zh, string> = {
   'action.retry': 'Retry',
   'action.retryScore': 'Retry scoring',
   'action.restartRound': 'Restart round',
+  'model.unreachable':
+    "Model endpoint {url} is unreachable. Start Ollama first, or switch provider / add an API key in Settings.",
   'action.openSettings': 'Open settings',
   'action.continueNext': 'Continue to next round',
 
@@ -168,12 +170,14 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.asrEdge': 'Edge recognition',
   'settings.asrCustom': 'Custom',
   'settings.asrLanguage': 'Recognition language',
+  'settings.targetLanguage': 'Target language',
+  'settings.targetLanguageDesc': 'Drives the role chat, scoring, speech and recognition.',
   'settings.asrFollow': 'Follow app',
 
   'settings.appearanceTitle': 'Appearance',
   'settings.appearanceDesc': 'Affects this device only; never written to the shared config.',
   'settings.cardTheme': 'Theme and language',
-  'settings.cardThemeDesc': 'Applies immediately — nothing to save.',
+  'settings.cardThemeDesc': 'Applies immediately, nothing to save; the UI language also drives coach notes.',
   'settings.cardRole': 'Practice partner',
   'settings.cardRoleDesc': 'Switch people and the voice, the topics and the opening all change.',
   'settings.cardProfile': 'Your growth',
@@ -297,7 +301,13 @@ export const en: Record<keyof typeof zh, string> = {
   'goal.dims': 'Scored on {dims}',
   'goal.freeNote': 'No scoring, just language exchange',
   'goal.target': 'This round',
-  'goal.answer': 'Answer in English',
+  'goal.answer': 'Answer in {lang}',
+  'language.en': 'English',
+  'language.ja': 'Japanese',
+  'language.de': 'German',
+  'language.es': 'Spanish',
+  'language.en-US': 'English (US)',
+  'language.en-GB': 'English (UK)',
   'goal.pass': 'Pass at ≥ {score}',
   'goal.attempted': 'Attempt {n}/{max}',
 
@@ -305,6 +315,15 @@ export const en: Record<keyof typeof zh, string> = {
   'dim.natural': 'Natural wording',
   'dim.variety': 'Sentence variety',
   'dim.coherence': 'Coherence',
+  'dim.jaGrammar': 'Particles & grammar',
+  'dim.jaRegister': 'Register & politeness',
+  'dim.jaWording': 'Word choice & collocation',
+  'dim.jaFlow': 'Flow & naturalness',
+  'dim.deCase': 'Case & gender',
+  'dim.deWordOrder': 'Word order & clauses',
+  'dim.register': 'Register & word choice',
+  'dim.esConjugation': 'Conjugation & mood',
+  'dim.esSerEstar': 'Ser/estar & prepositions',
 
   'model.configMissing': 'Config not loaded',
   'model.preview': 'Browser preview · desktop runtime not connected',
@@ -339,6 +358,18 @@ export const en: Record<keyof typeof zh, string> = {
   'walk.empty': 'This session has no messages yet—just start answering.',
   'walk.prevAnswer': 'Previous answer (history unavailable)',
   'restore.done': 'Restored “{topic}” · round {round}',
+  'restore.languageMismatch':
+    'This is a {lang} session, but your target language is {current}. New replies will be in {current}.',
+  'restore.switchLanguage': 'Switch to {lang}',
+  'restore.switched': 'Target language switched to {lang}',
+  'restore.switchFailed': 'Could not switch target language: {msg}',
+
+  'lang.en': 'English',
+  'lang.en-US': 'English (US)',
+  'lang.en-GB': 'English (UK)',
+  'lang.ja': 'Japanese',
+  'lang.de': 'German',
+  'lang.es': 'Spanish',
   'restore.failed': "Couldn't restore session: {msg}",
   'restore.noSnapshot': 'The backend returned no state for this session',
   'restore.currentPrompt': 'Current question',
@@ -348,7 +379,7 @@ export const en: Record<keyof typeof zh, string> = {
 
   'welcome.title': 'What do you want to practice today?',
   'welcome.body':
-    "Set a topic and answer in English. I'll score you on four dimensions, then give coach-style feedback.",
+    "Set a topic and answer in {lang}. I'll score you on four dimensions, then give coach-style feedback.",
 
   'restart.done': 'Round restarted. Please answer again.',
   'restart.failed': "Couldn't restart the round",

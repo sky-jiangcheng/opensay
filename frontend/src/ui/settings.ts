@@ -7,12 +7,19 @@
  * 3. **不碰过的字段不被改写**——供应商切换按家保留草稿，保存只写用户显式改过的项。
  */
 import { api } from '../bridge';
-import { getLang, t } from '../i18n';
+import { getLang, languageName, t } from '../i18n';
 import { byId, el } from '../lib/dom';
-import { providerBaseUrl, providerLabel, providerNote, providerInfos } from '../lib/labels';
+import {
+  dimensionLabel,
+  providerBaseUrl,
+  providerLabel,
+  providerNote,
+  providerInfos,
+} from '../lib/labels';
 import { store, thresholds } from '../state/store';
 import type {
   AsrEngine,
+  Language,
   Persona,
   ProviderId,
   TtsEngine,
@@ -24,7 +31,7 @@ import { renderMic } from './voice';
 import { icon } from '../icons';
 import { FAMILY_MEMBERS, familyMemberHtml } from '../mascots';
 import { profileBlock, renderAwards } from './family';
-import { currentRole, rolePicker, roleRelation } from './roles';
+import { currentRole, rolePicker, roleRelation, setRoleInfos } from './roles';
 
 type SectionId = 'model' | 'practice' | 'voice' | 'appearance' | 'sync';
 
@@ -38,6 +45,7 @@ interface FormValues {
   chatModelId: string;
   chatTemperature: string;
   persona: Persona;
+  language: Language;
   confirmScore: string;
   autoPassScore: string;
   maxAttempts: string;
@@ -108,6 +116,29 @@ function segmented(
     )
     .join('');
   return `<div class="segmented" id="${id}" role="radiogroup">${items}</div>`;
+}
+
+/** 可选的目标语言：代码 + 该语言的自称，选项文案按当前界面语言生成。 */
+const TARGET_LANGUAGES: Array<[string, string]> = [
+  ['en', 'English'],
+  ['en-US', 'English (US)'],
+  ['en-GB', 'English (UK)'],
+  ['ja', '日本語'],
+  ['de', 'Deutsch'],
+  ['es', 'Español'],
+];
+
+/**
+ * 目标语言下拉的选项文案。
+ *
+ * 以前写死「英语 English」，德语界面下还是中文——选项是和界面语言同一层的东西，
+ * 得跟字典一起变；只有在自称与译名不同时才补上自称，方便按母语找。
+ */
+function optionLabel(code: string, endonym: string): string {
+  const localized = languageName(code);
+  return localized.toLowerCase() === endonym.toLowerCase()
+    ? localized
+    : `${localized} ${endonym}`;
 }
 
 function settingsMarkup(): string {
@@ -244,6 +275,15 @@ function settingsMarkup(): string {
                 </div>
               </div>
               <div class="card-body">
+                ${field(
+                  'settings.targetLanguage',
+                  '目标语言',
+                  `<select class="select" id="f-language">
+${TARGET_LANGUAGES.map(([code, endonym]) => `                     <option value="${code}">${optionLabel(code, endonym)}</option>`).join('\n')}
+                   </select>`,
+                  'settings.targetLanguageDesc',
+                  '角色对话、打分口径、朗读与识别都跟着换。',
+                )}
                 ${field(
                   'settings.persona',
                   '老师风格',
@@ -406,6 +446,9 @@ function settingsMarkup(): string {
                   segmented('f-ui-lang', [
                     { value: 'zh', label: '中文' },
                     { value: 'en', label: 'English' },
+                    { value: 'ja', label: '日本語' },
+                    { value: 'de', label: 'Deutsch' },
+                    { value: 'es', label: 'Español' },
                   ]),
                 )}
               </div>
@@ -523,6 +566,7 @@ function readValues(): FormValues {
     chatModelId: num('f-chat-model'),
     chatTemperature: num('f-chat-temp'),
     persona: activeValue('f-persona') as Persona,
+    language: byId<HTMLSelectElement>('f-language').value as Language,
     confirmScore: num('f-confirm'),
     autoPassScore: num('f-auto'),
     maxAttempts: num('f-max'),
@@ -618,7 +662,7 @@ function renderRubric(): void {
   for (const dim of dims) {
     const row = el('div', 'rubric-row');
     const head = el('div', 'rubric-head');
-    head.append(el('span', 'rubric-name', dim.name));
+    head.append(el('span', 'rubric-name', dimensionLabel(dim.name)));
     head.append(el('span', 'rubric-weight', `${Math.round(dim.weight * 100)}%`));
     const track = el('div', 'rubric-track');
     const fill = el('div', 'rubric-fill');
@@ -772,6 +816,7 @@ export async function saveSettings(): Promise<void> {
       chatModelId: values.chatModelId.trim(),
       chatTemperature: toNumber(values.chatTemperature),
       persona: values.persona,
+      language: values.language,
       confirmScore: Number(values.confirmScore),
       autoPassScore: Number(values.autoPassScore),
       maxAttempts: Number(values.maxAttempts),
@@ -789,10 +834,18 @@ export async function saveSettings(): Promise<void> {
       localStorage.setItem('opensay.autoSpeak', '0');
     }
     closeSettings(true);
+    // 话题与开场白按目标语言下发：换了语言就得重新取一次角色表，否则界面还是旧话题。
+    try {
+      setRoleInfos(await api.listRoles());
+    } catch {
+      /* 取不到就保留旧话题，不阻断保存 */
+    }
     renderModel();
     renderGoal();
     renderHeader();
     renderMic();
+    // 换语言会换掉预设评分维度，表单里的维度列表要跟着重画。
+    renderRubric();
     system(t('settings.saved'));
   } catch (e) {
     showSummary(errorMessage(e));
@@ -849,6 +902,7 @@ function fillForm(): void {
     config?.model.chat?.temperature === undefined ? '' : String(config.model.chat.temperature);
 
   const limits = thresholds(store.config);
+  setSelect('f-language', config?.app?.language ?? 'en', 'en');
   setActive('f-persona', config?.correction?.persona ?? config?.app.persona ?? 'encouraging');
   byId<HTMLInputElement>('f-confirm').value = String(limits.confirm);
   byId<HTMLInputElement>('f-auto').value = String(limits.auto);

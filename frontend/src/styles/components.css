@@ -342,7 +342,7 @@
 
 .card-desc {
   font-size: var(--fs-sm);
-  color: var(--text-muted);
+  color: var(--text-read);
   margin-top: 2px;
 }
 

@@ -6,7 +6,7 @@
 use crate::dataset::GoldCase;
 use opensay_core::{
     parse_report, score_system_prompt, score_user_message, CoachError, Config, DimensionScore,
-    ModelEndpoint, Persona, Rubric, ScoreReport, Thresholds, Verdict,
+    Language, ModelEndpoint, Persona, Rubric, ScoreReport, Thresholds, UiLanguage, Verdict,
 };
 use opensay_model::{score_with_retry, OpenAiClient, RetryPolicy};
 use std::cell::RefCell;
@@ -92,6 +92,8 @@ pub struct ModelScorer {
     api_key: Option<String>,
     rubric: Rubric,
     persona: Persona,
+    language: Language,
+    ui_language: UiLanguage,
     retry: RetryPolicy,
 }
 
@@ -109,6 +111,8 @@ impl ModelScorer {
             api_key,
             rubric: config.correction.rubric.clone(),
             persona: config.correction.persona.unwrap_or(config.app.persona),
+            language: config.app.language,
+            ui_language: config.app.ui_language,
             retry: RetryPolicy::default(),
         })
     }
@@ -116,7 +120,12 @@ impl ModelScorer {
 
 impl Scorer for ModelScorer {
     fn score(&self, case: &GoldCase) -> Result<ScoreReport, CoachError> {
-        let system = score_system_prompt(&self.rubric, self.persona);
+        let system = score_system_prompt(
+            &self.rubric,
+            self.persona,
+            self.language,
+            self.ui_language,
+        );
         let user = score_user_message(&case.topic, &case.answer);
         self.rt
             .block_on(score_with_retry(

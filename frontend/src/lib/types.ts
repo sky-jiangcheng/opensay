@@ -23,7 +23,7 @@ export type Mode = 'coach' | 'free';
 export type Theme = 'system' | 'light' | 'dark';
 
 /** 界面语言。 */
-export type Lang = 'zh' | 'en';
+export type Lang = 'zh' | 'en' | 'ja' | 'de' | 'es';
 
 /** 语音输入状态；识别结果只回填输入框，不自动提交。 */
 export type MicState = 'idle' | 'starting' | 'listening' | 'transcribing';

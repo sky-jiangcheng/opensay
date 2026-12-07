@@ -1,5 +1,5 @@
 /** 桌面端命令返回类型。字段与 core/src 的 Rust 结构一一对应（snake_case）。 */
-import type { RoleId } from './config';
+import type { Language, RoleId, UiLanguage } from './config';
 
 export type PracticeState = 'idle' | 'awaiting_score' | 'needs_correction' | 'turn_complete';
 
@@ -63,6 +63,9 @@ export interface Session {
   role?: RoleId | null;
   /** 这段对话是陪练还是自由对话：两者是两段独立的对话。 */
   mode: SessionMode;
+  /** 目标语言与提示语言在创建时固定，恢复会话不会改写。 */
+  target_language: Language;
+  ui_language: UiLanguage;
   /** 这段练习最后一次拿到的总分；没有打分时为 null。 */
   last_score?: number | null;
 }

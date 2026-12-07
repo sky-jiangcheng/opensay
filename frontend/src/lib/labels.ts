@@ -184,6 +184,16 @@ const DIM_KEYS: Record<string, string> = {
   用词地道性: 'dim.natural',
   句式多样性: 'dim.variety',
   连贯性: 'dim.coherence',
+  // 日语 / 德语 / 西语预置的维度名：界面是英文或德文时不该露出中文。
+  语法与助词: 'dim.jaGrammar',
+  敬语与文体: 'dim.jaRegister',
+  用词与搭配: 'dim.jaWording',
+  连贯与自然度: 'dim.jaFlow',
+  '语法：格与性': 'dim.deCase',
+  语序与从句: 'dim.deWordOrder',
+  用词与语域: 'dim.register',
+  动词变位与式: 'dim.esConjugation',
+  'ser/estar 与介词': 'dim.esSerEstar',
 };
 
 /** 后端维度名仍是中文；已知名称按当前语言展示，自定义维度保持原样。 */
