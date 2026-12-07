@@ -189,10 +189,17 @@ export function showWelcome(): void {
   );
 
   // 选人：换一个人，语气和话题都跟着换。
+  // 关系说明跟着标签走，并带上当前角色名——它描述的是选中的那一张卡，
+  // 不是整排卡；放在卡片下方居中会让人误读成整组介绍，还多占一行高度。
   const pick = el('div', 'welcome-pick');
-  pick.append(el('div', 'welcome-pick-label', t('role.pickLabel')));
+  const labelRow = el('div', 'welcome-pick-label-row');
+  labelRow.append(el('span', 'welcome-pick-label', t('role.pickLabel')));
+  const rel = el('span', 'welcome-pick-rel');
+  rel.append(el('b', undefined, coachLabel(role)));
+  rel.append(document.createTextNode(` · ${roleRelation(role)}`));
+  labelRow.append(rel);
+  pick.append(labelRow);
   pick.append(rolePicker());
-  pick.append(el('p', 'welcome-pick-rel', roleRelation(role)));
   wrap.append(pick);
 
   // 评分维度不在这里摆：输入区上方的目标栏已经常驻写着那四个维度，

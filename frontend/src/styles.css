@@ -1553,27 +1553,64 @@ button {
   }
 }
 
-/* 再矮一档（最小窗口 720×560）：对话区只剩 203px，
-   主视觉再收一档，让「选人」这一排完整露出来——
-   关系说明与话题按钮往下滑一点能看到，挑人这一步不用滚。 */
+/* 再矮一档（最小窗口 720×560）：滚动区只有 257px，内容却有 361px，
+   话题按钮整排落在可视区外。这里省的是与输入区 placeholder 重复的长说明、
+   四周留白和多出来的主视觉尺寸——挑人和话题必须在同一屏里做完。 */
 @media (max-height: 640px) {
+  .messages.welcome-mode {
+    padding: 4px 12px;
+  }
+
+  /* 侧栏展开时主区只剩 488px，两层 24px 留白把角色卡挤成两行，
+     话题按钮又被顶出屏幕。欢迎页的左右留白收一半，五张卡回到一行。 */
+  .welcome {
+    padding: 0 12px;
+  }
+
   .welcome .welcome-art {
-    width: 48px;
-    height: 48px;
-    margin-bottom: 4px;
+    width: 36px;
+    height: 36px;
+    margin-bottom: 2px;
   }
 
   .welcome h2 {
     font-size: 18px;
+    margin-bottom: 2px;
   }
 
+  /* 「输入练习话题」已经写在输入框里，矮窗口下这段说明是重复信息。 */
   .welcome > p {
-    margin-bottom: 8px;
+    display: none;
+  }
+
+  /* 侧栏展开时话题按钮要折三行，剩下的空间从次要间距里找，
+     主视觉和角色卡尺寸不动——它们才是这一屏的主体。 */
+  .welcome .welcome-pick {
+    gap: 2px;
+    margin-bottom: 0;
+  }
+
+  .welcome .welcome-pick-label,
+  .welcome .welcome-pick-rel {
+    font-size: var(--fs-xs);
+  }
+
+  .welcome .role-btn {
+    padding: 4px;
   }
 
   .welcome .role-btn-art {
     width: 28px;
     height: 28px;
+  }
+
+  .welcome .chips {
+    gap: 5px;
+  }
+
+  /* 渐隐收窄，别把最后一行话题按钮的边缘吃掉。 */
+  .composer-wrap::before {
+    height: 6px;
   }
 }
 
@@ -2220,6 +2257,16 @@ button:focus-visible,
   justify-content: center;
 }
 
+/* 标签与关系说明同一行：说明描述的是选中的那张卡，带上名字才不会
+   被误读成整排角色的共同介绍，也不额外占掉一行的高度。 */
+.welcome-pick-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
 .welcome-pick-label {
   font-size: var(--fs-sm);
   color: var(--text-faint);
@@ -2230,6 +2277,11 @@ button:focus-visible,
   margin: 0;
   font-size: var(--fs-sm);
   color: var(--text-dim);
+}
+
+.welcome-pick-rel b {
+  color: var(--text);
+  font-weight: 600;
 }
 
 /* 用户这一侧的头像：阿叩本人 + 等级 + 这一轮的奖牌 */
