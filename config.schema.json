@@ -30,6 +30,11 @@
           "type": "string",
           "enum": ["en", "en-US", "en-GB"],
           "description": "练习目标语种，当前锁定英语。"
+        },
+        "role": {
+          "type": ["string", "null"],
+          "enum": ["teacher", "classmate", "mum", "dad", "friend", null],
+          "description": "当前陪练角色；缺省时用默认角色（老师）。"
         }
       }
     },
