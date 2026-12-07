@@ -1,13 +1,81 @@
 //! SQLite 仓储的集成测试：覆盖落库、恢复、错题本。
 
 use opensay_core::{
-    DimensionScore, PracticeMachine, PracticeState, ScoreRecord, ScoreReport, SessionFilter,
-    SessionMode, SessionRepo, SessionSort, Thresholds, TurnRecord, Verdict,
+    DimensionScore, Language, PracticeMachine, PracticeState, ScoreRecord, ScoreReport,
+    SessionFilter, SessionMode, SessionRepo, SessionSort, Thresholds, TurnRecord, UiLanguage,
+    Verdict,
 };
 use opensay_store::SqliteRepo;
 
 fn repo() -> SqliteRepo {
     SqliteRepo::open(":memory:").expect("内存库应能打开")
+}
+
+#[test]
+fn legacy_database_gets_language_defaults() {
+    let path = std::env::temp_dir().join(format!(
+        "opensay-lang-migration-{}.db",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (
+                id TEXT PRIMARY KEY,
+                topic TEXT NOT NULL,
+                config_version TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                role TEXT,
+                mode TEXT NOT NULL DEFAULT 'coach'
+             );
+             INSERT INTO sessions (id, topic, config_version, started_at)
+             VALUES ('ses_old', 'old', '1.0.0', 1);",
+        )
+        .unwrap();
+    }
+    let repo = SqliteRepo::open(path.to_str().unwrap()).unwrap();
+    let session = repo.get_session("ses_old").unwrap().unwrap();
+    assert_eq!(session.target_language, Language::En);
+    assert_eq!(session.ui_language, UiLanguage::ZhCn);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn session_language_is_stable_across_switches() {
+    let mut r = repo();
+    let ja = r
+        .create_session(
+            "japanese",
+            "1.0.0",
+            1,
+            None,
+            SessionMode::Coach,
+            Language::Ja,
+            UiLanguage::JaJp,
+        )
+        .unwrap();
+    let en = r
+        .create_session(
+            "english",
+            "1.0.0",
+            2,
+            None,
+            SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
+        )
+        .unwrap();
+
+    let back = r.get_session(&ja.id).unwrap().unwrap();
+    assert_eq!(back.target_language, Language::Ja);
+    assert_eq!(back.ui_language, UiLanguage::JaJp);
+    assert_eq!(back.topic, "japanese");
+
+    let back = r.get_session(&en.id).unwrap().unwrap();
+    assert_eq!(back.target_language, Language::En);
+    assert_eq!(back.ui_language, UiLanguage::ZhCn);
 }
 
 fn make_score(turn_id: &str, attempt: u32, total: u8, at: i64) -> ScoreRecord {
@@ -44,6 +112,8 @@ fn session_turn_and_score_roundtrip() {
             1_000,
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .unwrap();
     assert!(session.id.starts_with("ses_"));
@@ -77,7 +147,7 @@ fn save_turn_state_rejects_unknown_turn() {
 fn last_score_returns_most_recent_attempt() {
     let mut r = repo();
     let s = r
-        .create_session("t", "1.0.0", 1, None, SessionMode::Coach)
+        .create_session("t", "1.0.0", 1, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let t = r.create_turn(&s.id, 1, "p", 2).unwrap();
     r.append_score(&make_score(&t.id, 1, 55, 10)).unwrap();
@@ -94,7 +164,7 @@ fn last_score_returns_most_recent_attempt() {
 fn low_score_turns_feeds_mistake_book() {
     let mut r = repo();
     let s = r
-        .create_session("topic", "1.0.0", 1, None, SessionMode::Coach)
+        .create_session("topic", "1.0.0", 1, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let t1 = r.create_turn(&s.id, 1, "p1", 10).unwrap();
     let t2 = r.create_turn(&s.id, 2, "p2", 20).unwrap();
@@ -121,6 +191,8 @@ fn restore_machine_from_store() {
             1_000,
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .unwrap();
     let t = r.create_turn(&s.id, 1, "Part 1", 1_001).unwrap();
@@ -161,11 +233,11 @@ fn restore_machine_from_store() {
 #[test]
 fn list_sessions_is_recent_first() {
     let mut r = repo();
-    r.create_session("old", "1.0.0", 100, None, SessionMode::Coach)
+    r.create_session("old", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
-    r.create_session("new", "1.0.0", 300, None, SessionMode::Coach)
+    r.create_session("new", "1.0.0", 300, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
-    r.create_session("mid", "1.0.0", 200, None, SessionMode::Coach)
+    r.create_session("mid", "1.0.0", 200, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     let sessions = r
@@ -186,6 +258,8 @@ fn list_sessions_carries_last_score() {
             100,
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .unwrap();
     let turn = r.create_turn(&session.id, 1, "Part 1", 101).unwrap();
@@ -212,7 +286,7 @@ fn list_sessions_carries_last_score() {
 fn get_session_returns_record_or_none() {
     let mut r = repo();
     let s = r
-        .create_session("topic", "1.0.0", 10, None, SessionMode::Coach)
+        .create_session("topic", "1.0.0", 10, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     let found = r.get_session(&s.id).unwrap().expect("应能读到会话");
@@ -229,6 +303,8 @@ fn search_sessions_is_case_insensitive_and_recent_first() {
         100,
         None,
         SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
     )
     .unwrap();
     r.create_session(
@@ -237,9 +313,11 @@ fn search_sessions_is_case_insensitive_and_recent_first() {
         300,
         None,
         SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
     )
     .unwrap();
-    r.create_session("Talk about food", "1.0.0", 200, None, SessionMode::Coach)
+    r.create_session("Talk about food", "1.0.0", 200, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     let hits = r
@@ -259,11 +337,11 @@ fn search_sessions_is_case_insensitive_and_recent_first() {
 #[test]
 fn search_escapes_like_wildcards() {
     let mut r = repo();
-    r.create_session("100% done", "1.0.0", 100, None, SessionMode::Coach)
+    r.create_session("100% done", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
-    r.create_session("100X done", "1.0.0", 200, None, SessionMode::Coach)
+    r.create_session("100X done", "1.0.0", 200, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
-    r.create_session("under_score", "1.0.0", 300, None, SessionMode::Coach)
+    r.create_session("under_score", "1.0.0", 300, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     let percent = r
@@ -283,7 +361,7 @@ fn search_escapes_like_wildcards() {
 fn rename_session_updates_topic() {
     let mut r = repo();
     let s = r
-        .create_session("old topic", "1.0.0", 10, None, SessionMode::Coach)
+        .create_session("old topic", "1.0.0", 10, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     let renamed = r.rename_session(&s.id, "new topic").unwrap();
@@ -307,10 +385,10 @@ fn rename_session_updates_topic() {
 fn delete_session_cascades_and_keeps_other_sessions() {
     let mut r = repo();
     let doomed = r
-        .create_session("doomed", "1.0.0", 100, None, SessionMode::Coach)
+        .create_session("doomed", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let kept = r
-        .create_session("kept", "1.0.0", 200, None, SessionMode::Coach)
+        .create_session("kept", "1.0.0", 200, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     let d = r.create_turn(&doomed.id, 1, "p", 101).unwrap();
@@ -347,13 +425,13 @@ fn delete_session_cascades_and_keeps_other_sessions() {
 fn pinned_sessions_sort_first_across_modes() {
     let mut r = repo();
     let alpha = r
-        .create_session("alpha", "1.0.0", 100, None, SessionMode::Coach)
+        .create_session("alpha", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let beta = r
-        .create_session("beta", "1.0.0", 200, None, SessionMode::Coach)
+        .create_session("beta", "1.0.0", 200, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let gamma = r
-        .create_session("gamma", "1.0.0", 300, None, SessionMode::Coach)
+        .create_session("gamma", "1.0.0", 300, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     r.set_session_pinned(&alpha.id, true).unwrap();
@@ -391,7 +469,7 @@ fn pinned_sessions_sort_first_across_modes() {
 fn set_session_pinned_toggles_and_persists() {
     let mut r = repo();
     let s = r
-        .create_session("topic", "1.0.0", 1, None, SessionMode::Coach)
+        .create_session("topic", "1.0.0", 1, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     assert!(!s.pinned);
 
@@ -414,7 +492,7 @@ fn filter_pinned_and_recent_window() {
         .unwrap()
         .as_millis() as i64;
     let recent = r
-        .create_session("recent topic", "1.0.0", now, None, SessionMode::Coach)
+        .create_session("recent topic", "1.0.0", now, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let old = r
         .create_session(
@@ -423,6 +501,8 @@ fn filter_pinned_and_recent_window() {
             now - 30 * 86_400_000,
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .unwrap();
     r.set_session_pinned(&old.id, true).unwrap();
@@ -460,10 +540,10 @@ fn filter_pinned_and_recent_window() {
 fn filter_low_score_sessions() {
     let mut r = repo();
     let good = r
-        .create_session("good session", "1.0.0", 100, None, SessionMode::Coach)
+        .create_session("good session", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let low = r
-        .create_session("low session", "1.0.0", 200, None, SessionMode::Coach)
+        .create_session("low session", "1.0.0", 200, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     let gt = r.create_turn(&good.id, 1, "p", 101).unwrap();
@@ -527,13 +607,13 @@ fn legacy_database_gets_pinned_column_on_open() {
 fn multiple_pinned_sessions_stay_above_unpinned() {
     let mut r = repo();
     let a = r
-        .create_session("a", "1.0.0", 100, None, SessionMode::Coach)
+        .create_session("a", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let b = r
-        .create_session("b", "1.0.0", 200, None, SessionMode::Coach)
+        .create_session("b", "1.0.0", 200, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let c = r
-        .create_session("c", "1.0.0", 300, None, SessionMode::Coach)
+        .create_session("c", "1.0.0", 300, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     r.set_session_pinned(&a.id, true).unwrap();
@@ -571,7 +651,7 @@ fn pinned_state_survives_reopen() {
     {
         let mut r = SqliteRepo::open(&path_str).unwrap();
         let s = r
-            .create_session("persisted pin", "1.0.0", 100, None, SessionMode::Coach)
+            .create_session("persisted pin", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
             .unwrap();
         r.set_session_pinned(&s.id, true).unwrap();
         session_id = s.id;
@@ -597,12 +677,12 @@ fn pinned_state_survives_reopen() {
 fn search_combines_with_pinned_filter() {
     let mut r = repo();
     let pinned = r
-        .create_session("Alpha pinned", "1.0.0", 300, None, SessionMode::Coach)
+        .create_session("Alpha pinned", "1.0.0", 300, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let plain = r
-        .create_session("Alpha plain", "1.0.0", 200, None, SessionMode::Coach)
+        .create_session("Alpha plain", "1.0.0", 200, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
-    r.create_session("Beta other", "1.0.0", 100, None, SessionMode::Coach)
+    r.create_session("Beta other", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     r.set_session_pinned(&pinned.id, true).unwrap();
 
@@ -623,9 +703,9 @@ fn search_combines_with_pinned_filter() {
 fn recent_filter_includes_exact_boundary() {
     let mut r = repo();
     let boundary = r
-        .create_session("boundary", "1.0.0", 1_000, None, SessionMode::Coach)
+        .create_session("boundary", "1.0.0", 1_000, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
-    r.create_session("before", "1.0.0", 999, None, SessionMode::Coach)
+    r.create_session("before", "1.0.0", 999, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     // `Since` 是闭区间：时间戳恰好等于边界也要包含。
@@ -640,16 +720,16 @@ fn recent_filter_includes_exact_boundary() {
 fn filter_sort_and_limit_combine() {
     let mut r = repo();
     let s1 = r
-        .create_session("low one", "1.0.0", 100, None, SessionMode::Coach)
+        .create_session("low one", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let s2 = r
-        .create_session("low two", "1.0.0", 200, None, SessionMode::Coach)
+        .create_session("low two", "1.0.0", 200, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let s3 = r
-        .create_session("low three", "1.0.0", 300, None, SessionMode::Coach)
+        .create_session("low three", "1.0.0", 300, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let good = r
-        .create_session("good", "1.0.0", 400, None, SessionMode::Coach)
+        .create_session("good", "1.0.0", 400, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     let t1 = r.create_turn(&s1.id, 1, "p", 101).unwrap();
@@ -676,13 +756,13 @@ fn filter_sort_and_limit_combine() {
 fn sessions_can_be_filtered_by_mode() {
     let mut r = repo();
     let coach = r
-        .create_session("coach one", "1.0.0", 100, None, SessionMode::Coach)
+        .create_session("coach one", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let free = r
-        .create_session("free one", "1.0.0", 200, None, SessionMode::Free)
+        .create_session("free one", "1.0.0", 200, None, SessionMode::Free, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let coach_two = r
-        .create_session("coach two", "1.0.0", 300, None, SessionMode::Coach)
+        .create_session("coach two", "1.0.0", 300, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
 
     let coaches = r
@@ -725,7 +805,7 @@ fn sessions_can_be_filtered_by_mode() {
 fn upgrade_survives_a_round_trip() {
     let mut r = repo();
     let session = r
-        .create_session("topic", "1.0.0", 100, None, SessionMode::Coach)
+        .create_session("topic", "1.0.0", 100, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
         .unwrap();
     let turn = r.create_turn(&session.id, 1, "p", 101).unwrap();
 

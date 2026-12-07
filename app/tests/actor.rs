@@ -2,8 +2,8 @@
 
 use opensay_app::{CoachHandle, PersistMeta};
 use opensay_core::{
-    DimensionScore, PracticeAction, PracticeState, ScoreReport, SessionFilter, SessionMode,
-    SessionSort, Thresholds, Verdict,
+    DimensionScore, Language, PracticeAction, PracticeState, ScoreReport, SessionFilter,
+    SessionMode, SessionSort, Thresholds, UiLanguage, Verdict,
 };
 use opensay_store::SqliteRepo;
 
@@ -34,6 +34,8 @@ fn meta() -> PersistMeta {
         config_version: "1.0.0".to_string(),
         role: None,
         mode: SessionMode::Coach,
+        target_language: Language::En,
+        ui_language: UiLanguage::ZhCn,
     }
 }
 
@@ -49,6 +51,8 @@ async fn mistakes_include_topic_and_last_score() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -74,6 +78,8 @@ async fn progress_overview_aggregates_recent_sessions() {
                 "1.0.0".to_string(),
                 None,
                 SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
             )
             .await
             .unwrap();
@@ -124,6 +130,8 @@ async fn start_session_then_restore() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -151,6 +159,8 @@ async fn cancel_submit_then_retry() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -179,6 +189,8 @@ async fn restore_rebuilds_round_history_and_messages() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -233,6 +245,8 @@ async fn reset_is_persisted_and_survives_restore() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -271,6 +285,8 @@ async fn exhausted_attempts_replay_as_turn_complete() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -311,6 +327,8 @@ async fn low_score_turns_via_actor() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -348,6 +366,8 @@ async fn rename_session_reflects_in_list_and_restore() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -393,6 +413,8 @@ async fn search_sessions_via_actor() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -402,6 +424,8 @@ async fn search_sessions_via_actor() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -452,6 +476,8 @@ async fn export_session_markdown_and_json() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -493,6 +519,8 @@ async fn delete_session_removes_record_and_resets_current_context() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -505,6 +533,8 @@ async fn delete_session_removes_record_and_resets_current_context() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -552,6 +582,8 @@ async fn pin_session_via_actor_orders_first() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -561,6 +593,8 @@ async fn pin_session_via_actor_orders_first() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -630,6 +664,8 @@ async fn filter_sessions_via_actor() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -642,6 +678,8 @@ async fn filter_sessions_via_actor() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -691,6 +729,8 @@ async fn pin_current_session_keeps_state_and_survives_restore() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -729,6 +769,8 @@ async fn pinned_filter_via_actor() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -738,6 +780,8 @@ async fn pinned_filter_via_actor() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -794,6 +838,8 @@ async fn get_session_returns_metadata() {
             "1.0.0".to_string(),
             None,
             SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
         )
         .await
         .unwrap();
@@ -814,6 +860,8 @@ async fn filter_combines_with_search_and_sort() {
                 "1.0.0".to_string(),
                 None,
                 SessionMode::Coach,
+            Language::En,
+            UiLanguage::ZhCn,
             )
             .await
             .unwrap();

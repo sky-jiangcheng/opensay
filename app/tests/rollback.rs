@@ -3,8 +3,9 @@
 
 use opensay_app::CoachHandle;
 use opensay_core::{
-    DimensionScore, PersistedTurn, PracticeState, RepoError, RoleId, ScoreRecord, ScoreReport,
-    Session, SessionFilter, SessionRepo, SessionSort, Thresholds, TurnRecord, TurnWrite,
+    DimensionScore, Language, PersistedTurn, PracticeState, RepoError, RoleId, ScoreRecord,
+    ScoreReport, Session, SessionFilter, SessionRepo, SessionSort, Thresholds, TurnRecord, TurnWrite,
+    UiLanguage,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -22,6 +23,8 @@ impl SessionRepo for FailingRepo {
         at: i64,
         role: Option<RoleId>,
         mode: opensay_core::SessionMode,
+        target_language: Language,
+        ui_language: UiLanguage,
     ) -> Result<Session, RepoError> {
         Ok(Session {
             id: "ses_test".to_string(),
@@ -31,6 +34,8 @@ impl SessionRepo for FailingRepo {
             pinned: false,
             role,
             mode,
+            target_language,
+            ui_language,
             last_score: None,
         })
     }
@@ -158,6 +163,8 @@ impl SessionRepo for FailingRepo {
             pinned: false,
             role: None,
             mode: opensay_core::SessionMode::Coach,
+            target_language: Language::En,
+            ui_language: UiLanguage::ZhCn,
             last_score: None,
         })
     }
@@ -171,6 +178,8 @@ impl SessionRepo for FailingRepo {
             pinned,
             role: None,
             mode: opensay_core::SessionMode::Coach,
+            target_language: Language::En,
+            ui_language: UiLanguage::ZhCn,
             last_score: None,
         })
     }
@@ -202,6 +211,8 @@ fn meta() -> opensay_app::PersistMeta {
         config_version: "1.0.0".to_string(),
         role: None,
         mode: opensay_core::SessionMode::Coach,
+        target_language: Language::En,
+        ui_language: UiLanguage::ZhCn,
     }
 }
 

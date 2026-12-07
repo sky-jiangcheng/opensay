@@ -6,13 +6,13 @@
 
 use opensay_core::{
     chat_system_prompt, coach_feedback_fallback, coach_feedback_prompt, define_word_prompt,
-    define_word_user_message, hint_system_prompt, hint_user_message, level_assessment_prompt,
-    level_assessment_user_message, looks_chinese, parse_level_assessment, parse_report,
-    parse_session_review, parse_word_entry, score_system_prompt, score_user_message,
-    session_review_prompt, session_review_user_message, CoachError, Config, LevelAssessment,
-    MachineSnapshot, MistakeItem, ModelEndpoint, ProgressOverview, ProgressScore, ScoreReport,
-    Secret, Session, SessionExport, SessionFilter, SessionHistory, SessionMode, SessionSort,
-    Thresholds, TurnRecord, WordEntry, ENGLISH_RETRY_HINT,
+    define_word_user_message, deviates_from_target, hint_system_prompt, hint_user_message,
+    language_retry_hint, level_assessment_prompt, level_assessment_user_message,
+    parse_level_assessment, parse_report, parse_session_review, parse_word_entry,
+    score_system_prompt, score_user_message, session_review_prompt, session_review_user_message,
+    CoachError, Config, LevelAssessment, MachineSnapshot, MistakeItem, ModelEndpoint,
+    ProgressOverview, ProgressScore, ScoreReport, Secret, Session, SessionExport, SessionFilter,
+    SessionHistory, SessionMode, SessionSort, Thresholds, TurnRecord, WordEntry,
 };
 use opensay_model::{json_with_retry, score_with_retry, ChatMessage, OpenAiClient, RetryPolicy};
 use std::collections::HashMap;
@@ -59,9 +59,8 @@ impl CoachService {
         topic: &str,
         answer: &str,
         model_id: &str,
-        version: &str,
-        role: Option<opensay_core::RoleId>,
         mode: SessionMode,
+        config: &Config,
     ) -> PersistMeta {
         PersistMeta {
             topic: if topic.trim().is_empty() {
@@ -71,9 +70,11 @@ impl CoachService {
             },
             answer: answer.to_string(),
             model_id: model_id.to_string(),
-            config_version: version.to_string(),
-            role,
+            config_version: config.version.clone(),
+            role: config.app.role,
             mode,
+            target_language: config.app.language,
+            ui_language: config.app.ui_language,
         }
     }
 
@@ -107,7 +108,14 @@ impl CoachService {
         mode: SessionMode,
     ) -> Result<Session, CoachError> {
         self.coach
-            .start_session(topic, config.version.clone(), role, mode)
+            .start_session(
+                topic,
+                config.version.clone(),
+                role,
+                mode,
+                config.app.language,
+                config.app.ui_language,
+            )
             .await
     }
 
@@ -299,9 +307,8 @@ impl CoachService {
             topic.as_deref().unwrap_or(""),
             answer.as_deref().unwrap_or(""),
             &config.model.model_id,
-            &config.version,
-            Self::role(config),
             mode,
+            config,
         );
         self.coach.apply_score(report, meta).await
     }
@@ -330,7 +337,12 @@ impl CoachService {
         let endpoint = config.model.scoring_endpoint();
         let api_key = Self::api_key(&endpoint);
         let rubric = &config.correction.rubric;
-        let system = score_system_prompt(rubric, Self::persona(config));
+        let system = score_system_prompt(
+            rubric,
+            Self::persona(config),
+            config.app.language,
+            config.app.ui_language,
+        );
         let user = score_user_message(&topic, &answer);
 
         tracing::info!(topic = %topic, model = %endpoint.model_id, "开始评分");
@@ -350,14 +362,7 @@ impl CoachService {
             CoachError::from(e)
         })?;
 
-        let meta = Self::meta(
-            &topic,
-            &answer,
-            &endpoint.model_id,
-            &config.version,
-            Self::role(config),
-            mode,
-        );
+        let meta = Self::meta(&topic, &answer, &endpoint.model_id, mode, config);
         self.coach.apply_score(report, meta).await
     }
 
@@ -376,7 +381,7 @@ impl CoachService {
             &self.model,
             &endpoint,
             api_key.as_deref(),
-            &define_word_prompt(),
+            &define_word_prompt(config.app.language, config.app.ui_language),
             &define_word_user_message(word),
             RetryPolicy::default(),
             |text| {
@@ -402,9 +407,9 @@ impl CoachService {
 
     /// 流式对话：逐 token 回调，返回完整文本。调用方决定 token 的渲染方式。
     ///
-    /// **英文兜底**：模型偶尔会把话说成中文——那这一轮陪练就白费了。
-    /// 检测到中文就作废这一段、明确要求重来一次；只重试一次，
-    /// 再不行就照实返回，不无限打转。
+    /// **语言兜底**：模型偶尔会滑回别的语言——那这一轮陪练就白费了。
+    /// 判定口径由 core 按目标语言给（见 `deviates_from_target`）：偏离就作废这一段、
+    /// 明确要求重来一次；只重试一次，再不行就照实返回，不无限打转。
     pub async fn chat_stream<F>(
         &self,
         config: &Config,
@@ -421,6 +426,7 @@ impl CoachService {
         messages.push(ChatMessage::system(chat_system_prompt(
             Self::persona(config),
             Self::role(config),
+            config.app.language,
         )));
         messages.extend(history);
 
@@ -432,14 +438,17 @@ impl CoachService {
             .await
             .map_err(CoachError::from)?;
 
-        if !looks_chinese(&first) {
+        if !deviates_from_target(config.app.language, &first) {
             return Ok(first);
         }
 
-        tracing::warn!("对话回复说成了中文，作废并重试一次");
+        tracing::warn!(
+            language = config.app.language.as_str(),
+            "对话回复偏离目标语言，作废并重试一次"
+        );
         on_event(StreamEvent::Reset);
         let mut retry = messages;
-        retry.push(ChatMessage::user(ENGLISH_RETRY_HINT));
+        retry.push(ChatMessage::user(language_retry_hint(config.app.language)));
         let second = self
             .model
             .chat_stream(&endpoint, api_key.as_deref(), retry, |delta| {
@@ -447,8 +456,8 @@ impl CoachService {
             })
             .await
             .map_err(CoachError::from)?;
-        if looks_chinese(&second) {
-            tracing::warn!("重试后回复仍是中文，返回最后一次结果");
+        if deviates_from_target(config.app.language, &second) {
+            tracing::warn!("重试后回复仍偏离目标语言，返回最后一次结果");
         }
         Ok(second)
     }
@@ -476,7 +485,7 @@ impl CoachService {
             .chat(
                 &endpoint,
                 api_key.as_deref(),
-                &hint_system_prompt(),
+                &hint_system_prompt(config.app.language, config.app.ui_language),
                 &hint_user_message(topic, answer, &report),
             )
             .await
@@ -490,12 +499,23 @@ impl CoachService {
     /// 免得老师说的和界面上的分数对不上。
     pub async fn coach_feedback_message(
         &self,
+        config: &Config,
         topic: &str,
         answer: &str,
     ) -> Result<String, CoachError> {
         match self.coach.current_report().await? {
-            Some(report) => Ok(coach_feedback_prompt(topic, answer, &report)),
-            None => Ok(coach_feedback_fallback(topic, answer)),
+            Some(report) => Ok(coach_feedback_prompt(
+                topic,
+                answer,
+                &report,
+                config.app.language,
+                config.app.ui_language,
+            )),
+            None => Ok(coach_feedback_fallback(
+                topic,
+                answer,
+                config.app.language,
+            )),
         }
     }
 
@@ -529,7 +549,7 @@ impl CoachService {
             &self.model,
             &endpoint,
             api_key.as_deref(),
-            &session_review_prompt(),
+            &session_review_prompt(config.app.language, config.app.ui_language),
             &session_review_user_message(&session.topic, &transcript),
             RetryPolicy::default(),
             |text| {
@@ -566,7 +586,7 @@ impl CoachService {
             &self.model,
             &endpoint,
             api_key.as_deref(),
-            &level_assessment_prompt(),
+            &level_assessment_prompt(config.app.language, config.app.ui_language),
             &level_assessment_user_message(&samples),
             RetryPolicy::default(),
             |text| {

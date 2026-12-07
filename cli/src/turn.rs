@@ -163,7 +163,15 @@ where
     let feedback = snapshot
         .last_report
         .as_ref()
-        .map(|report| coach_feedback_prompt(topic, answer, report))
+        .map(|report| {
+            coach_feedback_prompt(
+                topic,
+                answer,
+                report,
+                config.app.language,
+                config.app.ui_language,
+            )
+        })
         .unwrap_or_else(|| format!("当前问题：{topic}\n我的回答：{answer}"));
     history.push(ChatMessage::user(feedback));
 

@@ -9,7 +9,7 @@ use opensay_core::{
     MachineSnapshot, MistakeItem, Persona, ProgressOverview, ProviderConfigRequest, ProviderId,
     ProviderInfo, RoleId, RoleInfo, ScoreReport, Session, SessionExport, SessionFilter,
     SessionHistory, SessionMode, SessionReview, SessionSort, Thresholds, TtsEngine, TtsRequest,
-    TtsSynthesizer, TurnRecord, WordEntry,
+    TtsSynthesizer, TurnRecord, UiLanguage, WordEntry,
 };
 use opensay_model::{ChatMessage, HttpAsrEngine, HttpTtsEngine, OpenAiClient};
 use tauri::State;
@@ -37,9 +37,16 @@ pub fn startup_warnings(state: State<'_, AppState>) -> Vec<String> {
 }
 
 /// 对话角色注册表：桌面端用它渲染角色选择器与场景话题。
+///
+/// 话题跟随目标语言，所以从 state 里取当前配置，而不是让前端再传一份。
 #[tauri::command]
-pub fn list_roles() -> Vec<RoleInfo> {
-    opensay_core::role_infos()
+pub fn list_roles(state: State<'_, AppState>) -> Vec<RoleInfo> {
+    let language = state
+        .config
+        .lock()
+        .map(|cfg| cfg.app.language)
+        .unwrap_or_default();
+    opensay_core::role_infos(language)
 }
 
 /// 换陪练对象：写入配置并同步当前会话的角色记录。
@@ -59,6 +66,52 @@ pub async fn set_role(
         *slot = config.clone();
     }
     state.service.set_role(role).await?;
+    Ok(config)
+}
+
+/// 界面与提示语言：界面切语言时即时落盘，提示词与 CLI 立刻跟上。
+///
+/// 不放在 `save_settings` 里：界面语言是「点一下就该生效」的开关，
+/// 走整份设置保存会把模型、阈值一起重写一遍。
+#[tauri::command]
+pub async fn save_ui_language(
+    state: State<'_, AppState>,
+    ui_language: UiLanguage,
+) -> Result<Config, ErrorPayload> {
+    let mut config = {
+        let slot = state.config.lock().map_err(lock_err)?;
+        slot.clone()
+    };
+    config.app.ui_language = ui_language;
+    config.validate()?;
+    opensay_core::save_config_file(&config).map_err(CoachError::from)?;
+    {
+        let mut slot = state.config.lock().map_err(lock_err)?;
+        *slot = config.clone();
+    }
+    Ok(config)
+}
+
+/// 切目标语言：会话与当前设置不一致时，一键把练习语言对齐到会话的语言。
+///
+/// 与 `save_ui_language` 分开：目标语言会连带换掉预设 rubric 与音色 locale，
+/// 所以走 `Config::set_target_language`，而不是只改一个字段。
+#[tauri::command]
+pub async fn save_target_language(
+    state: State<'_, AppState>,
+    target_language: Language,
+) -> Result<Config, ErrorPayload> {
+    let mut config = {
+        let slot = state.config.lock().map_err(lock_err)?;
+        slot.clone()
+    };
+    config.set_target_language(target_language);
+    config.validate()?;
+    opensay_core::save_config_file(&config).map_err(CoachError::from)?;
+    {
+        let mut slot = state.config.lock().map_err(lock_err)?;
+        *slot = config.clone();
+    }
     Ok(config)
 }
 
@@ -84,6 +137,36 @@ pub async fn list_models(
         .list_models(&base_url, api_key.as_deref())
         .await
         .map_err(|e| ErrorPayload::from(CoachError::from(e)))
+}
+
+/// 只探端点 TCP 连不连得上：不开模型请求、不花额度。
+///
+/// 用来在用户开口之前就告诉他「模型根本没连上」——本地优先的产品里，
+/// 模型不可达等于整个练习不可用，不能等打完一句再报错。
+/// 不判断供应商是否支持 `/models`，所以不会把「自定义端点」误判成故障。
+#[tauri::command]
+pub async fn probe_endpoint(base_url: String) -> Result<bool, ErrorPayload> {
+    use std::time::Duration;
+    use tokio::net::TcpStream;
+
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    // 从 URL 里抠出 host:port，缺端口时按协议补默认值。
+    let without_scheme = trimmed.split("://").nth(1).unwrap_or(trimmed);
+    let host_port = without_scheme.split('/').next().unwrap_or(without_scheme);
+    let host_port = if host_port.contains(':') {
+        host_port.to_string()
+    } else if trimmed.starts_with("https://") {
+        format!("{host_port}:443")
+    } else {
+        format!("{host_port}:80")
+    };
+    match tokio::time::timeout(Duration::from_millis(1200), TcpStream::connect(&host_port)).await {
+        Ok(Ok(_)) => Ok(true),
+        _ => Ok(false),
+    }
 }
 
 /// 保存配置前先校验；阈值变化会同步给 Actor。
@@ -261,6 +344,7 @@ pub async fn save_settings(
     chat_model_id: Option<String>,
     chat_temperature: Option<f32>,
     persona: Persona,
+    language: Option<Language>,
     confirm_score: u8,
     auto_pass_score: u8,
     max_attempts: u32,
@@ -302,6 +386,10 @@ pub async fn save_settings(
         auto_pass_score,
         max_attempts,
     };
+    if let Some(language) = language {
+        // 语言、音色 locale、预设 rubric 一起切；用户自定义的 rubric 不受影响。
+        config.set_target_language(language);
+    }
     config.app.role = role;
     config.tts.enabled = tts_enabled;
     config.tts.engine = tts_engine;
@@ -526,7 +614,7 @@ pub async fn coach_hint(
     Ok(state.service.coach_hint(&config, &topic, &answer).await?)
 }
 
-/// 给老师的反馈消息（英语）：带上这一轮的评分。
+/// 给老师的反馈消息（目标语言）：带上这一轮的评分。
 ///
 /// 措辞由 core 统一生成，前端不再自己拼一份——两份文案迟早会漂。
 #[tauri::command]
@@ -535,20 +623,25 @@ pub async fn coach_feedback_message(
     topic: String,
     answer: String,
 ) -> Result<String, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
     Ok(state
         .service
-        .coach_feedback_message(&topic, &answer)
+        .coach_feedback_message(&config, &topic, &answer)
         .await?)
 }
 
-/// 角色开口的第一句话（英文），带上话题。
+/// 角色开口的第一句话（目标语言），带上话题。
 #[tauri::command]
 pub async fn chat_opening(
     state: State<'_, AppState>,
     topic: String,
 ) -> Result<String, ErrorPayload> {
     let config = state.config.lock().map_err(lock_err)?.clone();
-    Ok(opensay_core::opening_line(config.app.role, &topic))
+    Ok(opensay_core::opening_line(
+        config.app.role,
+        config.app.language,
+        &topic,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -739,18 +832,27 @@ pub async fn tts_speak(
 
     // 先取出需要的配置并**释放锁**：后面的 HTTP 是阻塞的，不能占着锁跑，
     // 否则其它读配置的指令会全程排队。
-    let (tts_cfg, endpoint, api_key) = {
+    let (tts_cfg, voice, lang, endpoint, api_key) = {
         let config = state.config.lock().map_err(lock_err)?;
         if !config.tts.enabled {
             return Err(CoachError::Internal("朗读已在设置中关闭".to_string()).into());
         }
         let endpoint = config.model.chat_endpoint();
         let api_key = CoachService::api_key(&endpoint);
-        (config.tts.clone(), endpoint, api_key)
+        let language = config.app.language;
+        // 音色按目标语言选：拿英语音色读日语会读出外语口音。
+        let voice = config.tts.voice_for(language).map(str::to_string);
+        let lang = config
+            .app
+            .voice_locale
+            .clone()
+            .unwrap_or_else(|| language.voice_locale().to_string());
+        (config.tts.clone(), voice, lang, endpoint, api_key)
     };
     let request = TtsRequest {
         text,
-        voice: tts_cfg.voice.clone(),
+        voice,
+        lang: Some(lang),
         rate: tts_cfg.rate,
         pitch: tts_cfg.pitch,
     };
@@ -831,12 +933,11 @@ pub async fn asr_transcribe(
         };
         let language = asr_cfg.language.clone().or_else(|| {
             Some(
-                match config.app.language {
-                    Language::En => "en",
-                    Language::EnUs => "en-US",
-                    Language::EnGb => "en-GB",
-                }
-                .to_string(),
+                config
+                    .app
+                    .voice_locale
+                    .clone()
+                    .unwrap_or_else(|| config.app.language.voice_locale().to_string()),
             )
         });
         (

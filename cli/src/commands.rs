@@ -798,6 +798,8 @@ mod tests {
             pinned,
             role: None,
             mode: SessionMode::Coach,
+            target_language: opensay_core::Language::En,
+            ui_language: opensay_core::UiLanguage::ZhCn,
             last_score: None,
         }
     }

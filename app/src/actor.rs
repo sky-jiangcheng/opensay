@@ -7,10 +7,10 @@
 //! - 仓储与状态机在同一个所有者里，不可能出现两者不一致。
 
 use opensay_core::{
-    is_released, state_after_score, CoachError, ExportFormat, MachineSnapshot, MessageRecord,
-    PracticeAction, PracticeMachine, PracticeState, RoleId, ScoreReport, ScoreWrite, Session,
-    SessionExport, SessionFilter, SessionHistory, SessionMode, SessionRepo, SessionSort,
-    SessionSpec, Thresholds, Transition, TurnRecord, TurnSpec, TurnWrite,
+    is_released, state_after_score, CoachError, ExportFormat, Language, MachineSnapshot,
+    MessageRecord, PracticeAction, PracticeMachine, PracticeState, RoleId, ScoreReport, ScoreWrite,
+    Session, SessionExport, SessionFilter, SessionHistory, SessionMode, SessionRepo, SessionSort,
+    SessionSpec, Thresholds, Transition, TurnRecord, TurnSpec, TurnWrite, UiLanguage,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot};
@@ -35,6 +35,9 @@ pub struct PersistMeta {
     pub role: Option<RoleId>,
     /// 本次会话的模式（陪练 / 自由对话）。
     pub mode: SessionMode,
+    /// Language captured from config when a session is created lazily.
+    pub target_language: Language,
+    pub ui_language: UiLanguage,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -90,6 +93,8 @@ pub enum CoachCommand {
         config_version: String,
         role: Option<RoleId>,
         mode: SessionMode,
+        target_language: Language,
+        ui_language: UiLanguage,
         reply: Reply<Session>,
     },
     /// 换陪练对象：当前会话的记录同步跟着换。
@@ -219,9 +224,18 @@ impl CoachActor {
                 config_version,
                 role,
                 mode,
+                target_language,
+                ui_language,
                 reply,
             } => {
-                let _ = reply.send(self.start_session(&topic, &config_version, role, mode));
+                let _ = reply.send(self.start_session(
+                    &topic,
+                    &config_version,
+                    role,
+                    mode,
+                    target_language,
+                    ui_language,
+                ));
             }
             CoachCommand::SetRole { role, reply } => {
                 let _ = reply.send(self.set_role(role));
@@ -479,6 +493,8 @@ impl CoachActor {
                 at: now,
                 role: meta.role,
                 mode: meta.mode,
+                target_language: meta.target_language,
+                ui_language: meta.ui_language,
             }),
             turn_id: self.current.turn_id.as_deref(),
             new_turn: need_turn.then_some(TurnSpec {
@@ -529,10 +545,18 @@ impl CoachActor {
         config_version: &str,
         role: Option<RoleId>,
         mode: SessionMode,
+        target_language: Language,
+        ui_language: UiLanguage,
     ) -> Result<Session, CoachError> {
-        let session = self
-            .repo
-            .create_session(topic, config_version, now_millis(), role, mode)?;
+        let session = self.repo.create_session(
+            topic,
+            config_version,
+            now_millis(),
+            role,
+            mode,
+            target_language,
+            ui_language,
+        )?;
         self.machine = PracticeMachine::new(self.thresholds);
         // 会话一建立就落一条轮次，消息与打分才有稳定的归属。
         let turn = self.repo.create_turn(&session.id, 1, topic, now_millis())?;
@@ -831,12 +855,16 @@ impl CoachHandle {
         config_version: String,
         role: Option<RoleId>,
         mode: SessionMode,
+        target_language: Language,
+        ui_language: UiLanguage,
     ) -> Result<Session, CoachError> {
         self.call(|reply| CoachCommand::StartSession {
             topic,
             config_version,
             role,
             mode,
+            target_language,
+            ui_language,
             reply,
         })
         .await

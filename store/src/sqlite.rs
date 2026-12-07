@@ -6,8 +6,8 @@
 //! - 时间戳统一用 Unix 毫秒，避免时区问题。
 
 use opensay_core::{
-    MessageRecord, PersistedTurn, PracticeState, RepoError, RoleId, ScoreRecord, Session,
-    SessionFilter, SessionMode, SessionRepo, SessionSort, TurnRecord, TurnWrite, Verdict,
+    Language, MessageRecord, PersistedTurn, PracticeState, RepoError, RoleId, ScoreRecord, Session,
+    SessionFilter, SessionMode, SessionRepo, SessionSort, TurnRecord, TurnWrite, UiLanguage, Verdict,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
@@ -18,8 +18,10 @@ CREATE TABLE IF NOT EXISTS sessions (
   config_version TEXT NOT NULL,
   started_at     INTEGER NOT NULL,
   pinned         INTEGER NOT NULL DEFAULT 0,
-  role           TEXT,
-  mode           TEXT NOT NULL DEFAULT 'coach'
+  role            TEXT,
+  mode            TEXT NOT NULL DEFAULT 'coach',
+  target_language TEXT NOT NULL DEFAULT 'en',
+  ui_language     TEXT NOT NULL DEFAULT 'zh-CN'
 );
 
 CREATE TABLE IF NOT EXISTS turns (
@@ -84,6 +86,7 @@ impl SqliteRepo {
         self.ensure_pinned_column()?;
         self.ensure_role_column()?;
         self.ensure_mode_column()?;
+        self.ensure_language_columns()?;
         self.ensure_upgrade_columns()
     }
 
@@ -129,6 +132,33 @@ impl SqliteRepo {
                     [],
                 )
                 .map_err(backend)?;
+        }
+        Ok(())
+    }
+
+    /// Old databases have no language columns; existing sessions stay en + zh-CN.
+    fn ensure_language_columns(&self) -> Result<(), RepoError> {
+        for (column, ddl) in [
+            (
+                "target_language",
+                "ALTER TABLE sessions ADD COLUMN target_language TEXT NOT NULL DEFAULT 'en'",
+            ),
+            (
+                "ui_language",
+                "ALTER TABLE sessions ADD COLUMN ui_language TEXT NOT NULL DEFAULT 'zh-CN'",
+            ),
+        ] {
+            let exists: i64 = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = ?1",
+                    [column],
+                    |r| r.get(0),
+                )
+                .map_err(backend)?;
+            if exists == 0 {
+                self.conn.execute(ddl, []).map_err(backend)?;
+            }
         }
         Ok(())
     }
@@ -239,7 +269,8 @@ fn build_session_query(
         format!(" WHERE {}", clauses.join(" AND "))
     };
     let sql = format!(
-        "SELECT id, topic, config_version, started_at, pinned, role, mode, {last_score_sql}
+        "SELECT id, topic, config_version, started_at, pinned, role, mode,
+                target_language, ui_language, {last_score_sql}
          FROM sessions{where_sql}
          ORDER BY {order} LIMIT {limit}",
         last_score_sql = LAST_SCORE_SQL,
@@ -257,6 +288,8 @@ const LAST_SCORE_SQL: &str = "(SELECT sc.total FROM turns t JOIN scores sc ON sc
                               ORDER BY sc.created_at DESC, sc.attempt DESC LIMIT 1)";
 
 fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
+    let target = r.get::<_, String>(7)?;
+    let ui = r.get::<_, String>(8)?;
     Ok(Session {
         id: r.get(0)?,
         topic: r.get(1)?,
@@ -272,7 +305,21 @@ fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
             .as_deref()
             .and_then(SessionMode::parse)
             .unwrap_or_default(),
-        last_score: r.get::<_, Option<i64>>(7)?.map(|v| v as u8),
+        target_language: Language::parse(&target).ok_or_else(|| {
+            rusqlite::Error::InvalidColumnType(
+                7,
+                "target_language".into(),
+                rusqlite::types::Type::Text,
+            )
+        })?,
+        ui_language: UiLanguage::parse(&ui).ok_or_else(|| {
+            rusqlite::Error::InvalidColumnType(
+                8,
+                "ui_language".into(),
+                rusqlite::types::Type::Text,
+            )
+        })?,
+        last_score: r.get::<_, Option<i64>>(9)?.map(|v| v as u8),
     })
 }
 
@@ -381,6 +428,8 @@ impl SessionRepo for SqliteRepo {
         at: i64,
         role: Option<RoleId>,
         mode: SessionMode,
+        target_language: Language,
+        ui_language: UiLanguage,
     ) -> Result<Session, RepoError> {
         let session = Session {
             id: new_id("ses"),
@@ -390,20 +439,25 @@ impl SessionRepo for SqliteRepo {
             pinned: false,
             role,
             mode,
+            target_language,
+            ui_language,
             // 新会话还没有任何一轮，自然没有分数。
             last_score: None,
         };
         self.conn
             .execute(
-                "INSERT INTO sessions (id, topic, config_version, started_at, role, mode)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO sessions (id, topic, config_version, started_at, role, mode,
+                    target_language, ui_language)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     &session.id,
                     &session.topic,
                     &session.config_version,
                     session.started_at,
                     session.role.map(|r| r.as_str().to_string()),
-                    session.mode.as_str()
+                    session.mode.as_str(),
+                    session.target_language.as_str(),
+                    session.ui_language.as_str()
                 ],
             )
             .map_err(backend)?;
@@ -531,8 +585,16 @@ impl SessionRepo for SqliteRepo {
             (None, Some(spec)) => {
                 let id = new_id("ses");
                 tx.execute(
-                    "INSERT INTO sessions (id, topic, config_version, started_at) VALUES (?1, ?2, ?3, ?4)",
-                    params![&id, spec.topic, spec.config_version, spec.at],
+                    "INSERT INTO sessions (id, topic, config_version, started_at, target_language, ui_language)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        &id,
+                        spec.topic,
+                        spec.config_version,
+                        spec.at,
+                        spec.target_language.as_str(),
+                        spec.ui_language.as_str()
+                    ],
                 )
                 .map_err(backend)?;
                 id
@@ -766,7 +828,8 @@ impl SessionRepo for SqliteRepo {
 
     fn get_session(&self, session_id: &str) -> Result<Option<Session>, RepoError> {
         let sql = format!(
-            "SELECT id, topic, config_version, started_at, pinned, role, mode, {last_score_sql}
+            "SELECT id, topic, config_version, started_at, pinned, role, mode,
+                target_language, ui_language, {last_score_sql}
              FROM sessions WHERE id = ?1",
             last_score_sql = LAST_SCORE_SQL,
         );

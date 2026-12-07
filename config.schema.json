@@ -28,8 +28,17 @@
         },
         "language": {
           "type": "string",
-          "enum": ["en", "en-US", "en-GB"],
-          "description": "练习目标语种，当前锁定英语。"
+          "enum": ["en", "en-US", "en-GB", "ja", "de", "es"],
+          "description": "练习目标语种：en=英语，ja=日语，de=德语，es=西班牙语；en-US / en-GB 为英语口音变体。"
+        },
+        "ui_language": {
+          "type": "string",
+          "enum": ["zh-CN", "en-US", "ja-JP", "de-DE", "es-ES"],
+          "description": "界面与提示语言；缺省 zh-CN，与目标语种独立。"
+        },
+        "voice_locale": {
+          "type": ["string", "null"],
+          "description": "朗读与识别的 BCP-47 覆盖；缺省由目标语种推导。"
         },
         "role": {
           "type": ["string", "null"],
@@ -110,6 +119,11 @@
         "voice": {
           "type": ["string", "null"],
           "description": "音色标识，null 表示使用引擎默认音色。"
+        },
+        "voices": {
+          "type": "object",
+          "description": "按目标语言指定音色，键为语种代码（en / ja / de / es），缺省回落 voice。",
+          "additionalProperties": { "type": "string" }
         },
         "rate": {
           "type": "number",
