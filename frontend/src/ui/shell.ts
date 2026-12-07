@@ -1,6 +1,10 @@
 /**
  * 静态外壳：DOM 骨架模板 + 顶栏/目标条的渲染。
  * 只负责呈现，不含业务规则。
+ *
+ * 刘海里**不写产品名**：macOS 菜单栏左上角已经常驻着应用名（来自 bundle 的 productName），
+ * 窗口里再写一遍就是同一个品牌在屏幕上叠着出现两次。
+ * 产品名由系统那一处负责，窗口只负责「这一屏在讲什么」。
  */
 import { desktopReady } from '../bridge';
 import { el, byId } from '../lib/dom';
@@ -9,7 +13,7 @@ import { clampSideWidth, parseSideWidth, SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, SID
 import { thresholds, store } from '../state/store';
 import { t } from '../i18n';
 import { icon, setIcon } from '../icons';
-import type { Mode, Theme } from '../lib/types';
+import type { Mode, Theme, View } from '../lib/types';
 import { profileBlock, renderAwards } from './family';
 import { coachLabel } from './roles';
 
@@ -17,6 +21,9 @@ export const THEME_KEY = 'opensay.theme';
 
 /** 侧栏宽度的存储键。 */
 export const SIDE_WIDTH_KEY = 'opensay.sidebarWidth';
+
+/** 侧栏折叠状态的存储键。 */
+export const SIDE_COLLAPSED_KEY = 'opensay.sidebarCollapsed';
 
 const systemThemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -37,16 +44,6 @@ export function applyTheme(): void {
   root.dataset.theme = resolved;
   root.style.colorScheme = resolved;
 
-  const btn = document.getElementById('btn-theme');
-  if (btn) {
-    setIcon(btn, resolved === 'dark' ? 'moon' : 'sun');
-    const suffix =
-      store.theme === 'system'
-        ? t('theme.current', { mode: resolved === 'dark' ? t('theme.dark') : t('theme.light') })
-        : '';
-    btn.title = t('theme.label', { label: t(`theme.${store.theme}`) }) + suffix;
-    btn.setAttribute('aria-label', t('theme.clickToSwitch', { title: btn.title }));
-  }
   // 设置页的主题是分段控件，不是下拉：同步高亮当前项。
   for (const item of document.querySelectorAll<HTMLElement>('#f-theme .segmented-item')) {
     const on = item.dataset.value === store.theme;
@@ -59,12 +56,6 @@ export function setTheme(next: Theme): void {
   store.theme = next;
   localStorage.setItem(THEME_KEY, next);
   applyTheme();
-}
-
-export function cycleTheme(): void {
-  const order: Theme[] = ['system', 'light', 'dark'];
-  const index = order.indexOf(store.theme);
-  setTheme(order[(index + 1) % order.length]);
 }
 
 /** 展开或收起输入区的「更多工具」分组。 */
@@ -80,8 +71,14 @@ export function setToolsOpen(open: boolean): void {
  *
  * 折叠就是**整个藏起来**，不留图标窄条：窄条里那几个图标既点不准，
  * 又和标题栏的按钮重复。收起后想回来，点标题栏交通灯右边那颗按钮即可。
+ *
+ * 折叠按钮常驻标题栏、不随侧栏一起隐藏，否则收起后没有入口能再展开。
+ *
+ * `persist` 只在**用户自己点了那颗按钮**时才是 true：
+ * 「窗口太窄所以先自动折叠」是当下的适配，不是用户的偏好，
+ * 写回 localStorage 会让侧栏被永久藏起来（下次宽窗口启动也回不来）。
  */
-export function setCollapsed(next: boolean): void {
+export function setCollapsed(next: boolean, persist = true): void {
   store.collapsed = next;
   document.querySelector('.shell')?.classList.toggle('collapsed', next);
   const btn = byId('btn-collapse');
@@ -89,7 +86,20 @@ export function setCollapsed(next: boolean): void {
   btn.title = next ? t('side.expand') : t('side.collapse');
   btn.setAttribute('aria-label', btn.title);
   btn.setAttribute('aria-expanded', String(!next));
-  localStorage.setItem('opensay.sidebarCollapsed', next ? '1' : '0');
+  if (persist) localStorage.setItem(SIDE_COLLAPSED_KEY, next ? '1' : '0');
+}
+
+/**
+ * 窗口宽度变了就重新决定要不要自动折叠侧栏。
+ *
+ * 只有用户**没有手动折叠过**时才自动决定：手动过一次就是明确的偏好，
+ * 后面不该被宽度规则推翻。
+ */
+export function bindAutoCollapse(): void {
+  window.addEventListener('resize', () => {
+    if (localStorage.getItem(SIDE_COLLAPSED_KEY) !== null) return;
+    setCollapsed(window.innerWidth < 900, false);
+  });
 }
 
 /**
@@ -205,7 +215,6 @@ export function mountShell(): void {
         <button class="tb-btn" id="btn-collapse" type="button" data-i18n-title="side.collapse" data-i18n-aria-label="side.collapse" aria-expanded="true">
           ${icon('panel')}
         </button>
-        <span class="tb-title" data-i18n="app.title">开口 OpenSay</span>
       </header>
 
       <div class="shell-body">
@@ -216,43 +225,31 @@ export function mountShell(): void {
           <span class="kbd">⌘T</span>
         </button>
 
-        <nav class="side-nav">
-          <button class="nav-item active" id="nav-chat" data-i18n-title="nav.chat" data-i18n-aria-label="nav.chat">${icon('chat')}<span class="nav-label" data-i18n="nav.chat">对话记录</span></button>
-          <button class="nav-item" id="nav-timeline" data-i18n-title="nav.timeline" data-i18n-aria-label="nav.timeline">${icon('history')}<span class="nav-label" data-i18n="nav.timeline">练习轨迹</span></button>
-          <button class="nav-item" id="nav-mistakes" data-i18n-title="nav.mistakes" data-i18n-aria-label="nav.mistakes">${icon('book')}<span class="nav-label" data-i18n="nav.mistakes">错题本</span></button>
-          <button class="nav-item" id="nav-progress" data-i18n-title="nav.progress" data-i18n-aria-label="nav.progress">${icon('chart')}<span class="nav-label" data-i18n="nav.progress">长期进步</span></button>
-        </nav>
-
-        <div id="assessment" class="assessment hidden"></div>
-
         <div class="side-section-title" data-i18n="side.history">会话</div>
         <div class="side-tools">
           <div class="search-field">
             ${icon('search', 'search-icon')}
             <input id="session-search" type="search" data-i18n-placeholder="session.search" data-i18n-aria-label="session.searchLabel" autocomplete="off" />
           </div>
-          <select id="session-sort" data-i18n-aria-label="session.sortLabel">
-            <option value="recent" data-i18n="session.sortRecent">最近</option>
-            <option value="oldest" data-i18n="session.sortOldest">最早</option>
-            <option value="topic" data-i18n="session.sortTopic">名称</option>
-          </select>
-        </div>
-
-        <div class="session-filters" role="group" data-i18n-aria-label="session.filterLabel">
-          <button class="filter-chip active" type="button" data-filter="all" aria-pressed="true" data-i18n="session.filterAll">全部</button>
-          <button class="filter-chip" type="button" data-filter="pinned" aria-pressed="false" data-i18n="session.filterPinned">置顶</button>
-          <button class="filter-chip" type="button" data-filter="low_score" aria-pressed="false" data-i18n="session.filterLow">有低分</button>
-          <button class="filter-chip" type="button" data-filter="recent" aria-pressed="false" data-i18n="session.filterRecent">最近7天</button>
+          <div class="side-selects">
+            <select id="session-sort" data-i18n-aria-label="session.sortLabel">
+              <option value="recent" data-i18n="session.sortRecent">最近</option>
+              <option value="oldest" data-i18n="session.sortOldest">最早</option>
+              <option value="topic" data-i18n="session.sortTopic">名称</option>
+            </select>
+            <select id="session-filter" data-i18n-aria-label="session.filterLabel">
+              <option value="all" data-i18n="session.filterAll">全部</option>
+              <option value="pinned" data-i18n="session.filterPinned">置顶</option>
+              <option value="low_score" data-i18n="session.filterLow">有低分</option>
+              <option value="recent" data-i18n="session.filterRecent">最近7天</option>
+            </select>
+          </div>
         </div>
 
         <div class="side-scroll" id="session-list"></div>
 
         <div class="side-foot">
-          <div class="side-foot-body">
-            <div id="side-profile"></div>
-            <div class="me-sub" id="privacy-note" data-i18n="privacy.local">本地运行 · 数据不出本机</div>
-          </div>
-          <button class="side-btn settings-btn" id="nav-settings" data-i18n-title="nav.settings" data-i18n-aria-label="nav.settings">${icon('settings')}</button>
+          <button class="side-foot-profile" id="side-profile"></button>
         </div>
 
         <div class="side-resize" id="side-resize" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-aria-label="side.resize" data-i18n-title="side.resize"></div>
@@ -267,15 +264,17 @@ export function mountShell(): void {
           <div class="viewtabs" role="tablist" data-i18n-aria-label="view.switcher">
             <button class="viewtab active" id="tab-chat" role="tab" aria-selected="true">${icon('chat')}<span data-i18n="view.chat">对话</span></button>
             <button class="viewtab" id="tab-timeline" role="tab" aria-selected="false">${icon('history')}<span data-i18n="view.trail">轨迹</span></button>
+            <button class="viewtab" id="tab-insights" role="tab" aria-selected="false">${icon('chart')}<span data-i18n="view.insights">洞察</span></button>
           </div>
-          <button class="theme-btn" id="btn-dict" type="button" data-i18n-title="dict.open" data-i18n-aria-label="dict.open">${icon('book')}</button>
-          <button class="theme-btn" id="btn-theme" type="button" data-i18n-title="theme.initial" data-i18n-aria-label="theme.toggleLabel">${icon('moon')}</button>
+          <!-- 设置常驻顶栏：侧栏折叠后仍进得去，窄窗口不用先展开侧栏。 -->
+          <button class="tb-btn" id="btn-settings" type="button" data-i18n-title="nav.settings" data-i18n-aria-label="nav.settings">${icon('settings')}</button>
           <span class="pill" id="state-pill" aria-live="polite" data-i18n="state.ready">就绪</span>
         </header>
 
         <div class="startup-banner hidden" id="startup-banner" role="alert"></div>
         <div class="messages" id="messages"></div>
         <div class="timeline hidden" id="timeline"></div>
+        <div class="insights hidden" id="insights"></div>
 
         <div class="composer-wrap">
           <div class="goal-bar" id="goal-bar"></div>
@@ -287,6 +286,7 @@ export function mountShell(): void {
                 <button class="tool-btn" id="btn-templates">${icon('template')}<span data-i18n="tools.templates">模板</span></button>
                 <button class="tool-btn hidden" id="btn-mic" data-i18n-title="tools.micTitle" data-i18n-aria-label="tools.micTitle" aria-pressed="false">${icon('mic')}<span data-i18n="tools.mic">语音</span></button>
                 <button class="tool-btn" id="btn-speak" data-i18n-title="tools.speakTitle" data-i18n-aria-label="tools.speakTitle" aria-pressed="false">${icon('volume')}<span data-i18n="tools.speak">朗读</span></button>
+                <button class="tool-btn" id="btn-dict" data-i18n-title="dict.open" data-i18n-aria-label="dict.open">${icon('book')}<span data-i18n="tools.dict">查词</span></button>
                 <span class="model-chip" id="model-chip" data-i18n="model.loading">模型加载中…</span>
               </div>
               <div class="mode-switch">
@@ -304,41 +304,6 @@ export function mountShell(): void {
     </div>
 
     <div class="modal-mask hidden" id="settings-mask"></div>
-    <div class="modal-mask hidden" id="mistakes-mask">
-      <div class="panel panel--wide" role="dialog" aria-modal="true" aria-labelledby="mistakes-title">
-        <div class="panel-head">
-          <div class="panel-head-text">
-            <h2 class="panel-title" id="mistakes-title" data-i18n="mistakes.title">错题本</h2>
-          </div>
-          <button class="icon-btn" id="btn-close-mistakes" data-i18n-aria-label="mistakes.close">${icon('close')}</button>
-        </div>
-        <div class="panel-body mistakes-body" id="mistakes-list"></div>
-        <div class="panel-foot">
-          <span class="note" id="mistakes-note"></span>
-          <div class="panel-foot-actions">
-            <button class="btn btn--ghost" id="btn-refresh-mistakes" data-i18n="mistakes.refresh">刷新</button>
-          </div>
-        </div>
-      </div>
-    </div>
-    <div class="modal-mask hidden" id="progress-mask">
-      <div class="panel panel--wide" role="dialog" aria-modal="true" aria-labelledby="progress-title">
-        <div class="panel-head">
-          <div class="panel-head-text">
-            <h2 class="panel-title" id="progress-title" data-i18n="progress.title">长期进步</h2>
-          </div>
-          <button class="icon-btn" id="btn-close-progress" data-i18n-aria-label="progress.close">${icon('close')}</button>
-        </div>
-        <div class="panel-body progress-body" id="progress-body"></div>
-        <div class="panel-foot">
-          <span class="note" id="progress-note"></span>
-          <div class="panel-foot-actions">
-            <button class="btn btn--ghost" id="btn-backup" type="button" data-i18n="progress.backup">备份全部会话</button>
-            <button class="btn btn--ghost" id="btn-refresh-progress" data-i18n="mistakes.refresh">刷新</button>
-          </div>
-        </div>
-      </div>
-    </div>
 
     <div class="modal-mask hidden" id="review-mask">
       <div class="panel panel--wide" role="dialog" aria-modal="true" aria-labelledby="review-title">
@@ -389,7 +354,7 @@ export function applyMode(next: Mode): void {
 function mountProfile(): void {
   const host = byId('side-profile');
   if (!host) return;
-  host.replaceChildren(profileBlock());
+  host.replaceChildren(...Array.from(profileBlock().childNodes));
   renderAwards();
 }
 
@@ -406,12 +371,9 @@ export function renderHeader(): void {
       // 自由对话不打分：轮次、题目、达标线对它没有意义。
       parts.push(t('mode.free'));
     } else {
+      // 达标线不在这里重复：输入区上方的目标栏已经写着「≥ N 分通过」，
+      // 同一件事隔半屏摆两遍只会让人以为是两套标准。
       parts.push(t('header.round', { round: store.snapshot?.round ?? 1 }));
-      const prompt = store.snapshot?.prompt.trim() || store.session.topic.trim();
-      if (prompt && prompt !== store.session.topic) {
-        parts.push(t('header.prompt', { prompt }));
-      }
-      parts.push(t('header.passLine', { score: thresholds(store.config).confirm }));
     }
   }
   parts.forEach((text, i) => {
@@ -441,6 +403,36 @@ export function renderHeader(): void {
   updateSendState();
 }
 
+/**
+ * 主视图互斥的纯 DOM 切换：对话 / 轨迹 / 洞察。
+ *
+ * 只动容器与侧栏导航的 active 态，不做任何数据刷新——数据刷新由调用方
+ * 按视图类型补上（app.ts 的 switchView、sessions.ts 打开会话回到对话）。
+ * 放在 shell 里而不是 app 里，是为了让 sessions.ts 也能调用而不形成循环引用。
+ *
+ * 导航入口统一收在左侧栏：对话 / 轨迹是当前会话内的视图，洞察是跨会话的
+ * 全局分析，三者都属于「在哪个主视图里看」，不该散落到单个会话的头部。
+ */
+export function applyViewDom(next: View): void {
+  const views = ['chat', 'timeline', 'insights'] as const;
+  for (const id of views) {
+    // 容器 id 与视图名一致：#messages 是 chat 的容器。
+    const container = id === 'chat' ? 'messages' : id;
+    byId(container).classList.toggle('hidden', id !== next);
+    const tab = byId(`tab-${id}`);
+    const on = id === next;
+    tab.classList.toggle('active', on);
+    tab.setAttribute('aria-selected', String(on));
+  }
+  // 输入区属于对话：看轨迹/洞察时它既用不上，还白占一屏高度。
+  document.querySelector('.composer-wrap')?.classList.toggle('hidden', next !== 'chat');
+}
+
+/** 打开会话 / 新建会话时回到对话视图：侧栏、错题行跳回、模式切换都会用到。 */
+export function showChatView(): void {
+  applyViewDom('chat');
+}
+
 export function updateSendState(): void {
   const input = byId<HTMLTextAreaElement>('input');
   byId<HTMLButtonElement>('btn-send').disabled =
@@ -463,7 +455,11 @@ export function renderGoal(): void {
   }
 
   if (!store.session) {
+    // 还没开始：这一栏是「等会儿按什么标准打」的唯一出处——欢迎页不再摆一份
+    // 维度标签。还没开练就先让人看到评分标准，比练完才知道强。
     bar.append(el('span', undefined, t('goal.selectTopic')));
+    // 分隔符跟维度同一个 class：窄窗口（≤820px）会把维度整条藏掉，
+    // 分隔符必须跟着一起藏，否则留下一句「选定话题后开始练习 ·」的孤零零的尾巴。
     bar.append(el('span', 'sep goal-dim-sep', '·'));
     bar.append(el('span', 'goal-dims', t('goal.dims', { dims: dimsText })));
     return;
@@ -496,8 +492,12 @@ export function renderModel(): void {
     return;
   }
   const provider = config.model.provider ?? 'custom';
-  chip.textContent = `${providerLabel(provider)} · ${config.model.model_id}`;
-  chip.title = chip.textContent;
+  // 芯片只摆模型名：供应商一个配置只有一家，挂在每句话旁边纯属重复，
+  // 还会把模型名挤成省略号。完整信息留在悬停提示里。
+  const modelId = (config.model.model_id ?? '').trim();
+  const providerName = providerLabel(provider);
+  chip.textContent = modelId || providerName;
+  chip.title = modelId ? `${providerName} · ${modelId}` : providerName;
   const ttsOff = config.tts.enabled === false;
   byId('btn-speak').classList.toggle('hidden', ttsOff);
   if (ttsOff && store.autoSpeak) {
@@ -510,17 +510,13 @@ export function renderModel(): void {
 }
 
 export function renderPrivacy(): void {
-  const note = byId('privacy-note');
+  const note = byId('side-profile');
+  if (!note) return;
   const config = store.config;
-  if (!config) {
-    note.textContent = t('privacy.local');
-    return;
-  }
-  const provider = config.model.provider ?? 'custom';
-  const base = config.model.base_url ?? '';
+  const provider = config?.model.provider ?? 'custom';
+  const base = config?.model.base_url ?? '';
   const local =
     provider === 'ollama' ||
     /(^|\/\/)(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(base);
-  note.textContent = local ? t('privacy.local') : t('privacy.cloud');
   note.title = local ? '' : t('privacy.endpoint', { provider: providerLabel(provider) });
 }

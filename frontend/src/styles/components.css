@@ -925,7 +925,8 @@
 
 .score-upgrade-use {
   flex-shrink: 0;
-  padding: 3px 8px;
+  min-height: 26px;
+  padding: 3px 10px;
   border-radius: var(--r-full);
   background: var(--accent-strong);
   color: var(--on-accent);
@@ -973,13 +974,21 @@
   border: 1px solid var(--line-border);
 }
 
+/* 标题行：标题按钮占满，刷新键排在右边，两颗互不遮挡。 */
+.assessment-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
 .assessment-head {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  min-height: 26px;
   text-align: left;
-  padding-right: 22px;
 }
 
 .assessment-title {
@@ -1013,14 +1022,12 @@
 }
 
 .assessment-refresh {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 22px;
-  height: 22px;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
   border-radius: var(--r-full);
   color: var(--text-faint);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
 }
 
@@ -1128,15 +1135,10 @@
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: var(--r-full);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
   color: var(--text-faint);
   background: var(--surface-active);
-}
-
-.session-mode--coach {
-  color: var(--accent);
-  background: var(--accent-wash);
 }
 
 .session-mode--free {
@@ -1251,7 +1253,7 @@ body.resizing {
 .review-issue-better-tag {
   flex-shrink: 0;
   font-family: var(--font-ui);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   padding: 1px 6px;
   border-radius: var(--r-full);
   color: var(--good);

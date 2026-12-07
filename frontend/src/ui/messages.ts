@@ -6,7 +6,6 @@ import { api, ApiError } from '../bridge';
 import { mascotEmpty, mascotImg } from '../mascots';
 import { t } from '../i18n';
 import { el, byId, iconLabelButton, scrollBottom } from '../lib/dom';
-import { dimensionLabel } from '../lib/labels';
 import { reportFromScore } from '../lib/verdict';
 import { clock } from '../lib/format';
 import type { Role } from '../lib/types';
@@ -15,7 +14,6 @@ import type { ScoreRecord, SessionHistory } from '../types/desktop';
 import { setIcon } from '../icons';
 import { attachScore } from './score';
 import { setToolsOpen, updateSendState } from './shell';
-import { levelBadge } from './family';
 import {
   coachLabel,
   currentRole,
@@ -80,9 +78,10 @@ export function addMessage(role: Role, text: string): HTMLElement {
 
   if (role === 'user') {
     // 用户这一侧也有一张脸：阿叩——用户本人。
+    // 头上只挂**这一轮**的奖牌（见 score.ts），不挂等级：
+    // 等级在侧栏个人信息区常驻显示，每条回答旁边再报一遍是同一个数字反复出现。
     const avatar = el('div', 'avatar-user');
     avatar.innerHTML = mascotImg('kou-avatar', 'avatar-user-img');
-    avatar.append(levelBadge());
     row.append(avatar);
   }
 
@@ -106,13 +105,24 @@ export function addMessage(role: Role, text: string): HTMLElement {
   }
 
   if (role === 'hint') {
-    // 中文提示里的英语示范可以照抄——这是最实用的一键操作。
+    // 中文提示里的小译：两个一键操作，外观与行为都区分开，不跟评分卡的「照抄」混淆。
+    // 「照抄」= 填进输入框，直接发送就能用上；「复制」= 进剪贴板，自己粘贴。
     const actions = el('div', 'msg-actions');
+    const use = iconLabelButton('act-btn act-btn--hint-use', 'template', t('hint.use'));
+    use.title = t('hint.useTitle');
+    use.addEventListener('click', () => {
+      const input = byId<HTMLTextAreaElement>('input');
+      input.value = text;
+      input.style.height = 'auto';
+      input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+      input.focus();
+      updateSendState();
+    });
     const copy = iconLabelButton('act-btn', 'copy', t('action.copy'));
     copy.addEventListener('click', () => {
       void navigator.clipboard?.writeText(text);
     });
-    actions.append(copy);
+    actions.append(use, copy);
     body.append(actions);
   }
 
@@ -185,15 +195,8 @@ export function showWelcome(): void {
   pick.append(el('p', 'welcome-pick-rel', roleRelation(role)));
   wrap.append(pick);
 
-  const dims = el('div', 'welcome-dims');
-  const names = store.config?.correction?.rubric.dimensions.map((d) => dimensionLabel(d.name)) ?? [
-    t('dim.grammar'),
-    t('dim.natural'),
-    t('dim.variety'),
-    t('dim.coherence'),
-  ];
-  for (const n of names) dims.append(el('span', undefined, n));
-  wrap.append(dims);
+  // 评分维度不在这里摆：输入区上方的目标栏已经常驻写着那四个维度，
+  // 同一份清单摆两处只是重复，还把下面的话题按钮挤到屏幕外。
 
   // 话题来自当前角色：跟谁练，就聊谁的场景。
   const topics = roleTopics(role);

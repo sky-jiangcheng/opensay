@@ -13,8 +13,9 @@ import { store } from './state/store';
 import {
   applyMode,
   applyTheme,
+  applyViewDom,
+  bindAutoCollapse,
   bindSideResize,
-  cycleTheme,
   loadSideWidth,
   loadTheme,
   mountShell,
@@ -38,13 +39,12 @@ import {
   SORT_KEY,
 } from './ui/sessions';
 import { newSession, send } from './ui/coach';
-import { closeMistakes, openMistakes, refreshMistakes } from './ui/mistakes';
 import {
   backupAllSessions,
-  closeProgress,
-  openProgress,
-  refreshProgress,
-} from './ui/progress';
+  mountInsights,
+  openInsights,
+  refreshInsights,
+} from './ui/insights';
 import {
   closeSettings,
   mountSettingsPanel,
@@ -58,22 +58,20 @@ import { refreshCoachLabels, refreshRolePickers, setRoleInfos } from './ui/roles
 import { refreshAwards, refreshProfileBlocks, renderAwards } from './ui/family';
 import { bindSelectionLookup, mountDictionary, refreshDictionary, toggleDictionary } from './ui/dictionary';
 import { closeReview, refreshReview } from './ui/review';
-import { mountAssessment, refreshAssessment, rerenderAssessment } from './ui/assessment';
+import { refreshAssessment } from './ui/assessment';
 
 // --- 视图切换 ---------------------------------------------------------------
 
+/**
+ * 主视图互斥切换：对话 / 轨迹 / 洞察。
+ *
+ * 三个视图共用顶栏的状态 pill；切走时各自隐藏自己的容器与输入区，
+ * 顶栏 tab 的 active 态在这里统一维护，避免散落各处。
+ */
 function switchView(next: View): void {
-  byId('messages').classList.toggle('hidden', next !== 'chat');
-  byId('timeline').classList.toggle('hidden', next !== 'timeline');
-  byId('tab-chat').classList.toggle('active', next === 'chat');
-  byId('tab-timeline').classList.toggle('active', next === 'timeline');
-  byId('tab-chat').setAttribute('aria-selected', String(next === 'chat'));
-  byId('tab-timeline').setAttribute('aria-selected', String(next === 'timeline'));
-  byId('nav-chat').classList.toggle('active', next === 'chat');
-  byId('nav-timeline').classList.toggle('active', next === 'timeline');
-  byId('nav-mistakes').classList.remove('active');
-  byId('nav-progress').classList.remove('active');
+  applyViewDom(next);
   if (next === 'timeline') renderTimeline();
+  if (next === 'insights') void openInsights();
 }
 
 /**
@@ -126,7 +124,8 @@ export function switchLang(lang: Lang): void {
   setLang(lang);
   applyI18n();
   applyTheme();
-  setCollapsed(store.collapsed);
+  // 只是把当前状态重画一遍（图标/提示语），不代表用户改了偏好，别写回存储。
+  setCollapsed(store.collapsed, false);
   renderHeader();
   renderGoal();
   renderSessions();
@@ -145,12 +144,10 @@ export function switchLang(lang: Lang): void {
   refreshCoachLabels();
   refreshRoleCard();
   refreshDictionary();
-  rerenderAssessment();
+  refreshInsights();
 
   // 欢迎页没有历史消息，可以随语言重绘；已追加的消息保持原样。
   if (document.querySelector('.welcome')) showWelcome();
-  if (!byId('progress-mask').classList.contains('hidden')) void refreshProgress();
-  if (!byId('mistakes-mask').classList.contains('hidden')) void refreshMistakes();
 }
 
 // --- 事件绑定 ---------------------------------------------------------------
@@ -158,7 +155,7 @@ export function switchLang(lang: Lang): void {
 function bindShellEvents(): void {
   byId('btn-collapse').addEventListener('click', () => setCollapsed(!store.collapsed));
   byId('btn-dict').addEventListener('click', () => toggleDictionary());
-  byId('btn-theme').addEventListener('click', cycleTheme);
+  // 设置按钮的点击绑定在 bindModalEvents（与设置面板的开合逻辑放一起），这里不再重复绑，避免双触发。
   byId('btn-tools').addEventListener('click', () => {
     setToolsOpen(!byId('composer-extra').classList.contains('open'));
   });
@@ -195,23 +192,19 @@ function bindSessionEvents(): void {
     void refreshSessions();
   });
 
-  const filterChips = Array.from(
-    document.querySelectorAll<HTMLButtonElement>('.filter-chip'),
-  );
-  for (const chip of filterChips) {
-    chip.addEventListener('click', () => {
-      const next = chip.dataset.filter;
-      store.sessionFilter =
-        next === 'pinned' || next === 'low_score' || next === 'recent' ? next : 'all';
-      for (const c of filterChips) {
-        const active = c === chip;
-        c.classList.toggle('active', active);
-        c.setAttribute('aria-pressed', String(active));
-      }
-      store.sessionLimit = 50;
-      void refreshSessions();
-    });
-  }
+  // 筛选与排序并排放在一个下拉组里：4 个 chip 收成 1 个 select，
+  // 侧栏不再被 7 个可交互控件占满。
+  const filterSelect = byId<HTMLSelectElement>('session-filter');
+  filterSelect.value = store.sessionFilter;
+  filterSelect.addEventListener('change', () => {
+    const value = filterSelect.value;
+    store.sessionFilter =
+      value === 'pinned' || value === 'low_score' || value === 'recent'
+        ? value
+        : 'all';
+    store.sessionLimit = 50;
+    void refreshSessions();
+  });
   document.addEventListener('click', () => {
     document.querySelectorAll('.row-menu:not(.hidden)').forEach((n) => n.classList.add('hidden'));
     document
@@ -221,22 +214,9 @@ function bindSessionEvents(): void {
 }
 
 function bindModalEvents(): void {
-  byId('nav-settings').addEventListener('click', openSettings);
-
-  byId('nav-mistakes').addEventListener('click', () => void openMistakes());
-  byId('btn-close-mistakes').addEventListener('click', closeMistakes);
-  byId('btn-refresh-mistakes').addEventListener('click', () => void refreshMistakes());
-  byId('mistakes-mask').addEventListener('click', (e) => {
-    if (e.target === byId('mistakes-mask')) closeMistakes();
-  });
-
-  byId('nav-progress').addEventListener('click', () => void openProgress());
-  byId('btn-close-progress').addEventListener('click', closeProgress);
-  byId('btn-refresh-progress').addEventListener('click', () => void refreshProgress());
+  // 设置入口收在侧栏底部；点遮罩 / 取消仍走脏状态拦截。
+  byId('btn-settings').addEventListener('click', openSettings);
   byId('btn-backup').addEventListener('click', () => void backupAllSessions());
-  byId('progress-mask').addEventListener('click', (e) => {
-    if (e.target === byId('progress-mask')) closeProgress();
-  });
 
   byId('btn-close-review').addEventListener('click', closeReview);
   byId('btn-refresh-review').addEventListener('click', () => void refreshReview());
@@ -248,8 +228,7 @@ function bindModalEvents(): void {
 function bindViewEvents(): void {
   byId('tab-chat').addEventListener('click', () => switchView('chat'));
   byId('tab-timeline').addEventListener('click', () => switchView('timeline'));
-  byId('nav-chat').addEventListener('click', () => switchView('chat'));
-  byId('nav-timeline').addEventListener('click', () => switchView('timeline'));
+  byId('tab-insights').addEventListener('click', () => switchView('insights'));
   byId('mode-coach').addEventListener('click', () => void switchMode('coach'));
   byId('mode-free').addEventListener('click', () => void switchMode('free'));
 }
@@ -271,19 +250,9 @@ function bindKeyboardEvents(): void {
   document.addEventListener('keydown', (e) => {
     const mask = byId('settings-mask');
     const settingsOpen = !mask.classList.contains('hidden');
-    const mistakesOpen = !byId('mistakes-mask').classList.contains('hidden');
-    const progressOpen = !byId('progress-mask').classList.contains('hidden');
     const reviewOpen = !byId('review-mask').classList.contains('hidden');
     if (reviewOpen && e.key === 'Escape') {
       closeReview();
-      return;
-    }
-    if (progressOpen && e.key === 'Escape') {
-      closeProgress();
-      return;
-    }
-    if (mistakesOpen && e.key === 'Escape') {
-      closeMistakes();
       return;
     }
     if (settingsOpen && e.key === 'Escape') {
@@ -328,7 +297,7 @@ async function boot(): Promise<void> {
   mountShell();
   mountSettingsPanel();
   mountDictionary();
-  mountAssessment();
+  mountInsights();
   bindSelectionLookup();
   applyI18n();
   applyTheme();
@@ -337,8 +306,15 @@ async function boot(): Promise<void> {
   bindSideResize();
   store.sortMode = loadSortMode();
   byId<HTMLSelectElement>('session-sort').value = store.sortMode;
+  byId<HTMLSelectElement>('session-filter').value = store.sessionFilter;
   const storedSide = localStorage.getItem('opensay.sidebarCollapsed');
-  setCollapsed(storedSide === '1' || (storedSide === null && window.innerWidth < 900));
+  // 首次启动且窗口窄：先自动折叠，但**不写回偏好**——
+  // 否则「在窄窗口开一次」会把侧栏永久藏起来，之后换宽窗口也回不来。
+  setCollapsed(
+    storedSide === '1' ? true : storedSide === '0' ? false : window.innerWidth < 900,
+    false,
+  );
+  bindAutoCollapse();
   store.autoSpeak = localStorage.getItem('opensay.autoSpeak') === '1';
   byId('btn-speak').classList.toggle('on', store.autoSpeak);
   byId('btn-speak').setAttribute('aria-pressed', String(store.autoSpeak));
@@ -419,6 +395,10 @@ async function boot(): Promise<void> {
     renderModel();
     renderGoal();
     renderMic();
+    // 配置到位后重画欢迎页：角色选择器高亮、关系说明与开场话题都依赖
+    // config.app.role。早先那次重画发生在 store.config 还是 null 的时候，
+    // 于是永远退回默认的老师——标题栏说「跟小卡练」，卡片却亮着格瑞。
+    if (document.querySelector('.welcome')) showWelcome();
   } catch (e) {
     renderModel();
     renderMic();

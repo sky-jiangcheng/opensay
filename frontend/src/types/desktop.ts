@@ -63,6 +63,8 @@ export interface Session {
   role?: RoleId | null;
   /** 这段对话是陪练还是自由对话：两者是两段独立的对话。 */
   mode: SessionMode;
+  /** 这段练习最后一次拿到的总分；没有打分时为 null。 */
+  last_score?: number | null;
 }
 
 /** 会话列表排序方式；置顶会话始终优先。 */

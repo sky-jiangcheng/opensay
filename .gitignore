@@ -39,3 +39,13 @@ out/
 
 # Vite 依赖预构建的临时目录
 .vite/
+
+# 本地打包 / 安装模拟 / 界面截屏的一次性产物
+# （.dmg-check/：DMG 体检、Playwright 截屏与布局体检脚本及其产物）
+.dmg-check/
+
+# 界面巡检的截图与体检结果（44MB 一次性产物，不入库）
+# 工具（run.mjs / lib.mjs / mock.js）与报告保留在版本库里
+desktop-ux-review/v*/shots/
+desktop-ux-review/v*/shots-*/
+desktop-ux-review/v*/checks-*.json

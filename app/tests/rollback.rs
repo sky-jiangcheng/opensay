@@ -31,6 +31,7 @@ impl SessionRepo for FailingRepo {
             pinned: false,
             role,
             mode,
+            last_score: None,
         })
     }
 
@@ -157,6 +158,7 @@ impl SessionRepo for FailingRepo {
             pinned: false,
             role: None,
             mode: opensay_core::SessionMode::Coach,
+            last_score: None,
         })
     }
 
@@ -169,6 +171,7 @@ impl SessionRepo for FailingRepo {
             pinned,
             role: None,
             mode: opensay_core::SessionMode::Coach,
+            last_score: None,
         })
     }
 

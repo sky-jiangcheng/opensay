@@ -99,7 +99,8 @@ export function renderAwards(): void {
  * 这里出现的是**用户本人**——阿叩是主角，不是陪练。
  */
 export function profileBlock(): HTMLElement {
-  const block = el('div', 'profile-block');
+  const block = el('button', 'profile-block');
+  block.type = 'button';
   const avatar = el('div', 'profile-avatar');
   avatar.innerHTML = mascotImg('kou-avatar', 'avatar-user-img');
   const info = el('div', 'profile-info');
@@ -127,14 +128,4 @@ export function refreshProfileBlocks(): void {
     block.replaceChildren(...Array.from(fresh.childNodes));
   }
   renderAwards();
-}
-
-/**
- * 用户头像上的等级徽章。
- *
- * 挂在聊天里阿叩的头上，跟侧栏个人信息区是同一个等级——
- * 让人一眼知道「我现在几级」，而不必切到别的页面。
- */
-export function levelBadge(): HTMLElement {
-  return el('span', 'avatar-user-level', t('profile.level', { level: String(currentLevel()) }));
 }

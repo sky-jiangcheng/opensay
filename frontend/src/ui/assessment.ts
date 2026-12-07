@@ -1,8 +1,11 @@
 /**
- * 侧栏智能评估：不时告诉用户「你现在大概什么水平、该跟谁练、练什么」。
+ * 洞察页的智能评估：不时告诉用户「你现在大概什么水平、该跟谁练、练什么」。
  *
  * 评估结果由模型根据**真实练习记录**给出，后端只负责取材与容错解析；
  * 推荐的角色与话题必须真实存在，否则一键设置会落到一个不存在的对象上。
+ *
+ * 渲染目标从侧栏的常驻卡改为「洞察」视图里的 sub-tab（#assessment-host）：
+ * 侧栏不再被评估卡挤占，评估按需查看，与错题/进步合在同一页。
  */
 import { api } from '../bridge';
 import { t } from '../i18n';
@@ -24,11 +27,17 @@ let lastAutoAt = 0;
 let loading = false;
 let assessment: LevelAssessment | null = null;
 
-/** 把评估卡片挂到侧栏上；没数据时保持隐藏，不占地方。 */
+/** 评估卡的宿主：洞察视图里的那块（mountInsights 创建）。缺失时安全返回 null。 */
+function host(): HTMLElement | null {
+  const node = document.getElementById('assessment-host');
+  return node ? (node as HTMLElement) : null;
+}
+
+/** 把评估卡的宿主清空；没数据时不占地方。 */
 export function mountAssessment(): void {
-  const host = byId('assessment');
-  host.replaceChildren();
-  host.classList.add('hidden');
+  const hostEl = host();
+  if (!hostEl) return;
+  hostEl.replaceChildren();
 }
 
 /**
@@ -39,8 +48,8 @@ export function mountAssessment(): void {
  * 那不是错误，安静收起来就行。
  */
 export async function refreshAssessment(auto = false, silent = false): Promise<void> {
-  const host = byId('assessment');
-  if (!host) return;
+  const hostEl = host();
+  if (!hostEl) return;
   if (auto) {
     const now = Date.now();
     if (now - lastAutoAt < AUTO_REFRESH_MS || loading) return;
@@ -51,15 +60,14 @@ export async function refreshAssessment(auto = false, silent = false): Promise<v
   try {
     const result = await api.assessLevel();
     assessment = result;
-    renderAssessment(host, result);
+    renderAssessment(hostEl, result);
   } catch (e) {
     if (!auto && !silent) {
       if (assessment) {
         // 上一次的结果还在，就别把它抹掉，只补一条提示。
-        host.append(el('div', 'assessment-hint', t('assessment.failed', { msg: errorMessage(e) })));
+        hostEl.append(el('div', 'assessment-hint', t('assessment.failed', { msg: errorMessage(e) })));
       } else {
-        host.classList.remove('hidden');
-        host.replaceChildren(el('div', 'assessment-hint', t('assessment.failed', { msg: errorMessage(e) })));
+        hostEl.replaceChildren(el('div', 'assessment-hint', t('assessment.failed', { msg: errorMessage(e) })));
       }
     }
   } finally {
@@ -71,9 +79,9 @@ export async function refreshAssessment(auto = false, silent = false): Promise<v
  * 语言切换后重绘卡片：用缓存的结果，不重新调模型。
  */
 export function rerenderAssessment(): void {
-  const host = byId('assessment');
-  if (!host || !assessment) return;
-  renderAssessment(host, assessment);
+  const hostEl = host();
+  if (!hostEl || !assessment) return;
+  renderAssessment(hostEl, assessment);
 }
 
 /**
@@ -99,7 +107,6 @@ function renderAssessment(host: HTMLElement, result: LevelAssessment): void {
     localStorage.setItem(EXPAND_KEY, expanded ? '1' : '0');
     renderAssessment(host, result);
   });
-  host.append(head);
 
   const refresh = el('button', 'assessment-refresh');
   refresh.type = 'button';
@@ -110,7 +117,12 @@ function renderAssessment(host: HTMLElement, result: LevelAssessment): void {
     event.stopPropagation();
     void refreshAssessment();
   });
-  host.append(refresh);
+
+  // 标题与刷新键**并排**排在一行里：早先把刷新键绝对定位在标题右上角，
+  // 结果它盖住了标题里的折叠箭头——点箭头变成了点刷新。
+  const row = el('div', 'assessment-row');
+  row.append(head, refresh);
+  host.append(row);
 
   const body = el('div', 'assessment-body');
   if (!expanded) {
@@ -180,8 +192,10 @@ async function applyAssessment(result: LevelAssessment): Promise<void> {
     }
   }
   document.dispatchEvent(new CustomEvent('opensay:role-change'));
-  const host = byId('assessment');
-  const hint = el('div', 'assessment-applied', t('assessment.applied', { name: role ? coachLabel(role) : coachLabel() }));
-  host.append(hint);
-  window.setTimeout(() => hint.remove(), 4000);
+  const hostEl = host();
+  if (hostEl) {
+    const hint = el('div', 'assessment-applied', t('assessment.applied', { name: role ? coachLabel(role) : coachLabel() }));
+    hostEl.append(hint);
+    window.setTimeout(() => hint.remove(), 4000);
+  }
 }

@@ -207,6 +207,7 @@ mod tests {
             pinned: false,
             role: None,
             mode: crate::session::SessionMode::Coach,
+            last_score: None,
         }
     }
 

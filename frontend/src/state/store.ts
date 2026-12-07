@@ -60,8 +60,6 @@ export interface StoreState {
   sessionFilter: SessionFilter;
   /** 会话列表加载上限。 */
   sessionLimit: number;
-  /** 错题本加载上限。 */
-  mistakeLimit: number;
   /** 主题选择。 */
   theme: Theme;
   /** 最近一次提交的回答行：评分失败重试时复用它，避免重复气泡。 */
@@ -94,7 +92,6 @@ export const store: StoreState = {
   sortMode: 'recent',
   sessionFilter: 'all',
   sessionLimit: 50,
-  mistakeLimit: 30,
   theme: 'system',
   lastAnswerRow: null,
   chatHistory: [],

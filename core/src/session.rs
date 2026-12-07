@@ -27,6 +27,11 @@ pub struct Session {
     pub role: Option<RoleId>,
     /// 这段对话是陪练还是自由对话。
     pub mode: SessionMode,
+    /// 这段练习最后一次拿到的总分（没有打分时为 None）。
+    ///
+    /// 记在会话上，会话列表就能直接显示「这段练得怎么样」——
+    /// 只看话题标题是看不出好坏的，而分数才是练习App里最该被看见的信息。
+    pub last_score: Option<u8>,
 }
 
 /// 会话模式：陪练（有打分、有修改）与自由对话（只聊天）。

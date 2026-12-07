@@ -648,11 +648,17 @@ pub fn format_sessions(sessions: &[Session], now: i64) -> Vec<String> {
     sessions
         .iter()
         .map(|session| {
+            // 分数和桌面端会话列表一样带出来：两边看的是同一份信息。
+            let score = match session.last_score {
+                Some(total) => format!(" · {total} 分"),
+                None => String::new(),
+            };
             format!(
-                "{}{} · {} · {}",
+                "{}{} · {}{} · {}",
                 if session.pinned { "[置顶] " } else { "" },
                 session.topic,
                 session.id,
+                score,
                 relative_time(session.started_at, now)
             )
         })
@@ -792,6 +798,7 @@ mod tests {
             pinned,
             role: None,
             mode: SessionMode::Coach,
+            last_score: None,
         }
     }
 
@@ -898,6 +905,19 @@ mod tests {
             now,
         );
         assert_eq!(rows[0], "[置顶] Pinned · ses_1 · 1 分钟前");
+        assert_eq!(rows[1], "Plain · ses_2 · 2 分钟前");
+    }
+
+    #[test]
+    fn format_sessions_shows_last_score() {
+        let now = 1_000_000_000;
+        let mut scored = session("ses_1", "Scored", false, now - 60_000);
+        scored.last_score = Some(88);
+        let rows = format_sessions(
+            &[scored, session("ses_2", "Plain", false, now - 120_000)],
+            now,
+        );
+        assert_eq!(rows[0], "Scored · ses_1 · 88 分 · 1 分钟前");
         assert_eq!(rows[1], "Plain · ses_2 · 2 分钟前");
     }
 

@@ -177,6 +177,38 @@ fn list_sessions_is_recent_first() {
 }
 
 #[test]
+fn list_sessions_carries_last_score() {
+    let mut r = repo();
+    let session = r
+        .create_session(
+            "Describe your weekend",
+            "1.0.0",
+            100,
+            None,
+            SessionMode::Coach,
+        )
+        .unwrap();
+    let turn = r.create_turn(&session.id, 1, "Part 1", 101).unwrap();
+
+    // 还没打分：列表里不该有分数。
+    let listed = r
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
+    assert_eq!(listed[0].last_score, None);
+
+    // 打了两次分：列表取最后一次。
+    r.append_score(&make_score(&turn.id, 1, 60, 102)).unwrap();
+    r.append_score(&make_score(&turn.id, 2, 91, 103)).unwrap();
+    let listed = r
+        .list_sessions(10, SessionSort::Recent, SessionFilter::All)
+        .unwrap();
+    assert_eq!(listed[0].last_score, Some(91));
+    // 单条读取也要带得上。
+    let found = r.get_session(&session.id).unwrap().expect("应能读到会话");
+    assert_eq!(found.last_score, Some(91));
+}
+
+#[test]
 fn get_session_returns_record_or_none() {
     let mut r = repo();
     let s = r

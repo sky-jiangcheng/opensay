@@ -8,7 +8,7 @@ import { el, byId, downloadFile, scrollBottom } from '../lib/dom';
 import { clockOf, isSameDay, monthDayLabel } from '../lib/format';
 import { authoritativeVerdict } from '../lib/verdict';
 import { setIcon } from '../icons';
-import { isSnapshot, store } from '../state/store';
+import { isSnapshot, store, thresholds } from '../state/store';
 import type { MessageRecord, Session, SessionExport, SessionSort } from '../types/desktop';
 import {
   addMessage,
@@ -19,9 +19,10 @@ import {
   showWelcome,
   system,
 } from './messages';
-import { renderGoal, renderHeader, updateSendState, applyMode } from './shell';
+import { renderGoal, renderHeader, updateSendState, applyMode, showChatView } from './shell';
 import { attachScore } from './score';
 import { renderTimeline } from './timeline';
+import { coachLabel } from './roles';
 import { openReview } from './review';
 import type { Mode } from '../lib/types';
 
@@ -104,12 +105,27 @@ function sessionRow(s: Session): HTMLElement {
 
   const main = el('button', 'session-main');
   main.title = s.topic;
-  // 陪练与自由对话是两段对话，徽标让它们在列表里一眼分得开。
-  const badge = el('span', `session-mode session-mode--${s.mode ?? 'coach'}`);
-  badge.textContent = t(s.mode === 'free' ? 'mode.free' : 'mode.coach');
-  main.append(badge);
   main.append(el('span', 'session-topic', s.topic));
-  main.append(el('span', 'session-meta', clockOf(s.started_at)));
+
+  // 第二行放「练得怎么样」：分数、跟谁练、什么时候。
+  // 只看一行话题标题是看不出好坏的，而分数才是练习App里最该被看见的信息。
+  const meta = el('span', 'session-meta-line');
+  const total = s.last_score;
+  if (typeof total === 'number') {
+    const limits = thresholds(store.config);
+    const tone = total >= limits.confirm ? 'score-good' : 'score-bad';
+    const badge = el('span', `session-score ${tone}`, String(total));
+    badge.title = t('session.scoreTitle', { score: total });
+    meta.append(badge);
+  }
+  if ((s.mode ?? 'coach') === 'free') {
+    meta.append(el('span', 'session-mode session-mode--free', t('mode.free')));
+  } else if (s.role) {
+    meta.append(el('span', 'session-role', coachLabel(s.role)));
+  }
+  meta.append(el('span', 'session-time', clockOf(s.started_at)));
+  main.append(meta);
+
   main.addEventListener('click', () => void openSession(s));
   row.append(main, sessionActions(s));
   return row;
@@ -152,6 +168,7 @@ function sessionActions(s: Session): HTMLElement {
     const willOpen = menu.classList.contains('hidden');
     menu.classList.toggle('hidden', !willOpen);
     more.setAttribute('aria-expanded', String(willOpen));
+    if (willOpen) placeMenu(menu, more);
   });
 
   menu.append(item(s.pinned ? t('session.unpin') : t('session.pin'), () => void togglePin(s)));
@@ -163,6 +180,40 @@ function sessionActions(s: Session): HTMLElement {
 
   wrap.append(more, menu);
   return wrap;
+}
+
+/**
+ * 菜单该往哪儿开。
+ *
+ * 菜单是绝对定位在列表里的，会被侧栏的滚动容器裁掉：
+ * 列表底部那几行的菜单有 180 多 px 在容器外，六个菜单项一个都点不着。
+ * 所以先量一量——下面放不下就往上翻，两边都不够就限高让它自己滚。
+ */
+function placeMenu(menu: HTMLElement, anchor: HTMLElement): void {
+  const scroller = menu.closest('.side-scroll') as HTMLElement | null;
+  const box = scroller ?? document.body;
+  const bounds = box.getBoundingClientRect();
+  const anchorRect = anchor.getBoundingClientRect();
+
+  menu.style.top = 'auto';
+  menu.style.bottom = 'auto';
+  menu.style.maxHeight = '';
+
+  // 先按「向下开」摆一次，量出真实高度。
+  menu.style.top = '28px';
+  const below = bounds.bottom - anchorRect.top - 28;
+  const above = anchorRect.bottom - bounds.top - 28;
+  const needed = menu.scrollHeight;
+
+  if (needed > below && above > below) {
+    // 往上翻：top 要显式写成 auto，否则样式表里的 top:28px 还在，
+    // 上下同时被钉住，菜单会被压扁成一条。
+    menu.style.top = 'auto';
+    menu.style.bottom = '28px';
+    menu.style.maxHeight = `${Math.max(120, Math.floor(above))}px`;
+  } else {
+    menu.style.maxHeight = `${Math.max(120, Math.floor(Math.min(below, needed)))}px`;
+  }
 }
 
 /** 按搜索框内容与当前排序刷新列表；空串回到最近会话。 */
@@ -294,6 +345,9 @@ async function togglePin(s: Session): Promise<void> {
 export async function openSession(s: Session): Promise<void> {
   if (store.busy) return;
   store.busy = true;
+  // 从侧栏 / 洞察页的错题行跳回来时，先把主视图切回对话：
+  // 否则会话内容渲染进了 #messages，人却还停在轨迹 / 洞察页，看不到。
+  showChatView();
   renderHeader();
   try {
     store.session = s;

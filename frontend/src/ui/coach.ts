@@ -25,7 +25,7 @@ import {
   type ErrorAction,
 } from './messages';
 import { openSettings } from './settings';
-import { renderGoal, renderHeader, updateSendState } from './shell';
+import { renderGoal, renderHeader, updateSendState, showChatView } from './shell';
 import { attachScore } from './score';
 import { refreshAwards } from './family';
 import { refreshAssessment } from './assessment';
@@ -292,6 +292,8 @@ export async function newSession(): Promise<void> {
   store.chatHistory = [];
   store.lastAnswerRow = null;
   localStorage.removeItem(ACTIVE_KEY);
+  // 在轨迹 / 洞察页点「新对话」也要回到对话视图，欢迎页才看得见。
+  showChatView();
   showWelcome();
   renderSessions();
   renderHeader();

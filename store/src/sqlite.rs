@@ -239,12 +239,22 @@ fn build_session_query(
         format!(" WHERE {}", clauses.join(" AND "))
     };
     let sql = format!(
-        "SELECT id, topic, config_version, started_at, pinned, role, mode FROM sessions{where_sql}
-         ORDER BY {} LIMIT {limit}",
-        order_clause(sort)
+        "SELECT id, topic, config_version, started_at, pinned, role, mode, {last_score_sql}
+         FROM sessions{where_sql}
+         ORDER BY {order} LIMIT {limit}",
+        last_score_sql = LAST_SCORE_SQL,
+        order = order_clause(sort)
     );
     (sql, values)
 }
+
+/// 会话最后一次打分：按打分时间倒序取一条。
+///
+/// 用相关子查询而不是 join：join 会把一个会话的多轮打分摊平成多行，
+/// 会话列表就会重复出现同一个话题。
+const LAST_SCORE_SQL: &str = "(SELECT sc.total FROM turns t JOIN scores sc ON sc.turn_id = t.id \
+                              WHERE t.session_id = sessions.id \
+                              ORDER BY sc.created_at DESC, sc.attempt DESC LIMIT 1)";
 
 fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
     Ok(Session {
@@ -262,6 +272,7 @@ fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
             .as_deref()
             .and_then(SessionMode::parse)
             .unwrap_or_default(),
+        last_score: r.get::<_, Option<i64>>(7)?.map(|v| v as u8),
     })
 }
 
@@ -379,6 +390,8 @@ impl SessionRepo for SqliteRepo {
             pinned: false,
             role,
             mode,
+            // 新会话还没有任何一轮，自然没有分数。
+            last_score: None,
         };
         self.conn
             .execute(
@@ -752,30 +765,13 @@ impl SessionRepo for SqliteRepo {
     }
 
     fn get_session(&self, session_id: &str) -> Result<Option<Session>, RepoError> {
+        let sql = format!(
+            "SELECT id, topic, config_version, started_at, pinned, role, mode, {last_score_sql}
+             FROM sessions WHERE id = ?1",
+            last_score_sql = LAST_SCORE_SQL,
+        );
         self.conn
-            .query_row(
-                "SELECT id, topic, config_version, started_at, pinned, role, mode
-                 FROM sessions WHERE id = ?1",
-                params![session_id],
-                |r| {
-                    Ok(Session {
-                        id: r.get(0)?,
-                        topic: r.get(1)?,
-                        config_version: r.get(2)?,
-                        started_at: r.get(3)?,
-                        pinned: r.get(4)?,
-                        role: r
-                            .get::<_, Option<String>>(5)?
-                            .as_deref()
-                            .and_then(RoleId::parse),
-                        mode: r
-                            .get::<_, Option<String>>(6)?
-                            .as_deref()
-                            .and_then(SessionMode::parse)
-                            .unwrap_or_default(),
-                    })
-                },
-            )
+            .query_row(&sql, params![session_id], session_from_row)
             .optional()
             .map_err(backend)
     }

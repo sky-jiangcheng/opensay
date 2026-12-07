@@ -1,21 +1,28 @@
 /** 界面文案的中文字典。键集合与 en.ts 必须完全一致（由 en.ts 的类型声明保证）。 */
 
 export const zh = {
-  'app.title': '开口 OpenSay',
+  // 窗口标题跟系统层（macOS 菜单栏 productName、原生窗口标题）保持同一个名字：
+  // 屏幕上再写一遍「开口 OpenSay」就是同一个品牌摆两处。
+  'app.title': 'OpenSay',
 
   'side.collapse': '收起侧栏',
   'side.expand': '展开侧栏',
   'side.history': '会话',
+  'side.navLabel': '主视图导航',
   'side.avatar': '练',
   'side.meName': '练习者',
   'nav.new': '新对话',
   'nav.newTitle': '新对话 ⌘T',
   'nav.newLabel': '新对话',
-  'nav.chat': '对话记录',
-  'nav.timeline': '练习轨迹',
-  'nav.mistakes': '错题本',
-  'nav.progress': '长期进步',
   'nav.settings': '设置',
+
+  'insights.tabLabel': '洞察面板',
+  'insights.tabMistakes': '错题',
+  'insights.tabProgress': '进步',
+  'insights.tabAssessment': '评估',
+  'insights.hintsTitle': '最近的小译提示',
+  'hint.use': '照抄',
+  'hint.useTitle': '填进输入框，直接发送就能用上',
 
   'session.search': '搜索会话…',
   'session.searchLabel': '搜索会话',
@@ -34,11 +41,9 @@ export const zh = {
   'view.switcher': '视图切换',
   'view.chat': '对话',
   'view.trail': '轨迹',
+  'view.insights': '洞察',
   'theme.toggleLabel': '切换主题',
   'theme.initial': '主题：跟随系统',
-  'theme.label': '主题：{label}',
-  'theme.clickToSwitch': '{title}，点击切换',
-  'theme.current': '（当前{mode}）',
   'theme.system': '跟随系统',
   'theme.light': '浅色',
   'theme.dark': '深色',
@@ -79,6 +84,7 @@ export const zh = {
   'tools.mic': '语音',
   'tools.speakTitle': '自动朗读老师反馈',
   'tools.speak': '朗读',
+  'tools.dict': '查词',
   'model.loading': '模型加载中…',
   'mode.coach': '陪练',
   'mode.free': '自由对话',
@@ -187,7 +193,7 @@ export const zh = {
   'settings.discard': '丢弃并关闭',
   'settings.keepEditing': '继续编辑',
   'settings.dirty': '未保存',
-  'settings.footNote': '配置与 CLI 共用同一份文件',
+  'settings.footNote': '外观与角色即时生效，其余需保存；配置与 CLI 共用',
   'settings.cancel': '取消',
   'settings.save': '保存设置',
   'settings.needModel': '请填写打分模型 ID',
@@ -257,6 +263,7 @@ export const zh = {
   'sessions.loadMore': '加载更多（已显示 {count} 条）',
   'sessions.loadFailed': '会话列表加载失败：{msg}',
   'session.actions': '会话操作',
+  'session.scoreTitle': '这段练习最后得了 {score} 分',
   'session.actionsFor': '会话操作：{topic}',
   'session.unpin': '取消置顶',
   'session.pin': '置顶',
@@ -281,8 +288,6 @@ export const zh = {
   'date.yesterday': '昨天',
 
   'header.round': '第 {round} 轮',
-  'header.prompt': '当前问题：{prompt}',
-  'header.passLine': '达标线 {score} 分',
   'header.partner': '正在跟 {name} 练',
   'placeholder.answer': '用英文写出你的回答…',
   'placeholder.freeChat': '输入任意英文，开始自由对话…',
@@ -312,6 +317,16 @@ export const zh = {
   'timeline.action': '动作',
   'timeline.state': '状态',
   'timeline.score': '得分',
+  'timeline.chartTitle': '得分轨迹',
+  'timeline.passLine': '达标线 {score} 分',
+  'timeline.rounds': '轮次',
+  'timeline.avgScore': '均分',
+  'timeline.bestScore': '最高',
+  'timeline.latestScore': '最新',
+  'timeline.axisScore': '得分',
+  'timeline.axisRound': '轮次',
+  'timeline.showDetails': '展开状态机明细',
+  'timeline.hideDetails': '收起状态机明细',
 
   'score.above': '高于达标线 {gap} 分 · {n} 个维度',
   'score.below': '距达标线还差 {gap} 分 · {n} 个维度',
@@ -332,7 +347,7 @@ export const zh = {
 
   'welcome.title': '今天想练什么？',
   'welcome.body':
-    '设定一个话题，用英文作答。我会从语法、用词地道性、句式多样性和连贯性四个维度打分，并给出像老师一样的反馈。',
+    '设定一个话题，用英文作答。我会按四个维度打分，并给出像老师一样的反馈。',
 
   'restart.done': '已重新开始本轮，请重新作答。',
   'restart.failed': '重新开始失败',
