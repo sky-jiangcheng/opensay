@@ -13,9 +13,10 @@ import { clampSideWidth, parseSideWidth, SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, SID
 import { thresholds, store } from '../state/store';
 import { t, languageName } from '../i18n';
 import { icon, setIcon } from '../icons';
-import type { Mode, Theme, View } from '../lib/types';
+import { mascotImg } from '../mascots';
+import type { Mode, PracticeTab, Theme, View } from '../lib/types';
 import { profileBlock, renderAwards } from './family';
-import { coachLabel } from './roles';
+import { coachLabel, currentRole, roleAvatar, rolePicker } from './roles';
 
 export const THEME_KEY = 'opensay.theme';
 
@@ -257,53 +258,78 @@ export function mountShell(): void {
 
       <main class="main">
         <header class="topbar">
-          <div class="top-title">
-            <h1 id="topic-title" data-i18n="top.defaultTitle">新的练习</h1>
-            <div class="top-sub" id="topic-sub" data-i18n="top.defaultSub">设定一个话题，开始开口练习</div>
+          <div class="role-switch" id="role-switch">
+            <button class="role-switch-btn" id="btn-role" type="button" aria-haspopup="true" aria-expanded="false" data-i18n-title="role.switchTitle" data-i18n-aria-label="role.switchLabel">
+              <span class="role-switch-art" id="role-switch-art"></span>
+              <span class="role-switch-name" id="role-switch-name"></span>
+              <span class="role-switch-caret" id="role-switch-caret"></span>
+            </button>
+            <div class="role-popover hidden" id="role-popover" role="menu"></div>
           </div>
-          <div class="viewtabs" role="tablist" data-i18n-aria-label="view.switcher">
-            <button class="viewtab active" id="tab-chat" role="tab" aria-selected="true">${icon('chat')}<span data-i18n="view.chat">对话</span></button>
-            <button class="viewtab" id="tab-timeline" role="tab" aria-selected="false">${icon('history')}<span data-i18n="view.trail">轨迹</span></button>
+          <nav class="viewtabs" role="tablist" data-i18n-aria-label="view.switcher">
+            <button class="viewtab active" id="tab-practice" role="tab" aria-selected="true">${icon('chat')}<span data-i18n="nav.practice">练习</span></button>
             <button class="viewtab" id="tab-insights" role="tab" aria-selected="false">${icon('chart')}<span data-i18n="view.insights">洞察</span></button>
+            <button class="viewtab" id="tab-settings" role="tab" aria-selected="false">${icon('settings')}<span data-i18n="nav.settings">设置</span></button>
+          </nav>
+          <div class="run-status">
+            <span class="model-chip" id="model-chip" data-i18n="model.loading">模型加载中…</span>
+            <span class="pill" id="state-pill" aria-live="polite" data-i18n="state.ready">就绪</span>
           </div>
-          <!-- 设置常驻顶栏：侧栏折叠后仍进得去，窄窗口不用先展开侧栏。 -->
-          <button class="tb-btn" id="btn-settings" type="button" data-i18n-title="nav.settings" data-i18n-aria-label="nav.settings">${icon('settings')}</button>
-          <span class="pill" id="state-pill" aria-live="polite" data-i18n="state.ready">就绪</span>
         </header>
 
         <div class="startup-banner hidden" id="startup-banner" role="alert"></div>
-        <div class="messages" id="messages"></div>
-        <div class="timeline hidden" id="timeline"></div>
-        <div class="insights hidden" id="insights"></div>
 
-        <div class="composer-wrap">
-          <div class="goal-bar" id="goal-bar"></div>
-          <div class="composer">
-            <textarea id="input" rows="1" data-i18n-placeholder="input.topicPlaceholder"></textarea>
-            <div class="composer-tools">
-              <button class="tool-btn tools-toggle" id="btn-tools" data-i18n-title="tools.label" data-i18n-aria-label="tools.label" aria-expanded="false">${icon('more')}</button>
-              <div class="composer-extra" id="composer-extra">
-                <button class="tool-btn" id="btn-templates">${icon('template')}<span data-i18n="tools.templates">模板</span></button>
-                <button class="tool-btn hidden" id="btn-mic" data-i18n-title="tools.micTitle" data-i18n-aria-label="tools.micTitle" aria-pressed="false">${icon('mic')}<span data-i18n="tools.mic">语音</span></button>
-                <button class="tool-btn" id="btn-speak" data-i18n-title="tools.speakTitle" data-i18n-aria-label="tools.speakTitle" aria-pressed="false">${icon('volume')}<span data-i18n="tools.speak">朗读</span></button>
-                <button class="tool-btn" id="btn-dict" data-i18n-title="dict.open" data-i18n-aria-label="dict.open">${icon('book')}<span data-i18n="tools.dict">查词</span></button>
-                <span class="model-chip" id="model-chip" data-i18n="model.loading">模型加载中…</span>
+        <div class="views">
+          <section class="view view--practice" id="view-practice">
+            <header class="practice-head">
+              <div class="top-title">
+                <h1 id="topic-title" data-i18n="top.defaultTitle">新的练习</h1>
+                <div class="top-sub" id="topic-sub" data-i18n="top.defaultSub">设定一个话题，开始开口练习</div>
               </div>
-              <div class="mode-switch">
-                <button id="mode-coach" class="active" data-i18n="mode.coach">陪练</button>
-                <button id="mode-free" data-i18n="mode.free">自由对话</button>
+              <div class="subtabs" role="tablist" data-i18n-aria-label="practice.tabs">
+                <button class="subtab active" id="tab-chat" role="tab" aria-selected="true">${icon('chat')}<span data-i18n="view.chat">对话</span></button>
+                <button class="subtab" id="tab-timeline" role="tab" aria-selected="false">${icon('history')}<span data-i18n="view.trail">轨迹</span></button>
               </div>
-              <button class="send" id="btn-send" data-i18n-title="send.title" data-i18n-aria-label="send.label">${icon('send')}</button>
+            </header>
+
+            <div class="messages" id="messages"></div>
+            <div class="timeline hidden" id="timeline"></div>
+
+            <div class="composer-wrap" id="composer-wrap">
+              <div class="goal-bar" id="goal-bar"></div>
+              <div class="composer">
+                <textarea id="input" rows="1" data-i18n-placeholder="input.topicPlaceholder"></textarea>
+                <div class="composer-tools">
+                  <div class="mode-switch">
+                    <button id="mode-coach" class="active" data-i18n="mode.coach">陪练</button>
+                    <button id="mode-free" data-i18n="mode.free">自由对话</button>
+                  </div>
+                  <button class="tool-btn tools-toggle" id="btn-tools" data-i18n-title="tools.label" data-i18n-aria-label="tools.label" aria-expanded="false">${icon('more')}</button>
+                  <div class="composer-extra" id="composer-extra">
+                    <button class="tool-btn" id="btn-templates">${icon('template')}<span data-i18n="tools.templates">模板</span></button>
+                    <button class="tool-btn hidden" id="btn-mic" data-i18n-title="tools.micTitle" data-i18n-aria-label="tools.micTitle" aria-pressed="false">${icon('mic')}<span data-i18n="tools.mic">语音</span></button>
+                    <button class="tool-btn" id="btn-speak" data-i18n-title="tools.speakTitle" data-i18n-aria-label="tools.speakTitle" aria-pressed="false">${icon('volume')}<span data-i18n="tools.speak">朗读</span></button>
+                    <button class="tool-btn" id="btn-dict" data-i18n-title="dict.open" data-i18n-aria-label="dict.open">${icon('book')}<span data-i18n="tools.dict">查词</span></button>
+                  </div>
+                  <button class="send" id="btn-send" data-i18n-title="send.title" data-i18n-aria-label="send.label">${icon('send')}</button>
+                </div>
+              </div>
             </div>
-          </div>
+          </section>
+
+          <section class="view view--insights hidden" id="view-insights">
+            <div class="insights" id="insights"></div>
+          </section>
+
+          <section class="view view--settings hidden" id="view-settings">
+            <div class="settings-root" id="settings-root"></div>
+          </section>
         </div>
       </main>
 
       <aside class="dict-panel hidden" id="dict-panel" aria-label="dictionary"></aside>
       </div>
     </div>
-
-    <div class="modal-mask hidden" id="settings-mask"></div>
 
     <div class="modal-mask hidden" id="review-mask">
       <div class="panel panel--wide" role="dialog" aria-modal="true" aria-labelledby="review-title">
@@ -327,6 +353,64 @@ export function mountShell(): void {
   `;
 
   mountProfile();
+  mountRoleSwitch();
+}
+
+/**
+ * 顶栏常驻的角色切换器。
+ *
+ * 换角色是高频操作（换人=换语气+话题），不能只在欢迎页出现。
+ * 这里用「当前角色的脸 + 名」做按钮，点开弹出整排选择器，
+ * 与欢迎页、设置面板共用同一个 `rolePicker()`。
+ */
+export function mountRoleSwitch(): void {
+  const pop = byId('role-popover');
+  if (pop) pop.replaceChildren(...Array.from(rolePicker().childNodes));
+  refreshRoleSwitch();
+
+  const btn = byId('btn-role');
+  const host = byId('role-switch');
+  if (!btn || !host) return;
+
+  btn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const open = pop?.classList.toggle('hidden');
+    btn.setAttribute('aria-expanded', String(!open));
+  });
+
+  // 点空白处收起：弹出层不能靠再次点击同一颗按钮才能关掉。
+  document.addEventListener('mousedown', (event) => {
+    if (!host.contains(event.target as Node)) {
+      pop?.classList.add('hidden');
+      btn.setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  // 选完即收，并让角色切换的全局广播去重绘各处。
+  pop?.addEventListener('click', () => {
+    pop.classList.add('hidden');
+    btn.setAttribute('aria-expanded', 'false');
+  });
+}
+
+/** 语言切换或角色变化后，重绘顶栏角色切换器（脸、名、选中态）。 */
+export function refreshRoleSwitch(): void {
+  const art = byId('role-switch-art');
+  const name = byId('role-switch-name');
+  if (art) art.innerHTML = mascotImg(roleAvatar());
+  if (name) name.textContent = coachLabel();
+
+  const caret = byId('role-switch-caret');
+  if (caret) setIcon(caret, 'chevron-down');
+
+  const pop = byId('role-popover');
+  if (!pop) return;
+  const current = currentRole();
+  for (const btn of Array.from(pop.querySelectorAll<HTMLElement>('.role-btn'))) {
+    const on = btn.dataset.role === current;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-checked', String(on));
+  }
 }
 
 /**
@@ -404,33 +488,69 @@ export function renderHeader(): void {
 }
 
 /**
- * 主视图互斥的纯 DOM 切换：对话 / 轨迹 / 洞察。
+ * 一级视图互斥的纯 DOM 切换：练习 / 洞察 / 设置。
  *
- * 只动容器与侧栏导航的 active 态，不做任何数据刷新——数据刷新由调用方
- * 按视图类型补上（app.ts 的 switchView、sessions.ts 打开会话回到对话）。
+ * 只动容器与顶栏导航的 active 态，不做任何数据刷新——数据刷新由调用方
+ * 按视图类型补上（app.ts 的 switchView、sessions.ts 打开会话回到练习）。
  * 放在 shell 里而不是 app 里，是为了让 sessions.ts 也能调用而不形成循环引用。
  *
- * 导航入口统一收在左侧栏：对话 / 轨迹是当前会话内的视图，洞察是跨会话的
- * 全局分析，三者都属于「在哪个主视图里看」，不该散落到单个会话的头部。
+ * 练习是**会话内**的工作台（对话 + 轨迹），洞察与设置是**全局**视图，
+ * 三者属于同一层级，顶栏一组 tab 就能分清；会话内的两段收在练习视图内部，
+ * 不再和全局视图平级占导航位。
  */
 export function applyViewDom(next: View): void {
-  const views = ['chat', 'timeline', 'insights'] as const;
+  store.view = next;
+  const views = ['practice', 'insights', 'settings'] as const;
   for (const id of views) {
-    // 容器 id 与视图名一致：#messages 是 chat 的容器。
-    const container = id === 'chat' ? 'messages' : id;
-    byId(container).classList.toggle('hidden', id !== next);
+    byId(`view-${id}`).classList.toggle('hidden', id !== next);
     const tab = byId(`tab-${id}`);
     const on = id === next;
     tab.classList.toggle('active', on);
     tab.setAttribute('aria-selected', String(on));
   }
-  // 输入区属于对话：看轨迹/洞察时它既用不上，还白占一屏高度。
-  document.querySelector('.composer-wrap')?.classList.toggle('hidden', next !== 'chat');
+  syncComposerVisibility();
 }
 
-/** 打开会话 / 新建会话时回到对话视图：侧栏、错题行跳回、模式切换都会用到。 */
+/**
+ * 练习视图内部的子分段：对话 / 轨迹。
+ *
+ * 两者都是当前这一段会话的内容，切换不丢话题上下文，所以收在练习视图里，
+ * 不上升为一级导航。输入区只属于对话分段，切到轨迹时收起来。
+ */
+export function applyPracticeTab(next: PracticeTab): void {
+  store.practiceTab = next;
+  const containers: Record<PracticeTab, string> = { chat: 'messages', timeline: 'timeline' };
+  for (const id of ['chat', 'timeline'] as const) {
+    byId(containers[id]).classList.toggle('hidden', id !== next);
+    const tab = byId(`tab-${id}`);
+    const on = id === next;
+    tab.classList.toggle('active', on);
+    tab.setAttribute('aria-selected', String(on));
+  }
+  syncComposerVisibility();
+}
+
+/** 输入区只在「练习视图 + 对话分段」里出现：别的分段或全局视图用不上，别白占一屏。 */
+function syncComposerVisibility(): void {
+  const wrap = byId('composer-wrap');
+  if (!wrap) return;
+  wrap.classList.toggle('hidden', store.view !== 'practice' || store.practiceTab !== 'chat');
+}
+
+/** 打开会话 / 新建会话时回到练习视图的对话分段：侧栏、错题行跳回、模式切换都会用到。 */
 export function showChatView(): void {
-  applyViewDom('chat');
+  applyViewDom('practice');
+  applyPracticeTab('chat');
+}
+
+/** 进入设置一级视图（由设置模块在开合时调用，避免它反向依赖 app）。 */
+export function showSettingsView(): void {
+  applyViewDom('settings');
+}
+
+/** 退出设置回到练习视图。 */
+export function showPracticeView(): void {
+  applyViewDom('practice');
 }
 
 export function updateSendState(): void {

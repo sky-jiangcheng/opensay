@@ -9,12 +9,20 @@
 export type Role = 'user' | 'coach' | 'hint' | 'system';
 
 /**
- * 主视图：对话画布、练习轨迹或洞察面板。
+ * 一级视图：练习、洞察、设置。
  *
- * 「洞察」把错题、长期进步与智能评估收进同一个页面，
- * 不再各占一个模态弹层——3 个页面 + 2 个弹层（查词 / 设置）。
+ * 练习是**会话内的**工作台（对话 + 轨迹），洞察与设置是**全局**的。
+ * 会话内视图不再与全局视图平级占一级导航位，避免「这一段 vs 全部」混在一组 tab 里。
  */
-export type View = 'chat' | 'timeline' | 'insights';
+export type View = 'practice' | 'insights' | 'settings';
+
+/**
+ * 练习视图内的子分段：对话画布与练习轨迹。
+ *
+ * 两者都是当前这一段会话的内容，切换时不丢话题上下文，
+ * 因此收在练习视图内部，而不是上升为一级导航。
+ */
+export type PracticeTab = 'chat' | 'timeline';
 
 /** 输入区模式：陪练（打分）或自由对话。 */
 export type Mode = 'coach' | 'free';

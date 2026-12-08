@@ -5,7 +5,7 @@
  */
 import type { BrowserAsr } from '../asr/browser';
 import type { Recorder } from '../asr/recorder';
-import type { MicState, Mode, Theme } from '../lib/types';
+import type { MicState, Mode, PracticeTab, Theme, View } from '../lib/types';
 import type { Config } from '../types/config';
 import type {
   ChatMessage,
@@ -48,6 +48,10 @@ export interface StoreState {
   streamTarget: HTMLElement | null;
   /** 输入区模式：陪练或自由对话。 */
   mode: Mode;
+  /** 当前一级视图：练习 / 洞察 / 设置。 */
+  view: View;
+  /** 练习视图内的子分段：对话 / 轨迹。 */
+  practiceTab: PracticeTab;
   /** 是否自动朗读老师反馈。 */
   autoSpeak: boolean;
   /** 侧栏是否收起。 */
@@ -86,6 +90,8 @@ export const store: StoreState = {
   busy: false,
   streamTarget: null,
   mode: 'coach',
+  view: 'practice',
+  practiceTab: 'chat',
   autoSpeak: false,
   collapsed: false,
   searchTimer: undefined,

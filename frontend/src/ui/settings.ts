@@ -8,7 +8,7 @@
  */
 import { api } from '../bridge';
 import { getLang, languageName, t } from '../i18n';
-import { byId, el } from '../lib/dom';
+import { byId, downloadFile, el } from '../lib/dom';
 import {
   dimensionLabel,
   providerBaseUrl,
@@ -26,14 +26,14 @@ import type {
 } from '../types/config';
 import { errorMessage, system } from './messages';
 import { refreshLan } from './lan';
-import { renderGoal, renderHeader, renderModel, setTheme } from './shell';
+import { renderGoal, renderHeader, renderModel, showPracticeView, showSettingsView, setTheme } from './shell';
 import { renderMic } from './voice';
 import { icon } from '../icons';
 import { FAMILY_MEMBERS, familyMemberHtml } from '../mascots';
 import { profileBlock, renderAwards } from './family';
 import { currentRole, rolePicker, roleRelation, setRoleInfos } from './roles';
 
-type SectionId = 'model' | 'practice' | 'voice' | 'appearance' | 'sync';
+type SectionId = 'model' | 'practice' | 'voice' | 'appearance' | 'sync' | 'data';
 
 /** 一组表单值：面板状态的全部来源。 */
 interface FormValues {
@@ -169,6 +169,9 @@ function settingsMarkup(): string {
           </button>
           <button class="rail-item" type="button" role="tab" data-section="sync" aria-selected="false">
             ${icon('link')}<span class="rail-item-label" data-i18n="settings.sectionSync">同步</span>
+          </button>
+          <button class="rail-item" type="button" role="tab" data-section="data" aria-selected="false">
+            ${icon('book')}<span class="rail-item-label" data-i18n="settings.sectionData">数据</span>
           </button>
         </nav>
 
@@ -525,6 +528,29 @@ ${TARGET_LANGUAGES.map(([code, endonym]) => `                     <option value=
                 </div>
               </div>
             </div>
+          <!-- 数据 -->
+          <section class="settings-section hidden" data-section="data">
+            <div class="page-head">
+              <h3 class="page-title" data-i18n="settings.dataTitle">数据管理</h3>
+              <p class="page-desc" data-i18n="settings.dataDesc">导出本机练习记录，便于迁移或留档。</p>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h4 class="card-title" data-i18n="settings.cardBackup">备份全部会话</h4>
+                  <p class="card-desc" data-i18n="settings.cardBackupDesc">把本机所有会话导出成单个 JSON 文件，只读本机 SQLite，不涉及云端。</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="field-row">
+                  <div class="field-control">
+                    <button class="btn btn--secondary" id="btn-backup" type="button" data-i18n="progress.backup">备份全部会话</button>
+                  </div>
+                </div>
+                <div class="note note--tight" id="settings-backup-note"></div>
+              </div>
+            </div>
           </section>
         </div>
       </div>
@@ -852,6 +878,43 @@ export async function saveSettings(): Promise<void> {
   }
 }
 
+/**
+ * 备份全部会话为单个 JSON；会话内容仍由后端导出，避免前端重建格式。
+ *
+ * 从洞察页挪到设置的数据分区：备份是低频的数据管理动作，
+ * 不该在「看趋势」的页面里占一个按钮、还把进度页备注行当反馈位。
+ */
+export async function backupAllSessions(): Promise<void> {
+  const note = byId('settings-backup-note');
+  if (note) note.textContent = t('progress.packing');
+  try {
+    const all = await api.listSessions(1000, 'recent', 'all');
+    const sessions: unknown[] = [];
+    for (const s of all) {
+      const data = await api.exportSession(s.id, 'json');
+      try {
+        sessions.push(JSON.parse(data.content));
+      } catch {
+        sessions.push({ topic: s.topic, content: data.content });
+      }
+    }
+    const payload = {
+      app: 'opensay',
+      exported_at: new Date().toISOString(),
+      sessions,
+    };
+    downloadFile(
+      `opensay-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json;charset=utf-8',
+    );
+    if (note) note.textContent = t('progress.backupDone', { n: sessions.length });
+    system(t('progress.backupAnnounce', { n: sessions.length }));
+  } catch (e) {
+    if (note) note.textContent = t('progress.backupFailed', { msg: errorMessage(e) });
+  }
+}
+
 /** 拉取供应商可用模型；失败时保留手填路径，不阻断配置。 */
 async function fetchModels(): Promise<void> {
   const provider = byId<HTMLSelectElement>('f-provider').value as ProviderId;
@@ -880,11 +943,11 @@ async function fetchModels(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 export function mountSettingsPanel(): void {
-  byId('settings-mask').innerHTML = settingsMarkup();
+  byId('settings-root').innerHTML = settingsMarkup();
   bindSettingsEvents();
-  // 在别处换了角色，设置面板里的选择器要跟着变。
+  // 在别处换了角色，设置面板里的选择器要跟着变（只在设置视图可见时重绘）。
   document.addEventListener('opensay:role-change', () => {
-    if (!byId('settings-mask').classList.contains('hidden')) fillRoleCard();
+    if (store.view === 'settings') fillRoleCard();
   });
 }
 
@@ -929,14 +992,16 @@ function setSelect(id: string, value: string, fallback: string): void {
   select.value = exists ? value : fallback;
 }
 
-export function openSettings(): void {
+export function openSettings(section?: SectionId): void {
   clearErrors();
   fillForm();
   fillRoleCard();
   baseline = fingerprint(readValues());
   byId('settings-unsaved').classList.add('hidden');
-  byId('settings-mask').classList.remove('hidden');
-  selectSection(currentSection);
+  // 设置已提升为一级视图：进设置就是切到设置视图，不再是盖一层模态。
+  showSettingsView();
+  // 指定分区时直接落过去（模型芯片点击直达「模型连接」），否则沿用上次停留的分区。
+  selectSection(section ?? currentSection);
   refreshDirty();
   void refreshLan();
   // 不自动聚焦输入框：落在文本框上会让用户以为那里有错误提示。
@@ -967,7 +1032,7 @@ function fillRoleCard(): void {
 }
 
 /**
- * 关闭面板。
+ * 关闭设置视图。
  *
  * `force` 为真时直接关（保存成功、用户明确选择丢弃）；否则有未保存改动就拦下来，
  * 在底部展开确认条，让用户选择继续编辑还是丢弃。
@@ -978,20 +1043,36 @@ export function closeSettings(force = false): void {
     byId('btn-continue-settings').focus();
     return;
   }
-  byId('settings-mask').classList.add('hidden');
+  // 只有当前停在设置视图时才回练习，避免在别处误切视图。
+  if (store.view === 'settings') showPracticeView();
   byId('settings-unsaved').classList.add('hidden');
   clearErrors();
+}
+
+/**
+ * 离开设置视图（点别的导航 / Esc / 关闭键）。
+ *
+ * 有未保存改动时拦下来并返回 false，调用方据此不切换视图；
+ * 否则真正离开并返回 true。导航处理器用它保证「改了不保存就走不了」。
+ */
+export function leaveSettings(): boolean {
+  if (fingerprint(readValues()) !== baseline) {
+    byId('settings-unsaved').classList.remove('hidden');
+    byId('btn-continue-settings').focus();
+    return false;
+  }
+  closeSettings(true);
+  return true;
 }
 
 function bindSettingsEvents(): void {
   byId('btn-close-settings').addEventListener('click', () => closeSettings());
   byId('btn-cancel-settings').addEventListener('click', () => closeSettings());
   byId('btn-save-settings').addEventListener('click', () => void saveSettings());
+  byId('btn-backup').addEventListener('click', () => void backupAllSessions());
 
-  // 点遮罩也要走脏状态检查：遮罩占满全屏，是最容易误触的地方。
-  byId('settings-mask').addEventListener('click', (e) => {
-    if (e.target === byId('settings-mask')) closeSettings();
-  });
+  // 设置已从模态提升为视图：没有全屏遮罩可点，离开的脏状态拦截由导航处理器
+  // 调用 leaveSettings 承担，这里不再绑定遮罩点击。
 
   byId('settings-unsaved').addEventListener('click', (e) => {
     const target = e.target as HTMLElement;

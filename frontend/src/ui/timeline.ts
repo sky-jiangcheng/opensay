@@ -139,7 +139,19 @@ export function renderTimeline(): void {
 
   if (points.length > 0) {
     const chartWrap = el('div', 'tl-chart-wrap');
-    chartWrap.append(el('h3', 'tl-chart-title', t('timeline.chartTitle')));
+    const chartHead = el('div', 'tl-chart-head');
+    chartHead.append(el('h3', 'tl-chart-title', t('timeline.chartTitle')));
+    // 明确这一段统计的口径：轨迹只讲当前这一段会话，全局趋势在洞察页。
+    chartHead.append(el('span', 'tl-scope', t('timeline.scopeSession')));
+    // 一键跳到洞察的长期进步：轨迹与洞察各说各的，但要能互通。
+    const globalLink = el('button', 'tl-global-link');
+    globalLink.type = 'button';
+    globalLink.append(el('span', undefined, t('timeline.viewGlobal')));
+    globalLink.addEventListener('click', () => {
+      document.dispatchEvent(new CustomEvent('opensay:insights-progress'));
+    });
+    chartHead.append(globalLink);
+    chartWrap.append(chartHead);
     chartWrap.append(statsRow(points, confirm));
     const chart = scoreChart(points, confirm);
     chartWrap.append(chart);

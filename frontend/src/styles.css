@@ -84,6 +84,8 @@ button {
   display: flex;
   flex: 1;
   min-height: 0;
+  /* 词典抽屉是绝对定位的覆盖层，需要相对它定位。 */
+  position: relative;
 }
 
 /* ---------- 标题栏（刘海）---------- */
@@ -504,6 +506,112 @@ button {
   position: relative;
 }
 
+/* ---------- 视图容器 ---------- */
+
+/* 顶栏之下、各一级视图之上的一层：一级视图互斥显示。
+   练习是**会话内**的工作台（对话 + 轨迹），洞察与设置是**全局**视图，
+   三者同层，顶栏一组导航就能分清。 */
+.views {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 练习视图：会话内的「对话 + 轨迹 + 输入区」工作台。 */
+.view--practice {
+  position: relative;
+}
+
+/* 练习视图顶部：话题上下文 + 会话内子分段。
+   话题标题从全局顶栏挪到这里——它只对这一段会话有意义，
+   切到洞察 / 设置时不该还占着一行。 */
+.practice-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-6);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.practice-head .top-title {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 会话内子分段：对话 / 轨迹。用比一级导航小一号的分段控件，
+   一眼分清「这一段会话内」与「全局视图」。 */
+.subtabs {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-control);
+  border: 1px solid var(--line-border);
+  border-radius: var(--r-md);
+}
+
+.subtab {
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-xs);
+  font-size: var(--fs-md);
+  color: var(--text-base);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+
+.subtab:hover {
+  color: var(--text-strong);
+}
+
+.subtab .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.subtab.active {
+  background: var(--surface-panel);
+  color: var(--text-strong);
+  font-weight: 600;
+  box-shadow: var(--shadow-soft);
+}
+
+/* 洞察视图：铺满，内部内容自己滚动。 */
+.view--insights {
+  overflow: hidden;
+}
+
+/* 设置视图：面板铺满可用高度，保留左右分栏的滚动结构。 */
+.view--settings {
+  padding: var(--sp-4);
+  overflow: hidden;
+}
+
+.view--settings .panel {
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  height: 100%;
+}
+
 .topbar {
   height: 56px;
   flex: 0 0 56px;
@@ -560,6 +668,94 @@ button {
   box-shadow: var(--shadow-soft);
 }
 
+/* ---------- 顶栏：角色切换器 + 运行状态 ---------- */
+
+/* 换陪练对象是高频动作（换人 = 换语气 + 换话题），做成常驻顶栏的切换器，
+   不再只藏在欢迎页里——练到一半想换人，点一下就行。 */
+.role-switch {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.role-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 0 10px 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+
+.role-switch-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.role-switch-art {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+
+.role-switch-caret {
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+}
+
+.role-switch-caret .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.role-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-menu);
+}
+
+/* 弹出层里的角色按钮收窄一点，跟欢迎页的大卡区分开。 */
+.role-popover .role-btn {
+  width: 66px;
+}
+
+/* 运行状态区：模型与状态机状态聚合在顶栏右侧，不散落在输入区工具行里。 */
+.run-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.run-status .model-chip {
+  margin-left: 0;
+  /* 芯片是入口：点一下直达设置的模型连接，给它可点的手感。 */
+  cursor: pointer;
+}
+
+.run-status .model-chip:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
 /* ---------- 查词入口 ---------- */
 /* 查词曾经是挂在对话区右下角的常驻 FAB，但它按固定偏移定位：
    窗口一窄就正好压住输入框的字。改成输入区工具条里的一颗普通按钮，
@@ -567,7 +763,8 @@ button {
 
 /* ---------- 洞察视图 ---------- */
 
-/* 洞察 = 错题 / 进步 / 评估 三个 sub-tab，取代原来的三个模态弹层。 */
+/* 洞察页：一个可滚动页面里的三个分节（评估 / 错题 / 进步），
+   取代原来的三个互斥 sub-tab——用户不用记「哪个在哪」，评估建议也不用再翻页签。 */
 .insights-view {
   flex: 1;
   min-height: 0;
@@ -578,57 +775,95 @@ button {
   padding: 20px 24px 40px;
 }
 
-/* 洞察页内是「同一页的三段内容」，不是第二级页面导航。
-   顶栏 tab 用带底的分组按钮，这里改成下划线，一眼能分清层级——
-   两组都做成一样的胶囊，才会让人觉得「洞察里还要再选一次页面」。 */
-.insights-tabs {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 16px;
+/* 吸顶的页头：标题行 + 分节锚点导航。滚动时导航高亮当前分节。 */
+.insights-head {
   position: sticky;
   top: 0;
   z-index: 3;
   background: var(--bg);
+  padding-bottom: 12px;
+  margin-bottom: 18px;
 }
 
-.insights-tab {
+.insights-head-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+.insights-title {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.insights-actions {
+  margin-left: auto;
+  display: flex;
+  gap: var(--sp-2);
+}
+
+/* 分节导航用下划线，与顶栏的胶囊分组按钮区分层级。 */
+.insights-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  margin-top: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.insights-nav-item {
+  min-height: 30px;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 34px;
   padding: 0 2px;
   border-bottom: 2px solid transparent;
   font-size: var(--fs-md);
   color: var(--text-muted);
   white-space: nowrap;
+  text-decoration: none;
   transition: color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
 }
 
-.insights-tab .ui-icon {
-  width: 15px;
-  height: 15px;
-}
-
-.insights-tab:hover {
+.insights-nav-item:hover {
   color: var(--text-strong);
 }
 
-.insights-tab.active {
+.insights-nav-item.active {
   color: var(--accent);
   border-bottom-color: var(--accent);
   font-weight: 600;
 }
 
-.insights-tab.active .ui-icon {
-  color: var(--accent);
+/* 每个分节：锚点跳转时留出吸顶页头的高度，别让标题被遮住。 */
+.insights-section {
+  scroll-margin-top: 130px;
+  margin-bottom: var(--sp-7);
+  /* 结构性的分节出现用慢一档的动效，让人看清自己到了哪里。 */
+  animation: insights-section-in var(--dur-4) var(--ease) both;
 }
 
-.insights-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+@keyframes insights-section-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.insights-section:last-child {
+  margin-bottom: 0;
+}
+
+.insights-section-title {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--fs-lg);
+  font-weight: 650;
+  letter-spacing: 0.01em;
 }
 
 .insights-mistakes {
@@ -646,14 +881,7 @@ button {
   align-self: flex-start;
 }
 
-/* 进步 sub-tab 顶部的工具条：刷新 + 备份全部会话。 */
-.insights-progress-actions {
-  display: flex;
-  gap: var(--sp-2);
-  justify-content: flex-end;
-}
-
-/* 进步数据专属容器：与工具条分开，刷新时不会误删工具条。 */
+/* 进步数据专属容器：刷新时整体重建，不与页头交互。 */
 .insights-progress-body {
   display: flex;
   flex-direction: column;
@@ -850,6 +1078,7 @@ button {
 
 .messages {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 28px 24px 22px;
 }
@@ -1364,12 +1593,53 @@ button {
   padding: 6px 4px 22px;
 }
 
+/* 折线图标题行：标题 + 本会话范围标注 + 跳全局的入口。 */
+.tl-chart-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: 12px;
+}
+
 .tl-chart-title {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: var(--fs-lg);
   font-weight: 650;
   color: var(--text);
   letter-spacing: 0.01em;
+}
+
+/* 范围标注：明确这段统计只覆盖当前这一段会话，全局趋势在洞察页。 */
+.tl-scope {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-full);
+  background: var(--bg-panel);
+}
+
+/* 从轨迹跳去洞察的全局统计：一条明确的出口，别让人自己去找。 */
+.tl-global-link {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--accent-soft);
+  transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+
+.tl-global-link:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent-strong);
 }
 
 /* 顶部统计条：轮次 / 均分 / 最高 / 最新。 */
@@ -2225,9 +2495,25 @@ button {
 }
 
 button:focus-visible,
-[role="tab"]:focus-visible {
+[role="tab"]:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* 系统偏好「减少动态」时，停掉所有入场与过渡动效，只保留颜色与位置变化。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ---------- 侧栏折叠 ---------- */
@@ -2528,8 +2814,7 @@ button:focus-visible,
   }
 
   .goal-bar .goal-dims,
-  .goal-bar .goal-dim-sep,
-  .model-chip {
+  .goal-bar .goal-dim-sep {
     display: none;
   }
 
@@ -2546,6 +2831,54 @@ button:focus-visible,
 
   .tool-btn {
     padding: 0 7px;
+  }
+
+  /* 洞察分节导航：窄了就收窄间距，必要时横向滚动，别把分节挤到换行。 */
+  .insights-nav {
+    gap: var(--sp-3);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .insights-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .insights-head-row {
+    gap: var(--sp-3);
+  }
+
+  .insights-title {
+    font-size: var(--fs-lg);
+  }
+
+  /* 练习视图头部：话题与子分段在窄屏下各占一行，避免标题被挤没。 */
+  .practice-head {
+    flex-wrap: wrap;
+    gap: var(--sp-2) var(--sp-3);
+  }
+
+  .subtabs {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  /* 设置分栏：窄屏下左侧导航收窄，把宽度让给表单。 */
+  .panel-split {
+    grid-template-columns: 132px minmax(0, 1fr);
+  }
+
+  .panel-split-rail {
+    padding: var(--sp-3) var(--sp-2);
+  }
+
+  .rail-item {
+    gap: var(--sp-2);
+  }
+
+  .rail-item-label {
+    font-size: var(--fs-xs);
   }
 }
 
@@ -2697,20 +3030,57 @@ button:focus-visible,
   .sidebar {
     display: none;
   }
+
+  /* 极窄屏：设置分栏从左右改为上下——导航变成一行横向滚动，
+     表单独占宽度，避免 132px 导航把窄屏的表单挤到没法用。 */
+  .panel-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .panel-split-rail {
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-right: none;
+    border-bottom: 1px solid var(--line-border);
+    padding: var(--sp-2) var(--sp-3);
+  }
+
+  .panel-split-rail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .rail-title {
+    display: none;
+  }
+
+  .rail-item {
+    flex: none;
+  }
+
+  .view--settings {
+    padding: var(--sp-2);
+  }
 }
 
-/* ---------- 词典面板（右侧可折叠辅助区）---------- */
+/* ---------- 词典面板（右侧抽屉）---------- */
 
-/* 词典是「临时查一下就走」的辅助区：贴着主区右边，
-   收起时整块让位给对话，不留残边。 */
+/* 词典是「临时查一下就走」的辅助区，低频，不该常驻占宽度。
+   改成抽屉：打开时从右侧覆盖在主区之上，关闭即让出全部宽度，
+   不再把对话区挤窄。 */
 .dict-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
   width: 320px;
-  flex: 0 0 320px;
   display: flex;
   flex-direction: column;
   background: var(--bg-side);
   border-left: 1px solid var(--line);
+  box-shadow: var(--shadow-menu);
   overflow: hidden;
+  z-index: 20;
 }
 
 .dict-head {
@@ -2960,6 +3330,5 @@ button:focus-visible,
 @media (max-width: 900px) {
   .dict-panel {
     width: 268px;
-    flex: 0 0 268px;
   }
 }

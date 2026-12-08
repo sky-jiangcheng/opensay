@@ -13,6 +13,7 @@ import type { Mode, View } from './lib/types';
 import { store } from './state/store';
 import {
   applyMode,
+  applyPracticeTab,
   applyTheme,
   applyViewDom,
   bindAutoCollapse,
@@ -20,6 +21,7 @@ import {
   loadSideWidth,
   loadTheme,
   mountShell,
+  refreshRoleSwitch,
   renderGoal,
   renderHeader,
   renderModel,
@@ -41,13 +43,14 @@ import {
 } from './ui/sessions';
 import { newSession, send } from './ui/coach';
 import {
-  backupAllSessions,
   mountInsights,
   openInsights,
   refreshInsights,
+  scrollInsightsTo,
 } from './ui/insights';
 import {
   closeSettings,
+  leaveSettings,
   mountSettingsPanel,
   openSettings,
   refreshRoleCard,
@@ -64,14 +67,13 @@ import { refreshAssessment } from './ui/assessment';
 // --- 视图切换 ---------------------------------------------------------------
 
 /**
- * 主视图互斥切换：对话 / 轨迹 / 洞察。
+ * 一级视图互斥切换：练习 / 洞察 / 设置。
  *
- * 三个视图共用顶栏的状态 pill；切走时各自隐藏自己的容器与输入区，
- * 顶栏 tab 的 active 态在这里统一维护，避免散落各处。
+ * 三个视图共用顶栏的导航与状态；切走时各自隐藏自己的容器与输入区，
+ * 导航 tab 的 active 态在 shell 的 applyViewDom 里统一维护，避免散落各处。
  */
 function switchView(next: View): void {
   applyViewDom(next);
-  if (next === 'timeline') renderTimeline();
   if (next === 'insights') void openInsights();
 }
 
@@ -142,6 +144,7 @@ export function switchLang(lang: Lang): void {
   // 否则英文界面里会留着中文的角色名与个人信息。
   refreshProfileBlocks();
   refreshRolePickers();
+  refreshRoleSwitch();
   refreshCoachLabels();
   refreshRoleCard();
   refreshDictionary();
@@ -189,7 +192,8 @@ async function warnIfModelUnreachable(): Promise<void> {
 function bindShellEvents(): void {
   byId('btn-collapse').addEventListener('click', () => setCollapsed(!store.collapsed));
   byId('btn-dict').addEventListener('click', () => toggleDictionary());
-  // 设置按钮的点击绑定在 bindModalEvents（与设置面板的开合逻辑放一起），这里不再重复绑，避免双触发。
+  // 顶栏模型芯片是运行状态的一部分：点一下直达设置的「模型连接」，不用自己找路。
+  byId('model-chip').addEventListener('click', () => openSettings('model'));
   byId('btn-tools').addEventListener('click', () => {
     setToolsOpen(!byId('composer-extra').classList.contains('open'));
   });
@@ -248,9 +252,8 @@ function bindSessionEvents(): void {
 }
 
 function bindModalEvents(): void {
-  // 设置入口收在侧栏底部；点遮罩 / 取消仍走脏状态拦截。
-  byId('btn-settings').addEventListener('click', openSettings);
-  byId('btn-backup').addEventListener('click', () => void backupAllSessions());
+  // 设置已提升为一级视图，入口在顶栏导航，不再有独立按钮；
+  // 备份等设置内的按钮由 settings.ts 自己绑定，这里不重复绑，避免双触发。
 
   byId('btn-close-review').addEventListener('click', closeReview);
   byId('btn-refresh-review').addEventListener('click', () => void refreshReview());
@@ -260,9 +263,20 @@ function bindModalEvents(): void {
 }
 
 function bindViewEvents(): void {
-  byId('tab-chat').addEventListener('click', () => switchView('chat'));
-  byId('tab-timeline').addEventListener('click', () => switchView('timeline'));
-  byId('tab-insights').addEventListener('click', () => switchView('insights'));
+  // 一级导航：练习 / 洞察 / 设置。
+  // 从设置切走时先过脏状态守卫：改了没保存就走不了，避免静默丢改动。
+  byId('tab-practice').addEventListener('click', () => {
+    if (store.view === 'settings' && !leaveSettings()) return;
+    switchView('practice');
+  });
+  byId('tab-insights').addEventListener('click', () => {
+    if (store.view === 'settings' && !leaveSettings()) return;
+    switchView('insights');
+  });
+  byId('tab-settings').addEventListener('click', () => openSettings());
+  // 练习视图内的子分段：对话 / 轨迹。
+  byId('tab-chat').addEventListener('click', () => applyPracticeTab('chat'));
+  byId('tab-timeline').addEventListener('click', () => applyPracticeTab('timeline'));
   byId('mode-coach').addEventListener('click', () => void switchMode('coach'));
   byId('mode-free').addEventListener('click', () => void switchMode('free'));
 }
@@ -282,8 +296,8 @@ function bindKeyboardEvents(): void {
   });
 
   document.addEventListener('keydown', (e) => {
-    const mask = byId('settings-mask');
-    const settingsOpen = !mask.classList.contains('hidden');
+    // 设置已提升为一级视图，开合看视图容器，不再看模态遮罩。
+    const settingsOpen = !byId('view-settings').classList.contains('hidden');
     const reviewOpen = !byId('review-mask').classList.contains('hidden');
     if (reviewOpen && e.key === 'Escape') {
       closeReview();
@@ -295,7 +309,7 @@ function bindKeyboardEvents(): void {
     }
     if (settingsOpen && e.key === 'Tab') {
       const nodes = Array.from(
-        mask.querySelectorAll<HTMLElement>('select, input, button'),
+        byId('settings-root').querySelectorAll<HTMLElement>('select, input, button'),
       ).filter((node) => !node.hasAttribute('disabled') && node.offsetParent !== null);
       const first = nodes[0];
       const last = nodes[nodes.length - 1];
@@ -370,7 +384,14 @@ async function boot(): Promise<void> {
   // 换陪练对象：重绘欢迎页与顶栏，让新角色立刻可见。
   document.addEventListener('opensay:role-change', () => {
     renderHeader();
+    refreshRoleSwitch();
     if (document.querySelector('.welcome')) showWelcome();
+  });
+  // 轨迹页的「看全局」：切到洞察视图并滚到长期进步分节。
+  // 轨迹讲的是这一段会话，洞察讲的是全部——两者各说各的，但要能一键互通。
+  document.addEventListener('opensay:insights-progress', () => {
+    switchView('insights');
+    scrollInsightsTo('progress');
   });
   window
     .matchMedia('(prefers-color-scheme: dark)')

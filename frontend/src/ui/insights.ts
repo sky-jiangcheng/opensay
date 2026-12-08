@@ -1,38 +1,58 @@
 /**
- * 洞察视图：把错题本、长期进步与智能评估收进同一个页面。
+ * 洞察视图：把智能评估、错题本与长期进步收进同一个可滚动页面。
  *
- * 之前这三块各占一个模态弹层 / 侧栏卡片，用户要记「哪个在哪」。
- * 现在是一个主视图里的三个 sub-tab，心智简化为「3 个页面 + 2 个弹层」。
+ * 之前是三个 sub-tab，用户要记「哪个在哪」，而最该被看到的行动项（评估建议）
+ * 还藏在第三个页签里。现在改成**纵向分节**：评估在前（下一步该做什么），
+ * 错题、进步依次在后；顶部一条统一工具条 + 分节锚点导航，一屏内能跳到任一分节。
  *
  * 业务规则仍由后端给出，这里只做呈现与调用；评估逻辑复用 assessment.ts，
- * 不重复实现。
+ * 不重复实现。备份会话属于数据管理，已挪到设置页，不在这里占位置。
  */
 import { api } from '../bridge';
 import { getLang, t } from '../i18n';
-import { byId, downloadFile, el } from '../lib/dom';
+import { byId, el } from '../lib/dom';
 import { dimensionLabel, verdictLabel } from '../lib/labels';
 import { dailyAverages, dimensionAverages } from '../lib/progress';
 import { store, thresholds } from '../state/store';
 import type { MistakeItem, ProgressScore, Session, SessionHistory } from '../types/desktop';
-import { setIcon } from '../icons';
 import { mascotEmpty } from '../mascots';
 import { openSession } from './sessions';
 import { updateSendState } from './shell';
 import { mountAssessment, refreshAssessment, rerenderAssessment } from './assessment';
-import { announce, errorMessage, showError, system } from './messages';
+import { errorMessage, showError, system } from './messages';
 
-type InsightsTab = 'mistakes' | 'progress' | 'assessment';
+/** 洞察页的三个分节，顺序就是页面上的阅读顺序。 */
+type InsightsSection = 'assessment' | 'mistakes' | 'progress';
 
-let activeTab: InsightsTab = 'mistakes';
 let mistakeLimit = 30;
 
-/** 最近的小译提示（「进步」sub-tab 底部汇总区）。 */
+/** 最近的小译提示（「进步」分节底部汇总区）。 */
 interface HintRow {
   topic: string;
   round: number;
   text: string;
 }
 let recentHints: HintRow[] = [];
+
+const SECTION_DEFS: Array<{ id: InsightsSection; labelKey: string }> = [
+  { id: 'assessment', labelKey: 'insights.sectionAssessment' },
+  { id: 'mistakes', labelKey: 'insights.sectionMistakes' },
+  { id: 'progress', labelKey: 'insights.sectionProgress' },
+];
+
+/**
+ * 分节标题。
+ *
+ * 必须挂 `data-i18n`：标题是挂载时建一次的静态节点，切语言时
+ * `applyI18n` 只认带 key 的节点；先前只在 refreshInsights 里手动重刷，
+ * 而切语言时洞察视图通常是隐藏的、那次重刷会提前返回，标题就停在旧语言。
+ */
+function sectionTitle(section: InsightsSection): HTMLElement {
+  const def = SECTION_DEFS.find((d) => d.id === section);
+  const title = el('h3', 'insights-section-title', t(def?.labelKey ?? ''));
+  if (def) title.dataset.i18n = def.labelKey;
+  return title;
+}
 
 // ---------------------------------------------------------------------------
 // 视图挂载
@@ -44,102 +64,116 @@ export function mountInsights(): void {
   host.replaceChildren();
   host.classList.add('insights-view');
 
-  // 顶部 sub-tab 栏
-  const tabs = el('div', 'insights-tabs');
-  tabs.setAttribute('role', 'tablist');
-  tabs.setAttribute('aria-label', t('insights.tabLabel'));
-
-  const tabDefs: Array<{ id: InsightsTab; icon: 'book' | 'chart' | 'target'; labelKey: string }> = [
-    { id: 'mistakes', icon: 'book', labelKey: 'insights.tabMistakes' },
-    { id: 'progress', icon: 'chart', labelKey: 'insights.tabProgress' },
-    { id: 'assessment', icon: 'target', labelKey: 'insights.tabAssessment' },
-  ];
-
-  for (const def of tabDefs) {
-    const btn = el('button', `insights-tab${def.id === activeTab ? ' active' : ''}`);
-    btn.id = `insights-tab-${def.id}`;
-    btn.setAttribute('role', 'tab');
-    btn.setAttribute('aria-selected', String(def.id === activeTab));
-    setIcon(btn, def.icon);
-    const label = el('span', undefined, t(def.labelKey));
-    // 页签是启动时拼一次的静态结构，之后 applyI18n 管不到它；
-    // 打上 data-i18n，切语言时才能跟着变（否则英文界面里永远写着「错题 / 进步 / 评估」）。
-    label.dataset.i18n = def.labelKey;
-    btn.append(label);
-    btn.addEventListener('click', () => switchTab(def.id));
-    tabs.append(btn);
-  }
-  host.append(tabs);
-
-  // 内容区：三个 panel 互斥
-  const mistakesPanel = el('div', 'insights-panel');
-  mistakesPanel.id = 'insights-panel-mistakes';
-  mistakesPanel.append(buildMistakesBody());
-  host.append(mistakesPanel);
-
-  const progressPanel = el('div', 'insights-panel hidden');
-  progressPanel.id = 'insights-panel-progress';
-  // 进步 sub-tab 的工具条：刷新 + 备份全部会话（原在长期进步弹层的页脚）。
-  const progressActions = el('div', 'insights-progress-actions');
+  // 顶部：标题 + 统一工具条 + 分节锚点导航（吸顶，滚动时高亮当前分节）。
+  const head = el('div', 'insights-head');
+  const headRow = el('div', 'insights-head-row');
+  const title = el('h2', 'insights-title', t('insights.title'));
+  title.dataset.i18n = 'insights.title';
+  headRow.append(title);
+  const actions = el('div', 'insights-actions');
   const refreshBtn = el('button', 'btn btn--ghost btn--sm', t('progress.refresh'));
-  refreshBtn.id = 'btn-refresh-progress';
+  refreshBtn.id = 'btn-refresh-insights';
   refreshBtn.type = 'button';
-  refreshBtn.addEventListener('click', () => void refreshInsightsProgress());
-  const backupBtn = el('button', 'btn btn--ghost btn--sm', t('progress.backup'));
-  backupBtn.id = 'btn-backup';
-  backupBtn.type = 'button';
-  progressActions.append(backupBtn, refreshBtn);
-  // 进度数据渲染进专属的 body，刷新时别把上面的工具条一起清掉。
+  refreshBtn.dataset.i18n = 'progress.refresh';
+  refreshBtn.addEventListener('click', () => void refreshInsightsAll());
+  actions.append(refreshBtn);
+  headRow.append(actions);
+  head.append(headRow);
+
+  const nav = el('nav', 'insights-nav');
+  nav.setAttribute('aria-label', t('insights.navLabel'));
+  for (const def of SECTION_DEFS) {
+    const link = el('a', 'insights-nav-item');
+    link.href = `#insights-section-${def.id}`;
+    link.dataset.section = def.id;
+    link.dataset.i18n = def.labelKey;
+    link.textContent = t(def.labelKey);
+    // 锚点跳转自己接管：原生锚点在嵌套滚动容器里的位置计算不可靠，
+    // 显式滚动能保证滚到分节、并让导航高亮跟着更新。
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      scrollInsightsTo(def.id);
+    });
+    nav.append(link);
+  }
+  head.append(nav);
+
+  // 评估：最该被看到的行动项，放在最前。
+  const assessmentSection = el('section', 'insights-section');
+  assessmentSection.id = 'insights-section-assessment';
+  assessmentSection.append(sectionTitle('assessment'));
+  // 评估卡复用 assessment.ts 的渲染，它会把内容写进 #assessment-host。
+  const assessHost = el('div', 'assessment');
+  assessHost.id = 'assessment-host';
+  assessmentSection.append(assessHost);
+
+  // 错题：有过低分的轮次，一键回到原会话。
+  const mistakesSection = el('section', 'insights-section');
+  mistakesSection.id = 'insights-section-mistakes';
+  mistakesSection.append(sectionTitle('mistakes'));
+  const mistakesWrap = el('div', 'insights-mistakes');
+  mistakesWrap.id = 'insights-mistakes-list';
+  const note = el('div', 'note insights-note');
+  note.id = 'insights-mistakes-note';
+  mistakesWrap.append(note);
+  mistakesSection.append(mistakesWrap);
+
+  // 进步：长期趋势与维度均分。
+  const progressSection = el('section', 'insights-section');
+  progressSection.id = 'insights-section-progress';
+  progressSection.append(sectionTitle('progress'));
   const progressBody = el('div', 'insights-progress-body');
   progressBody.id = 'insights-progress-body';
-  progressPanel.append(progressActions, progressBody);
-  host.append(progressPanel);
+  progressSection.append(progressBody);
 
-  const assessmentPanel = el('div', 'insights-panel hidden');
-  assessmentPanel.id = 'insights-panel-assessment';
-  // 评估卡复用 assessment.ts 的渲染，它会把内容写进 #assessment-host。
-  const assessHost = el('div', 'assessment', '');
-  assessHost.id = 'assessment-host';
-  assessmentPanel.append(assessHost);
-  host.append(assessmentPanel);
+  host.append(head, assessmentSection, mistakesSection, progressSection);
 
-  // 把评估卡挂到洞察页的容器（#assessment-host，由 mountAssessment 写入）。
   mountAssessment();
-  switchTab(activeTab, true);
+  bindNavActive(host);
+  void refreshInsightsAll();
 }
 
-// ---------------------------------------------------------------------------
-// Tab 切换
-// ---------------------------------------------------------------------------
+/**
+ * 分节锚点导航：滚动时高亮当前所在分节，点锚点平滑滚到对应分节。
+ *
+ * 用滚动位置而不是 IntersectionObserver：分节高度差异大时，
+ * 「顶部分节刚离开视口」的判定更直观，也不受多分节同时相交的干扰。
+ *
+ * 阈值相对滚动容器顶部算，而不是视口：吸顶页头在容器内，
+ * 容器本身还可能不在视口顶部（顶栏之下），用视口坐标会把阈值算偏。
+ */
+function bindNavActive(host: HTMLElement): void {
+  const items = Array.from(host.querySelectorAll<HTMLElement>('.insights-nav-item'));
+  const sections = Array.from(host.querySelectorAll<HTMLElement>('.insights-section'));
+  // 与 CSS 里 .insights-section 的 scroll-margin-top 保持一致。
+  const STICKY_OFFSET = 130;
 
-function switchTab(tab: InsightsTab, initial = false): void {
-  activeTab = tab;
-  for (const id of ['mistakes', 'progress', 'assessment'] as const) {
-    const panel = byId(`insights-panel-${id}`);
-    const tabBtn = byId<HTMLButtonElement>(`insights-tab-${id}`);
-    const on = id === tab;
-    panel.classList.toggle('hidden', !on);
-    tabBtn.classList.toggle('active', on);
-    tabBtn.setAttribute('aria-selected', String(on));
-  }
-  if (tab === 'mistakes') void refreshInsightsMistakes();
-  if (tab === 'progress') void refreshInsightsProgress();
-  if (tab === 'assessment') void refreshAssessment();
-  if (initial) return;
+  let raf = 0;
+  const update = (): void => {
+    raf = 0;
+    const hostTop = host.getBoundingClientRect().top;
+    let current = sections[0]?.id ?? '';
+    for (const section of sections) {
+      // 留 1px 容差：滚动刚好停在 scroll-margin-top 边界时，
+      // 浮点误差会让目标分节「差一点」不满足条件，高亮就差一个分节。
+      if (section.getBoundingClientRect().top - hostTop - STICKY_OFFSET <= 1) {
+        current = section.id;
+      }
+    }
+    const active = current.replace('insights-section-', '');
+    for (const item of items) {
+      item.classList.toggle('active', item.dataset.section === active);
+    }
+  };
+  host.addEventListener('scroll', () => {
+    if (!raf) raf = requestAnimationFrame(update);
+  }, { passive: true });
+  update();
 }
 
 // ---------------------------------------------------------------------------
 // 错题
 // ---------------------------------------------------------------------------
-
-function buildMistakesBody(): HTMLElement {
-  const wrap = el('div', 'insights-mistakes');
-  wrap.id = 'insights-mistakes-list';
-  const note = el('div', 'note insights-note');
-  note.id = 'insights-mistakes-note';
-  wrap.append(note);
-  return wrap;
-}
 
 async function refreshInsightsMistakes(): Promise<void> {
   const list = byId('insights-mistakes-list');
@@ -358,61 +392,64 @@ function fillInput(text: string): void {
 // 对外 API：供 app.ts 调用
 // ---------------------------------------------------------------------------
 
-/** 打开洞察视图时刷新当前停留的 sub-tab；容器的显隐由 app.ts 的 applyViewDom 统一处理。 */
+/** 打开洞察视图时刷新三个分节；容器的显隐由 app.ts 的 applyViewDom 统一处理。 */
 export function openInsights(): void {
-  // 刷新当前停留的 sub-tab，而不是永远回到错题——用户可能从「进步」进来又离开。
-  refreshActiveTab();
+  void refreshInsightsAll();
 }
 
-/** 按当前停留的 sub-tab 刷新数据。 */
-function refreshActiveTab(): void {
-  if (activeTab === 'mistakes') void refreshInsightsMistakes();
-  if (activeTab === 'progress') void refreshInsightsProgress();
-  if (activeTab === 'assessment') void refreshAssessment(false, true);
+/**
+ * 当前那次刷新的进行态。
+ *
+ * 滚动定位必须等刷新落地：刷新会重建分节内容、改变页面高度，
+ * 在内容还在变的时候滚，位置算出来是准的，滚完又被内容变化顶偏。
+ */
+let refreshPromise: Promise<void> = Promise.resolve();
+
+/** 刷新洞察页的三个分节。三个请求互不依赖，并行发起。 */
+export function refreshInsightsAll(): Promise<void> {
+  refreshPromise = Promise.all([
+    refreshInsightsMistakes(),
+    refreshInsightsProgress(),
+    refreshAssessment(false, true),
+  ]).then(() => undefined);
+  return refreshPromise;
 }
 
-/** 语言切换后重绘洞察页（如果当前打开着）。 */
+/**
+ * 语言切换后重绘洞察页。
+ *
+ * 先无条件重刷静态文案：洞察视图在切语言时通常是隐藏的，若先判可见性再返回，
+ * 标题与导航会停在旧语言，等用户切过去才看到没翻译的字。
+ * 数据刷新才按可见性跳过——隐藏时没必要重新拉请求。
+ */
 export function refreshInsights(): void {
-  if (byId('insights').classList.contains('hidden')) return;
-  // 页签文字也要重来一遍：它们不是 sub-tab 内容，refreshActiveTab 不会碰。
-  document.querySelectorAll<HTMLElement>('.insights-tabs [data-i18n]').forEach((node) => {
+  document.querySelectorAll<HTMLElement>('#insights [data-i18n]').forEach((node) => {
     const key = node.dataset.i18n;
     if (key) node.textContent = t(key);
   });
-  // 动态拼出来的文案不受 applyI18n 管，按当前 sub-tab 重画一遍。
-  if (activeTab === 'assessment') rerenderAssessment();
-  else refreshActiveTab();
+  const nav = document.querySelector<HTMLElement>('.insights-nav');
+  if (nav) nav.setAttribute('aria-label', t('insights.navLabel'));
+
+  if (byId('view-insights').classList.contains('hidden')) return;
+  rerenderAssessment();
+  void refreshInsightsAll();
 }
 
-/** 备份全部会话为单个 JSON；会话内容仍由后端导出，避免前端重建格式。 */
-export async function backupAllSessions(): Promise<void> {
-  // 提示文字挂在进步 sub-tab 的备注行上；没有就安静完成。
-  const noteEl = document.querySelector<HTMLElement>('#insights-progress-body .progress-note');
-  if (noteEl) noteEl.textContent = t('progress.packing');
-  try {
-    const all = await api.listSessions(1000, 'recent', 'all');
-    const sessions: unknown[] = [];
-    for (const s of all) {
-      const data = await api.exportSession(s.id, 'json');
-      try {
-        sessions.push(JSON.parse(data.content));
-      } catch {
-        sessions.push({ topic: s.topic, content: data.content });
-      }
-    }
-    const payload = {
-      app: 'opensay',
-      exported_at: new Date().toISOString(),
-      sessions,
-    };
-    downloadFile(
-      `opensay-backup-${new Date().toISOString().slice(0, 10)}.json`,
-      JSON.stringify(payload, null, 2),
-      'application/json;charset=utf-8',
-    );
-    if (noteEl) noteEl.textContent = t('progress.backupDone', { n: sessions.length });
-    announce(t('progress.backupAnnounce', { n: sessions.length }));
-  } catch (e) {
-    if (noteEl) noteEl.textContent = t('progress.backupFailed', { msg: errorMessage(e) });
-  }
+/**
+ * 从别处（如轨迹页）跳过来时，滚到指定分节。
+ *
+ * 必须等当前那次刷新落地后再滚：刷新会重建分节内容、改变页面高度，
+ * 在内容还在变的时候滚，位置算出来是准的，滚完又被内容变化顶偏。
+ * 布局落地后再等两帧，确保容器高度与分节位置已确定。
+ */
+export function scrollInsightsTo(section: InsightsSection): void {
+  const target = byId(`insights-section-${section}`);
+  if (!target) return;
+  void refreshPromise.then(() => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+  });
 }
