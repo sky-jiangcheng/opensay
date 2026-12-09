@@ -9,6 +9,12 @@
 export type Role = 'user' | 'coach' | 'hint' | 'system';
 
 /**
+ * 界面上的对话气泡类型：`translation` 是翻译模式下贴在用户气泡下的译文，
+ * 它属于用户那条消息，不作为独立一轮出现。
+ */
+export type MessageRole = Role | 'translation';
+
+/**
  * 一级视图：练习、洞察、设置。
  *
  * 练习是**会话内的**工作台（对话 + 轨迹），洞察与设置是**全局**的。
@@ -24,8 +30,8 @@ export type View = 'practice' | 'insights' | 'settings';
  */
 export type PracticeTab = 'chat' | 'timeline';
 
-/** 输入区模式：陪练（打分）或自由对话。 */
-export type Mode = 'coach' | 'free';
+/** 输入区模式：陪练（打分）、自由对话，或翻译（母语进、目标语言出）。 */
+export type Mode = 'coach' | 'free' | 'translate';
 
 /** 主题选择。 */
 export type Theme = 'system' | 'light' | 'dark';

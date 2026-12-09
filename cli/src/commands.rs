@@ -29,7 +29,30 @@ pub const HELP: &str = "\
   /help                     显示帮助
   /quit                     退出
 
-全屏 TUI 支持以上会话命令（/configure、/config 请用 --no-tui 行模式）。";
+全屏 TUI 支持以上会话命令（/configure、/config 请用 --no-tui 行模式）。
+TUI 键位：F1 或空输入时按 ? 打开帮助浮层；/ 命令面板（支持模糊搜索与会话 id 补全）；
+Ctrl+C 忙时中断当前请求、空闲时退出；Esc 退出。";
+
+/// 斜杠命令面板的条目：命令名 + 一句话说明。
+/// 与 [`HELP`] 保持同一份命令集合，输入框里敲 `/` 时展示。
+pub const COMMAND_PALETTE: &[(&str, &str)] = &[
+    ("/topic", "新建会话并开始一轮练习"),
+    ("/pick", "选择并恢复一个历史会话"),
+    ("/sessions", "列出 / 搜索历史会话"),
+    ("/restore", "按 id 恢复会话并回放历史"),
+    ("/chat", "切换自由对话模式"),
+    ("/review", "查看低分轮次（错题本）"),
+    ("/trail", "查看当前会话的得分轨迹"),
+    ("/pin", "置顶 / 取消置顶会话"),
+    ("/unpin", "取消置顶会话"),
+    ("/rename", "重命名会话"),
+    ("/delete", "删除会话"),
+    ("/export", "导出会话为 Markdown / JSON"),
+    ("/config", "查看当前配置（行模式）"),
+    ("/configure", "重新配置 provider（行模式）"),
+    ("/help", "显示全部命令"),
+    ("/quit", "退出"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportKind {
@@ -384,10 +407,8 @@ pub async fn execute(
                 .await
             {
                 Ok(session) => {
-                    out.lines.push(format!(
-                        "会话已开始 · 话题「{}」",
-                        session.topic
-                    ));
+                    out.lines
+                        .push(format!("会话已开始 · 话题「{}」", session.topic));
                     out.started = Some(session);
                 }
                 Err(e) => out.lines.push(format!("开始会话失败: {e}")),

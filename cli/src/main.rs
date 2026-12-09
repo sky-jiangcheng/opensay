@@ -15,6 +15,7 @@ mod turn;
 
 use crate::turn::TurnEvent;
 use opensay_app::App;
+use opensay_core::SessionMode;
 
 use opensay_model::ChatMessage;
 use std::io::{self, BufRead, Write};
@@ -38,7 +39,7 @@ opensay —— AI 表达陪练（命令行）
   --no-tui           强制使用轻量行模式（默认 TTY 下启用全屏 TUI）
   -h, --help         显示帮助
 
-全屏 TUI: Enter 提交 · ↑↓/PgUp/PgDn 滚动 · Esc 退出 · 支持 /sessions 等会话命令
+全屏 TUI: Enter 提交 · ↑↓/PgUp/PgDn 滚动 · / 命令面板 · F1 / ?（空输入）帮助 · Ctrl+C 忙时中断 / 空闲退出 · Esc 退出
 轻量模式: /quit /sessions /topic /restore /pin /rename /delete /export /chat /review /trail /pick /configure /config /help
 ";
 
@@ -353,7 +354,7 @@ async fn main() {
             chat_history.push(ChatMessage::user(input.clone()));
             let mut streamed = String::new();
             match service
-                .chat_stream(&config, chat_history.clone(), |event| match event {
+                .chat_stream(&config, chat_history.clone(), SessionMode::Free, |event| match event {
                     opensay_app::StreamEvent::Token(delta) => {
                         print!("{delta}");
                         let _ = io::stdout().flush();
@@ -399,6 +400,7 @@ async fn main() {
 
         // 一轮的业务链与 TUI 共用（见 `turn` 模块），这里只负责打印。
         let mut feedback_header_printed = false;
+        let thresholds = config.correction.thresholds;
         let outcome = turn::run_turn(
             &service,
             &config,
@@ -420,8 +422,8 @@ async fn main() {
                     feedback_header_printed = false;
                     println!("\n（回复说成了中文，已作废并重试）");
                 }
-                TurnEvent::Report(text) => {
-                    println!("\n{text}");
+                TurnEvent::Score { report, released } => {
+                    println!("\n{}", turn::report_text(&report, &thresholds, released));
                 }
                 TurnEvent::Hint(text) => {
                     println!("\n── 小译（中文提示）──\n{text}");

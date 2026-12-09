@@ -17,7 +17,10 @@ import {
   announce,
   clearError,
   errorMessage,
+  failTranslation,
+  fillTranslation,
   fillTyping,
+  mountTranslation,
   showError,
   showThinking,
   showWelcome,
@@ -44,7 +47,7 @@ export async function streamCoachReply(
   store.streamTarget = target;
   let full = '';
   try {
-    full = await api.chat(store.chatHistory);
+    full = await api.chat(store.chatHistory, store.mode);
   } catch (e) {
     target.closest('.msg')?.remove();
     throw e;
@@ -53,6 +56,12 @@ export async function streamCoachReply(
   }
   const streamed = target.textContent ?? '';
   const text = full || streamed;
+  if (!text.trim()) {
+    // 模型偶尔一个字都没吐。留着空气泡用户只会以为界面坏了——
+    // 移除它，交给调用方的错误卡给出「重试 / 设置」入口。
+    target.closest('.msg')?.remove();
+    throw new ApiError(t('chat.emptyReply'), 'empty', true);
+  }
   target.classList.remove('typing');
   target.replaceChildren();
   target.textContent = text;
@@ -66,6 +75,96 @@ export async function streamCoachReply(
   }
   if (text.trim()) announce(text);
   return text;
+}
+
+/**
+ * 翻译模式的一轮：用户写母语 → 气泡下面出译文 → 对方用目标语言接话。
+ *
+ * 译文与对方回复是**两件事**，各自出错也不该互相拖累：
+ * - 译文先回来，用户马上能看到「我这句话用目标语言怎么说」；
+ * - 对方回复照常流式输出，译文失败不影响对话继续；
+ * - 译文落库用 `translation` 角色，恢复会话时挂回同一条用户气泡，
+ *   且不会混进对话上下文（否则对方会把译文再抄一遍）。
+ */
+export async function runTranslateChat(
+  text: string,
+  opts: { appendUser?: boolean; translation?: HTMLElement | null } = {},
+): Promise<void> {
+  if (!store.session || store.busy) return;
+  const { appendUser = true } = opts;
+  clearError();
+  store.busy = true;
+  renderHeader();
+  updateSendState();
+
+  let block = opts.translation ?? null;
+  if (!block && appendUser) {
+    const bubble = addMessage('user', text);
+    const body = bubble.closest<HTMLElement>('.msg')?.querySelector<HTMLElement>('.msg-body');
+    if (body) block = mountTranslation(body);
+    await api.recordMessage('user', text).catch(() => undefined);
+  }
+
+  // 译文与对方回复并行：两者互不依赖，串行只会让用户多等一次模型往返。
+  const translatePromise = (async (): Promise<void> => {
+    if (!block) return;
+    try {
+      const translated = (await api.translate(text, 'translate')).trim();
+      if (!translated) {
+        failTranslation(block, () => void retryTranslation(block as HTMLElement, text));
+        return;
+      }
+      fillTranslation(block, translated);
+      // 自动朗读在这一句上是**译文**：用户说的是母语，念原文没有意义。
+      if (store.autoSpeak && store.config?.tts?.enabled !== false) {
+        void api.speak(translated).catch(() => undefined);
+      }
+      await api.recordMessage('translation', translated).catch(() => undefined);
+    } catch {
+      // 译文失败只影响气泡下这一行，别把整轮对话打断。
+      failTranslation(block, () => void retryTranslation(block as HTMLElement, text));
+    }
+  })();
+
+  try {
+    await streamCoachReply(text, { pushUser: appendUser });
+  } catch (e) {
+    showError(t('chat.failed'), errorMessage(e), [
+      {
+        label: t('action.retry'),
+        onClick: () => {
+          clearError();
+          void runTranslateChat(text, { appendUser: false, translation: block });
+        },
+      },
+      { label: t('action.openSettings'), onClick: openSettings },
+    ]);
+  } finally {
+    store.busy = false;
+    renderHeader();
+    updateSendState();
+  }
+  await translatePromise;
+  try {
+    await refreshSessions();
+  } catch (e) {
+    system(t('sessions.loadFailed', { msg: errorMessage(e) }));
+  }
+}
+
+/** 让用户点「重试翻译」时只重跑译文，不重发对话。 */
+async function retryTranslation(block: HTMLElement, text: string): Promise<void> {
+  try {
+    const translated = (await api.translate(text, 'translate')).trim();
+    if (!translated) {
+      failTranslation(block, () => void retryTranslation(block, text));
+      return;
+    }
+    fillTranslation(block, translated);
+    await api.recordMessage('translation', translated).catch(() => undefined);
+  } catch {
+    failTranslation(block, () => void retryTranslation(block, text));
+  }
 }
 
 export async function restartRound(seedText = ''): Promise<void> {
@@ -316,6 +415,11 @@ export async function send(): Promise<void> {
     return;
   }
 
+  if (!store.session && store.mode === 'translate') {
+    await startTranslateSession(text);
+    return;
+  }
+
   if (!store.session) {
     store.busy = true;
     renderHeader();
@@ -360,6 +464,10 @@ export async function send(): Promise<void> {
     await runFreeChat(text);
     return;
   }
+  if (store.mode === 'translate') {
+    await runTranslateChat(text);
+    return;
+  }
   await runScore(text);
 }
 
@@ -393,4 +501,37 @@ export async function startFreeSession(first: string): Promise<void> {
   }
   store.busy = false;
   await runFreeChat(first);
+}
+
+/**
+ * 翻译模式还没有会话时：先建一段「翻译」会话，再跑这一轮。
+ *
+ * 话题用用户这句话本身：翻译模式的会话没有「题目」，第一句就是内容，
+ * 侧栏直接显示这句原话，比一个空洞的「翻译」标题有用得多。
+ */
+export async function startTranslateSession(first: string): Promise<void> {
+  store.busy = true;
+  renderHeader();
+  try {
+    const created = await api.startSession(first, null, 'translate');
+    store.session = created;
+    store.lastAnswerRow = null;
+    localStorage.setItem(ACTIVE_KEY, created.id);
+    store.snapshot = await api.snapshot();
+    store.chatHistory = [];
+    await refreshSessions();
+    renderHeader();
+    renderGoal();
+  } catch (e) {
+    byId<HTMLTextAreaElement>('input').value = first;
+    showError(t('chat.createFailed'), errorMessage(e), [
+      { label: t('action.openSettings'), onClick: openSettings },
+    ]);
+    store.busy = false;
+    renderHeader();
+    updateSendState();
+    return;
+  }
+  store.busy = false;
+  await runTranslateChat(first);
 }

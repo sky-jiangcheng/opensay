@@ -229,6 +229,74 @@ pub fn language_rule(language: Language) -> String {
     }
 }
 
+/// 翻译模式的对话约束：用户说母语，对方说目标语言。
+///
+/// 与 [`language_rule`] 的区别在**允许用户说母语**：翻译模式的前提就是
+/// 「我讲中文、你讲英文」，所以不能像陪练那样把用户的中文当成跑偏。
+/// 译文由 [`translation_prompt`] 单独生成，不混进对话，避免对方角色
+/// 把中文和译文一起说出来。
+///
+/// 母语取界面语言（[`UiLanguage`]）：产品里没有独立的「母语」设置，
+/// 界面语言就是学习者读得最顺的那一种，多一处手填只会多一处漂移。
+pub fn translate_chat_rule(language: Language, native: UiLanguage) -> String {
+    let target = language.base().label_en();
+    let native = native.label_en();
+    format!(
+        "The learner writes in {native}; you always reply in {target} only. \
+         Never repeat their {native} words back, never translate your own reply, \
+         and never ask which language they want — just keep the {target} conversation going."
+    )
+}
+
+/// 翻译模式的对话 system prompt。
+///
+/// 角色依旧是那套「谁在跟你说话」，只是语言分工换成了「你说你的母语，
+/// 他说目标语言」——这是语言交换里最自然的一对，用户不必先会写目标语言。
+pub fn translate_chat_system_prompt(
+    persona: Persona,
+    role: Option<RoleId>,
+    language: Language,
+    native: UiLanguage,
+) -> String {
+    let role = role.unwrap_or_else(crate::roles::default_role);
+    let voice = crate::roles::persona_for(language, role);
+
+    let strict = match persona {
+        Persona::Encouraging => {
+            "Keep the tone encouraging and warm; the learner is here to be understood."
+        }
+        Persona::Strict => "Keep the tone precise and brief.",
+    };
+
+    format!(
+        "{voice}\n{strict}\nDo not correct grammar inside the conversation—another mode handles that.\n{}",
+        translate_chat_rule(language, native)
+    )
+}
+
+/// 把用户母语的一句话翻成目标语言的 system prompt。
+///
+/// 产出要能**直接当目标语言说出来**：只输出译文本身，不带解释、不带引号，
+/// 界面会把它贴在用户气泡下面当作「这句话用目标语言怎么说」。
+pub fn translation_prompt(language: Language, native: UiLanguage) -> String {
+    let target = language.base().label_zh();
+    let native = native.label_zh();
+    format!(
+        "你是{native}与{target}之间的口译员。用户会给你一句{native}口语，\
+         请把它翻成自然的{target}口语，要求：\n\
+         1. 译文要像{target}母语者随口说出来的话，不要逐字直译；\n\
+         2. 保留原句的语气（疑问、感叹、犹豫都要还在）；\n\
+         3. 只输出一句{target}译文，不要引号、不要解释、不要重复原文；\n\
+         4. 原文里已经是{target}的部分原样保留。\n\n\
+         输出格式：直接给译文。"
+    )
+}
+
+/// 翻译请求里的 user message。
+pub fn translation_user_message(text: &str) -> String {
+    format!("要翻译的原文：{text}")
+}
+
 /// 模型说错语言时，重试时补的一句。
 pub fn language_retry_hint(language: Language) -> String {
     match language.base() {
@@ -719,6 +787,52 @@ mod tests {
                 Language::En
             )
         );
+    }
+
+    #[test]
+    fn translation_prompt_names_both_languages() {
+        let zh_native = translation_prompt(Language::En, UiLanguage::ZhCn);
+        assert!(zh_native.contains("中文"), "原文语言应为中文");
+        assert!(zh_native.contains("英语"), "目标语言应为英语");
+        assert!(zh_native.contains("只输出一句"), "译文必须只有一句");
+        assert!(zh_native.contains("不要解释"), "译文不能附带解释");
+
+        // 目标语言换了，提示词里的目标语言名跟着换。
+        let ja_target = translation_prompt(Language::Ja, UiLanguage::ZhCn);
+        assert!(ja_target.contains("日语"));
+        assert!(!ja_target.contains("英语"));
+    }
+
+    #[test]
+    fn translate_chat_rule_lets_the_learner_use_their_native_language() {
+        // 陪练不允许用户说别的语言；翻译模式恰恰相反，用户就该说母语。
+        let rule = translate_chat_rule(Language::En, UiLanguage::ZhCn);
+        assert!(rule.contains("always reply in English"));
+        assert!(rule.contains("Chinese"), "必须明确用户可以写母语");
+        assert!(
+            !rule.contains("Never use Chinese characters"),
+            "翻译模式不能沿用「出现中文即跑偏」的约束"
+        );
+    }
+
+    #[test]
+    fn translate_chat_prompt_keeps_the_role_voice() {
+        let mum = translate_chat_system_prompt(
+            Persona::Encouraging,
+            Some(RoleId::Mum),
+            Language::En,
+            UiLanguage::ZhCn,
+        );
+        // 人设还是那套人设：翻译模式不换人，只换语言分工。
+        assert!(mum.contains("mum"));
+        assert!(mum.contains("always reply in English"));
+        assert!(mum.contains("Chinese"));
+    }
+
+    #[test]
+    fn translation_user_message_carries_the_original() {
+        let m = translation_user_message("我上周末去公园野餐了");
+        assert!(m.contains("我上周末去公园野餐了"));
     }
 
     #[test]

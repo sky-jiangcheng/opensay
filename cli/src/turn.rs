@@ -9,6 +9,7 @@ use opensay_core::{
     coach_feedback_prompt, follow_up_question, is_released, Config, MachineSnapshot, ScoreReport,
     SessionMode, Thresholds, Verdict, HINT_ROLE,
 };
+
 use opensay_model::ChatMessage;
 
 /// 一轮练习过程中发生的事。前端据此更新界面或打印提示。
@@ -25,8 +26,8 @@ pub enum TurnEvent {
     Token(String),
     /// 流式内容作废（模型说成中文，要重来一次）。
     Reset,
-    /// 打分报告（已渲染成纯文本）。出现在老师反馈之前。
-    Report(String),
+    /// 打分报告。出现在老师反馈之前，前端自行渲染成卡片或纯文本。
+    Score { report: ScoreReport, released: bool },
     /// 中文提示助手小译的话（陪练模式专用）。
     Hint(String),
     /// 下一轮的问题。前端用它更新话题栏。
@@ -128,7 +129,10 @@ where
 
     // 报告先于老师反馈呈现，顺序与用户预期一致。
     if let Some(report) = snapshot.last_report.as_ref() {
-        on_event(TurnEvent::Report(report_text(report, thresholds, released)));
+        on_event(TurnEvent::Score {
+            report: report.clone(),
+            released,
+        });
     }
 
     on_event(TurnEvent::Status {
@@ -178,7 +182,7 @@ where
     let mut streamed = String::new();
     let mut coach_reply = String::new();
     match service
-        .chat_stream(config, history.clone(), |event| match event {
+        .chat_stream(config, history.clone(), SessionMode::Coach, |event| match event {
             StreamEvent::Token(delta) => {
                 streamed.push_str(delta);
                 on_event(TurnEvent::Token(delta.to_string()));
@@ -292,7 +296,9 @@ pub fn report_text(report: &ScoreReport, thresholds: &Thresholds, released: bool
     for d in &report.dimensions {
         out.push_str(&format!(
             "  {:<12} {:>3}  (权重 {:.0}%)\n",
-            d.name, d.score, d.weight * 100.0
+            d.name,
+            d.score,
+            d.weight * 100.0
         ));
         if let Some(c) = &d.comment {
             out.push_str(&format!("              {c}\n"));

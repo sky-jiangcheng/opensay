@@ -126,14 +126,24 @@ For the full field reference and mixed configurations, see [CONFIGURATION.md](CO
 
 The input area also offers:
 
-- **Practice partner / Free chat** toggle: free chat only chats, without scoring;
+- **Coach / Free chat / Translate** toggle: free chat only chats, without scoring; in translate mode you write in your native language, the target-language version appears under your bubble, and the other side answers in the target language — no need to write it first;
 - **Auto read-aloud**: reads teacher feedback aloud using TTS;
 - **Voice input**: the recognition result is filled into the input box and sent after you confirm;
 - **Settings → LAN sync**: lets the iOS client read the read-only configuration.
 
 ### 5.2 CLI
 
-In a TTY, the full-screen TUI is the default: `Enter` submits, `↑↓ / PgUp / PgDn` scrolls, `Esc` exits.
+In a TTY, the full-screen TUI is the default (interaction modeled after opencode):
+
+| Key | Action |
+| :--- | :--- |
+| `Enter` | Submit the answer / run the selected command |
+| `↑` `↓` / `PgUp` `PgDn` | Scroll the transcript; move selection in the command panel |
+| `/` + `Tab` | Command panel: fuzzy search commands, complete session ids (`/restore`, `/pin`, …) |
+| `F1` / `?` | Open the keybinding/command help overlay (`?` only when input is empty), `Esc` to close |
+| `Ctrl+C` | Interrupt the in-flight request while busy, exit while idle |
+| `Ctrl+P` / `Ctrl+N` | Previous / next input from history |
+| `Esc` | Exit |
 
 Common slash commands:
 

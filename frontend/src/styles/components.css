@@ -258,6 +258,7 @@
   background: var(--accent-wash);
   color: var(--accent);
   font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .rail-item .ui-icon {
@@ -312,7 +313,7 @@
   padding: var(--sp-5);
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4);
+  gap: var(--sp-6);
 }
 
 .card--flat {
@@ -359,15 +360,25 @@
 .field-row {
   display: grid;
   grid-template-columns: 188px minmax(0, 1fr);
-  gap: var(--sp-4) var(--sp-5);
+  gap: var(--sp-5) var(--sp-5);
   align-items: start;
+}
+
+/* 选项较多的分段控件：标签独占一行，避免窄窗口下按钮被裁切。 */
+.field-row--stacked {
+  grid-template-columns: 1fr;
+  gap: var(--sp-2);
+}
+
+.field-row--stacked .field-label {
+  padding-top: 0;
 }
 
 .field-label {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding-top: 6px;
+  gap: 4px;
+  padding-top: 7px;
   min-width: 0;
 }
 
@@ -659,9 +670,11 @@
 
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
+  max-width: 100%;
+  gap: var(--sp-1);
+  padding: var(--sp-1);
   background: var(--surface-control);
   border: 1px solid var(--line-border);
   border-radius: var(--r-md);
@@ -669,7 +682,7 @@
 
 .segmented-item {
   padding: 0 var(--sp-4);
-  height: 26px;
+  height: 30px;
   border-radius: var(--r-xs);
   font-size: var(--fs-md);
   color: var(--text-base);
@@ -1144,6 +1157,12 @@
 .session-mode--free {
   color: var(--good);
   background: var(--good-soft);
+}
+
+/* 翻译会话：用与译文块同一支冷色，列表里一眼认得出「这段是母语进、目标语言出」。 */
+.session-mode--translate {
+  color: var(--hint);
+  background: var(--hint-soft);
 }
 
 /* ---------- 侧栏拖拽把手 ---------- */

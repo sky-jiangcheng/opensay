@@ -10,9 +10,10 @@ use opensay_core::{
     language_retry_hint, level_assessment_prompt, level_assessment_user_message,
     parse_level_assessment, parse_report, parse_session_review, parse_word_entry,
     score_system_prompt, score_user_message, session_review_prompt, session_review_user_message,
-    CoachError, Config, LevelAssessment, MachineSnapshot, MistakeItem, ModelEndpoint,
-    ProgressOverview, ProgressScore, ScoreReport, Secret, Session, SessionExport, SessionFilter,
-    SessionHistory, SessionMode, SessionSort, Thresholds, TurnRecord, WordEntry,
+    translate_chat_system_prompt, translation_prompt, translation_user_message, CoachError, Config,
+    LevelAssessment, MachineSnapshot, MistakeItem, ModelEndpoint, ProgressOverview, ProgressScore,
+    ScoreReport, Secret, Session, SessionExport, SessionFilter, SessionHistory, SessionMode,
+    SessionSort, Thresholds, TurnRecord, WordEntry,
 };
 use opensay_model::{json_with_retry, score_with_retry, ChatMessage, OpenAiClient, RetryPolicy};
 use std::collections::HashMap;
@@ -410,10 +411,14 @@ impl CoachService {
     /// **语言兜底**：模型偶尔会滑回别的语言——那这一轮陪练就白费了。
     /// 判定口径由 core 按目标语言给（见 `deviates_from_target`）：偏离就作废这一段、
     /// 明确要求重来一次；只重试一次，再不行就照实返回，不无限打转。
+    ///
+    /// `mode` 决定「用户能不能说母语」：翻译模式里用户就该讲母语，
+    /// 此时不能把中文当成跑偏，所以换一套 system prompt 且**跳过语言兜底**。
     pub async fn chat_stream<F>(
         &self,
         config: &Config,
         history: Vec<ChatMessage>,
+        mode: SessionMode,
         mut on_event: F,
     ) -> Result<String, CoachError>
     where
@@ -423,11 +428,7 @@ impl CoachService {
         let api_key = Self::api_key(&endpoint);
 
         let mut messages = Vec::with_capacity(history.len() + 1);
-        messages.push(ChatMessage::system(chat_system_prompt(
-            Self::persona(config),
-            Self::role(config),
-            config.app.language,
-        )));
+        messages.push(ChatMessage::system(Self::chat_system(config, mode)));
         messages.extend(history);
 
         let first = self
@@ -438,7 +439,24 @@ impl CoachService {
             .await
             .map_err(CoachError::from)?;
 
-        if !deviates_from_target(config.app.language, &first) {
+        // reasoning 模型可能把 max_tokens 全花在思考上，content 一段没吐。
+        // 流式空回复对用户就是「对方没说话」——用非流式重发一次兜底。
+        if first.trim().is_empty() {
+            tracing::warn!("流式对话返回空文本，改用非流式重试一次");
+            on_event(StreamEvent::Reset);
+            let fallback = self
+                .model
+                .chat_messages(&endpoint, api_key.as_deref(), messages)
+                .await
+                .map_err(CoachError::from)?;
+            if !fallback.is_empty() {
+                on_event(StreamEvent::Token(&fallback));
+            }
+            return Ok(fallback);
+        }
+
+        // 翻译模式：用户写母语是设计意图，不是跑偏，别再要求模型重来。
+        if mode.needs_translation() || !deviates_from_target(config.app.language, &first) {
             return Ok(first);
         }
 
@@ -451,15 +469,78 @@ impl CoachService {
         retry.push(ChatMessage::user(language_retry_hint(config.app.language)));
         let second = self
             .model
-            .chat_stream(&endpoint, api_key.as_deref(), retry, |delta| {
+            .chat_stream(&endpoint, api_key.as_deref(), retry.clone(), |delta| {
                 on_event(StreamEvent::Token(delta))
             })
             .await
             .map_err(CoachError::from)?;
+        if second.trim().is_empty() {
+            tracing::warn!("语言重试仍返回空文本，改用非流式兜底");
+            let fallback = self
+                .model
+                .chat_messages(&endpoint, api_key.as_deref(), retry)
+                .await
+                .map_err(CoachError::from)?;
+            if !fallback.is_empty() {
+                on_event(StreamEvent::Token(&fallback));
+            }
+            return Ok(fallback);
+        }
         if deviates_from_target(config.app.language, &second) {
             tracing::warn!("重试后回复仍偏离目标语言，返回最后一次结果");
         }
         Ok(second)
+    }
+
+    /// 对话 system prompt：陪练/自由用「只说目标语言」，翻译用「用户说母语、你说目标语言」。
+    fn chat_system(config: &Config, mode: SessionMode) -> String {
+        if mode.needs_translation() {
+            translate_chat_system_prompt(
+                Self::persona(config),
+                Self::role(config),
+                config.app.language,
+                config.app.ui_language,
+            )
+        } else {
+            chat_system_prompt(
+                Self::persona(config),
+                Self::role(config),
+                config.app.language,
+            )
+        }
+    }
+
+    /// 把一句母语翻成目标语言（翻译模式里贴在用户气泡下的那一行）。
+    ///
+    /// 走**对话**端点而不是打分端点：这是「随手一句口译」，要快、要自然，
+    /// 不该占用低温度的打分链路。输出由 core 负责收拾（去引号、去原文复述）。
+    pub async fn translate_text(
+        &self,
+        config: &Config,
+        text: &str,
+        mode: SessionMode,
+    ) -> Result<String, CoachError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CoachError::Internal("要翻译的内容不能为空".to_string()));
+        }
+        let endpoint = config.model.chat_endpoint();
+        let api_key = Self::api_key(&endpoint);
+        tracing::info!(chars = text.chars().count(), "开始翻译用户输入");
+
+        let translated = self
+            .model
+            .chat(
+                &endpoint,
+                api_key.as_deref(),
+                &translation_prompt(config.app.language, config.app.ui_language),
+                &translation_user_message(text),
+            )
+            .await
+            .map_err(CoachError::from)?;
+
+        // 模型偶尔会把原文一起复述出来，或者包上引号；界面只放一行干净译文。
+        Ok(normalize_translation(text, &translated, mode))
     }
 
     /// 生成一条中文提示：陪练里那个说中文的角色（小译）的话。
@@ -652,13 +733,68 @@ impl CoachService {
     }
 }
 
+/// 收拾模型给的译文：去掉包裹引号、去掉「原文：… / 译文：…」这类前缀与复述。
+///
+/// 界面把译文放在用户气泡下面，当作「这句话用目标语言怎么说」。
+/// 模型爱加一句“Sure, here's the translation”或者把原文抄一遍再翻——
+/// 那会让气泡下方多出一段比原文还长的噪声，所以在这里统一削掉。
+fn normalize_translation(source: &str, raw: &str, mode: SessionMode) -> String {
+    if !mode.needs_translation() {
+        return raw.trim().to_string();
+    }
+    let mut text = raw.trim().to_string();
+
+    // 模型常见的整段包裹：代码块、引号、书名号。
+    if text.starts_with("```") {
+        text = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("```"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_string();
+    }
+    text = text
+        .trim_matches(|c| matches!(c, '"' | '\'' | '“' | '”' | '‘' | '’' | '「' | '」' | '`'))
+        .trim()
+        .to_string();
+
+    // 「Translation: xxx」「译文：xxx」这类前缀：只留冒号后面的那一句。
+    for prefix in ["Translation:", "translation:", "译文：", "译文:", "翻译：", "翻译:"] {
+        if let Some(rest) = text.strip_prefix(prefix) {
+            text = rest.trim().to_string();
+        }
+    }
+
+    // 把原文原样复述一遍（有时还带「原文」标签）——用户已经看见了，不必再抄一遍。
+    let source = source.trim();
+    if !source.is_empty() {
+        text = text
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                let stripped = line
+                    .trim_start_matches("原文：")
+                    .trim_start_matches("原文:")
+                    .trim_start_matches("Original:")
+                    .trim();
+                stripped != source && line != source
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_string();
+    }
+
+    text
+}
+
 /// 把一段会话的记录整理成给模型看的文本。
 ///
 /// 老师说的话标成「老师」，用户说的标成「我」；有分数的轮次附上分数，
 /// 模型才知道哪一句说得不好。中文提示（小译）单独标名，
 /// 免得复盘把它当成对方说的话。
-fn build_transcript(history: &SessionHistory) -> String {
-    let mut lines: Vec<String> = Vec::new();
+fn build_transcript(history: &SessionHistory) -> String {    let mut lines: Vec<String> = Vec::new();
     for message in &history.messages {
         let text = message.content.trim();
         if text.is_empty() {
@@ -666,6 +802,8 @@ fn build_transcript(history: &SessionHistory) -> String {
         }
         let who = match message.role.as_str() {
             "user" => "我",
+            // 译文是「我说的这句话」的另一种语言版本，不是对方说的话。
+            "translation" => "我的译文",
             role if role == opensay_core::roles::HINT_ROLE => "小译",
             _ => "老师",
         };
@@ -681,4 +819,73 @@ fn build_transcript(history: &SessionHistory) -> String {
         });
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_translation;
+    use opensay_core::SessionMode;
+
+    #[test]
+    fn plain_translation_is_kept_as_is() {
+        let out = normalize_translation(
+            "我上周末去公园了",
+            "I went to the park last weekend.",
+            SessionMode::Translate,
+        );
+        assert_eq!(out, "I went to the park last weekend.");
+    }
+
+    #[test]
+    fn wrapping_quotes_and_code_fences_are_stripped() {
+        for raw in [
+            "\"I went to the park last weekend.\"",
+            "“I went to the park last weekend.”",
+            "`I went to the park last weekend.`",
+            "```\nI went to the park last weekend.\n```",
+        ] {
+            let out = normalize_translation("我上周末去公园了", raw, SessionMode::Translate);
+            assert_eq!(out, "I went to the park last weekend.", "原文：{raw}");
+        }
+    }
+
+    #[test]
+    fn translation_prefix_is_dropped() {
+        let out = normalize_translation(
+            "我上周末去公园了",
+            "Translation: I went to the park last weekend.",
+            SessionMode::Translate,
+        );
+        assert_eq!(out, "I went to the park last weekend.");
+    }
+
+    #[test]
+    fn echoed_source_line_is_removed() {
+        // 模型有时先抄一遍原文再翻；界面上原文已经在上面的气泡里了。
+        let out = normalize_translation(
+            "我上周末去公园了",
+            "我上周末去公园了\nI went to the park last weekend.",
+            SessionMode::Translate,
+        );
+        assert_eq!(out, "I went to the park last weekend.");
+    }
+
+    #[test]
+    fn non_translate_modes_are_left_untouched() {
+        // 这条清洗只服务于翻译气泡：别的模式传进来什么就返回什么。
+        let raw = "Translation: whatever the model said.";
+        assert_eq!(
+            normalize_translation("原文", raw, SessionMode::Coach),
+            raw
+        );
+    }
+
+    #[test]
+    fn empty_model_output_stays_empty() {
+        // 空译文要让调用方判断成失败（显示「没翻出来」），不能凭空造一句。
+        assert_eq!(
+            normalize_translation("我上周末去公园了", "   ", SessionMode::Translate),
+            ""
+        );
+    }
 }

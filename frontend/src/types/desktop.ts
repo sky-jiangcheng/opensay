@@ -50,8 +50,11 @@ export interface MachineSnapshot {
   history: Transition[];
 }
 
-/** 会话模式：陪练（有打分、有修改）与自由对话（只聊天）。 */
-export type SessionMode = 'coach' | 'free';
+/**
+ * 会话模式：陪练（有打分、有修改）、自由对话（只聊天）与翻译
+ * （用户说母语，系统在气泡下给出目标语言译文，对方用目标语言接话）。
+ */
+export type SessionMode = 'coach' | 'free' | 'translate';
 
 export interface Session {
   id: string;
@@ -76,9 +79,16 @@ export type SessionSort = 'recent' | 'oldest' | 'topic';
 /**
  * 会话列表筛选条件，可与关键词搜索组合。
  *
- * `coach` / `free` 是**模式**筛选：界面切模式时用它找出那一段最近的历史。
+ * `coach` / `free` / `translate` 是**模式**筛选：界面切模式时用它找出那一段最近的历史。
  */
-export type SessionFilter = 'all' | 'pinned' | 'low_score' | 'recent' | 'coach' | 'free';
+export type SessionFilter =
+  | 'all'
+  | 'pinned'
+  | 'low_score'
+  | 'recent'
+  | 'coach'
+  | 'free'
+  | 'translate';
 
 export interface TurnRecord {
   id: string;
@@ -93,8 +103,11 @@ export interface TurnRecord {
 export interface MessageRecord {
   id: string;
   turn_id: string;
-  /** `hint` 是陪练里那个说中文的提示助手，不进英语对话上下文。 */
-  role: 'user' | 'assistant' | 'hint';
+  /**
+   * `hint` 是陪练里那个说中文的提示助手；`translation` 是翻译模式下
+   * 贴在用户气泡下的译文。两者都不进对话上下文。
+   */
+  role: 'user' | 'assistant' | 'hint' | 'translation';
   content: string;
   created_at: number;
 }

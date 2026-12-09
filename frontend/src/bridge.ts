@@ -116,7 +116,7 @@ export const api = {
 
   submit: () => call<MachineSnapshot>('submit_answer'),
   cancelSubmit: () => call<MachineSnapshot>('cancel_submit'),
-  recordMessage: (role: 'user' | 'assistant' | 'hint', content: string) =>
+  recordMessage: (role: 'user' | 'assistant' | 'hint' | 'translation', content: string) =>
     call<void>('record_message', { role, content }),
   sessionHistory: (sessionId: string) =>
     call<SessionHistory>('get_session_history', { sessionId }),
@@ -143,7 +143,17 @@ export const api = {
 
   /** 查词：问一次模型，返回一条词典条目。 */
   defineWord: (word: string) => call<WordEntry>('define_word', { word }),
-  chat: (history: ChatMessage[]) => call<string>('chat_stream', { history }),
+  chat: (history: ChatMessage[], mode?: SessionMode | null) =>
+    call<string>('chat_stream', { history, mode: mode ?? null }),
+
+  /**
+   * 翻译模式：把用户这句母语翻成目标语言，贴在气泡下方。
+   *
+   * 与对话分开两条命令：译文要先于对方回复出现，又不能混进对话上下文
+   * （否则对方会把译文照抄一遍）。分开后两件事可以并行。
+   */
+  translate: (text: string, mode?: SessionMode | null) =>
+    call<string>('translate_text', { text, mode: mode ?? null }),
   nextTurn: (prompt?: string) => call<MachineSnapshot>('next_turn', { prompt: prompt ?? null }),
   reset: () => call<MachineSnapshot>('reset_practice'),
 

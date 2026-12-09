@@ -190,6 +190,29 @@ impl OpenAiClient {
         Ok(completion.content)
     }
 
+    /// 一次性问答（非流式，保留完整多轮上下文）。
+    ///
+    /// 流式回复为空时作兜底：reasoning 模型可能把 max_tokens 全花在思考上，
+    /// content 一段没吐出来；非流式重发通常能拿到正文。
+    pub async fn chat_messages(
+        &self,
+        endpoint: &ModelEndpoint,
+        api_key: Option<&str>,
+        messages: Vec<ChatMessage>,
+    ) -> Result<String, ModelError> {
+        let req = ChatRequest {
+            model: endpoint.model_id.clone(),
+            messages,
+            temperature: endpoint.temperature,
+            max_tokens: endpoint.max_tokens,
+            stream: Some(false),
+            response_format: None,
+        };
+        let body = self.post_json(endpoint, api_key, &req).await?;
+        let completion = extract_completion(&body)?;
+        Ok(completion.content)
+    }
+
     /// 对话：流式读取，每拿到一段增量就回调一次。
     ///
     /// 返回完整文本，方便调用方持久化；回调只负责实时展示。

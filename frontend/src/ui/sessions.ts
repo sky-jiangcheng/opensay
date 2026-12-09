@@ -120,8 +120,12 @@ function sessionRow(s: Session): HTMLElement {
     badge.title = t('session.scoreTitle', { score: total });
     meta.append(badge);
   }
-  if ((s.mode ?? 'coach') === 'free') {
+  const mode = s.mode ?? 'coach';
+  if (mode === 'free') {
     meta.append(el('span', 'session-mode session-mode--free', t('mode.free')));
+  } else if (mode === 'translate') {
+    // 翻译会话也不打分：徽标说明它是什么，比标一个角色名有用。
+    meta.append(el('span', 'session-mode session-mode--translate', t('mode.translate')));
   } else if (s.role) {
     meta.append(el('span', 'session-role', coachLabel(s.role)));
   }
@@ -435,7 +439,7 @@ export async function openSession(s: Session): Promise<void> {
       return;
     }
     system(t('restore.done', { topic: s.topic, round: restored.round }));
-    if (store.mode !== 'free' && restored.state !== 'turn_complete') {
+    if (store.mode === 'coach' && restored.state !== 'turn_complete') {
       const prompt = restored.prompt.trim() || s.topic.trim();
       if (prompt) currentPromptCard(prompt);
     }

@@ -182,6 +182,24 @@ fn low_score_turns_feeds_mistake_book() {
 }
 
 #[test]
+fn low_score_turns_uses_latest_score_only() {
+    let mut r = repo();
+    let s = r
+        .create_session("topic", "1.0.0", 1, None, SessionMode::Coach, Language::En, UiLanguage::ZhCn)
+        .unwrap();
+    let improved = r.create_turn(&s.id, 1, "improved", 10).unwrap();
+    let still_low = r.create_turn(&s.id, 2, "still-low", 20).unwrap();
+
+    r.append_score(&make_score(&improved.id, 1, 60, 11)).unwrap();
+    r.append_score(&make_score(&improved.id, 2, 90, 12)).unwrap();
+    r.append_score(&make_score(&still_low.id, 1, 70, 21)).unwrap();
+
+    let low = r.low_score_turns(85, 10).unwrap();
+    assert_eq!(low.len(), 1, "最新评分达标后不再算错题");
+    assert_eq!(low[0].id, still_low.id);
+}
+
+#[test]
 fn restore_machine_from_store() {
     let mut r = repo();
     let s = r

@@ -795,6 +795,7 @@ impl SessionRepo for SqliteRepo {
                  FROM turns t
                  JOIN scores s ON s.turn_id = t.id
                  WHERE s.total < ?1
+                   AND s.created_at = (SELECT MAX(s2.created_at) FROM scores s2 WHERE s2.turn_id = t.id)
                  GROUP BY t.id
                  ORDER BY MAX(s.created_at) DESC
                  LIMIT ?2",

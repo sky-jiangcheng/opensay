@@ -48,7 +48,8 @@ pub use prompt::{
     define_word_user_message, follow_up_question, hint_system_prompt, hint_user_message,
     level_assessment_prompt, level_assessment_user_message, score_system_prompt,
     score_user_message, session_review_prompt, session_review_user_message, language_retry_hint,
-    language_rule, PROMPT_VERSION,
+    language_rule, translate_chat_rule, translate_chat_system_prompt, translation_prompt,
+    translation_user_message, PROMPT_VERSION,
 };
 pub use providers::{
     lookup, lookup_str, provider_infos, ProviderId, ProviderInfo, ProviderOverride, ProviderSpec,

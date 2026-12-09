@@ -574,19 +574,21 @@ pub async fn define_word(
 /// 流式对话：逐 token 通过 `opensay://token` 事件推给前端，返回完整文本。
 ///
 /// 模型说成中文时会重来一次，这时推 `opensay://chat-reset` 让前端清掉
-/// 已经显示出来的那半句中文。
+/// 已经显示出来的那半句中文。`mode` 缺省按陪练处理；翻译模式不判语言偏离，
+/// 因为那里用户本来就该写母语。
 #[tauri::command]
 pub async fn chat_stream(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     history: Vec<ChatMessage>,
+    mode: Option<String>,
 ) -> Result<String, ErrorPayload> {
     use tauri::Emitter;
 
     let config = state.config.lock().map_err(lock_err)?.clone();
     let full = state
         .service
-        .chat_stream(&config, history, |event| match event {
+        .chat_stream(&config, history, parse_mode(mode), |event| match event {
             StreamEvent::Token(delta) => {
                 // 推送失败不能让整段回复静默丢失：记一条日志，便于排查「模型不回话」。
                 if let Err(e) = app.emit("opensay://token", delta) {
@@ -601,6 +603,23 @@ pub async fn chat_stream(
         })
         .await?;
     Ok(full)
+}
+
+/// 翻译模式：把用户这句母语翻成目标语言，贴在气泡下方。
+///
+/// 与对话分开两条命令：译文要**先于**对方回复出现在界面上，
+/// 又不能混进对话上下文（否则对方会照抄译文）。分开后两件事互不阻塞。
+#[tauri::command]
+pub async fn translate_text(
+    state: State<'_, AppState>,
+    text: String,
+    mode: Option<String>,
+) -> Result<String, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state
+        .service
+        .translate_text(&config, &text, parse_mode(mode))
+        .await?)
 }
 
 /// 中文提示：陪练里那个说中文的角色（小译）给这一轮的中文提示。
@@ -718,6 +737,7 @@ fn parse_filter(filter: Option<String>, confirm: u8) -> Result<SessionFilter, Er
         "low_score" => Ok(SessionFilter::LowScore(confirm)),
         "coach" => Ok(SessionFilter::Mode(SessionMode::Coach)),
         "free" => Ok(SessionFilter::Mode(SessionMode::Free)),
+        "translate" => Ok(SessionFilter::Mode(SessionMode::Translate)),
         "recent" => {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

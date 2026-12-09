@@ -4,11 +4,11 @@
  */
 import { api, ApiError } from '../bridge';
 import { mascotEmpty, mascotImg } from '../mascots';
-import { languageName, t } from '../i18n';
+import { languageName, t, uiLanguageName } from '../i18n';
 import { el, byId, iconLabelButton, scrollBottom } from '../lib/dom';
 import { reportFromScore } from '../lib/verdict';
 import { clock } from '../lib/format';
-import type { Role } from '../lib/types';
+import type { MessageRole } from '../lib/types';
 import { store } from '../state/store';
 import type { ScoreRecord, SessionHistory } from '../types/desktop';
 import { setIcon } from '../icons';
@@ -50,7 +50,7 @@ export interface ErrorAction {
  * 陪练里还多一个说中文的角色（小译）：她的气泡走 `hint`，
  * 单独一张脸、单独一种底色，一眼能看出「这句是中文提示，不是对话」。
  */
-export function addMessage(role: Role, text: string): HTMLElement {
+export function addMessage(role: MessageRole, text: string): HTMLElement {
   const box = byId('messages');
   box.classList.remove('welcome-mode');
   box.querySelector('.welcome')?.remove();
@@ -75,7 +75,6 @@ export function addMessage(role: Role, text: string): HTMLElement {
   const bubble = el('div', 'bubble', text);
   body.append(bubble);
   row.append(body);
-
   if (role === 'user') {
     // 用户这一侧也有一张脸：阿叩——用户本人。
     // 头上只挂**这一轮**的奖牌（见 score.ts），不挂等级：
@@ -131,10 +130,103 @@ export function addMessage(role: Role, text: string): HTMLElement {
   return bubble;
 }
 
+/**
+ * 用户气泡下方的译文块（翻译模式）。
+ *
+ * 结构上它是**用户那条消息的一部分**，不是对方说的话：挂在同一侧的
+ * `msg-body` 里，靠一道左侧细线 + 「译文」标签和原句分开。这样：
+ * - 视觉上「我写的」和「它翻成什么」是同一件事的两面，不会被读成两轮对话；
+ * - 复制/朗读只作用于译文本身，不会把母语原文一起念出来。
+ *
+ * 先放一个占位（`pending`），译文回来再原地替换——用户不用等翻译完才看到自己说了什么。
+ */
+export function translationBlock(): HTMLElement {
+  const block = el('div', 'msg-translation pending');
+  const head = el('div', 'msg-translation-head');
+  head.append(el('span', 'msg-translation-label', t('translate.label')));
+  block.append(head);
+  const text = el('div', 'msg-translation-text typing');
+  fillTyping(text, t('translate.thinking'));
+  block.append(text);
+  return block;
+}
+
+/**
+ * 把译文块插到用户气泡**正下方**。
+ *
+ * 不能简单 append 到 msg-body：气泡后面还挂着评分胶囊，append 会排到
+ * 「72/100 · 需要修改」下面，读起来像译文是评分的一部分。插在气泡之后，
+ * 无论评分卡先来后到，位置都对。
+ */
+export function mountTranslation(body: HTMLElement): HTMLElement {
+  const block = translationBlock();
+  const bubble = body.querySelector('.bubble');
+  if (bubble) bubble.after(block);
+  else body.append(block);
+  return block;
+}
+
+/** 译文回来后原地填充：清掉占位、写入正文、挂上复制与朗读。 */
+export function fillTranslation(block: HTMLElement, translated: string): void {
+  block.classList.remove('pending');
+  const text = block.querySelector<HTMLElement>('.msg-translation-text');
+  if (!text) return;
+  text.classList.remove('typing');
+  text.replaceChildren();
+  text.textContent = translated;
+
+  const actions = el('div', 'msg-translation-actions');
+  const copy = iconLabelButton('act-btn', 'copy', t('action.copy'));
+  copy.title = t('translate.copyTitle');
+  copy.addEventListener('click', () => {
+    void navigator.clipboard?.writeText(translated);
+  });
+  const speak = iconLabelButton('act-btn', 'volume', t('action.speak'));
+  speak.title = t('translate.speakTitle');
+  speak.addEventListener('click', () => {
+    void api
+      .speak(translated)
+      .catch((e: unknown) => system(t('speak.failed', { msg: errorMessage(e) })));
+  });
+  actions.append(copy);
+  if (store.config?.tts?.enabled !== false) actions.append(speak);
+  block.append(actions);
+  scrollBottom();
+}
+
+/** 翻译失败：把占位换成一行可重试的提示，而不是留一个永远转的圈。 */
+export function failTranslation(block: HTMLElement, onRetry: () => void): void {
+  block.classList.remove('pending');
+  block.classList.add('failed');
+  const text = block.querySelector<HTMLElement>('.msg-translation-text');
+  if (text) {
+    text.classList.remove('typing');
+    text.replaceChildren();
+    text.textContent = t('translate.failed');
+  }
+  block.querySelector('.msg-translation-actions')?.remove();
+  const actions = el('div', 'msg-translation-actions');
+  const retry = iconLabelButton('act-btn', 'history', t('translate.retry'));
+  retry.addEventListener('click', () => {
+    block.classList.remove('failed');
+    block.classList.add('pending');
+    block.querySelector('.msg-translation-actions')?.remove();
+    if (text) {
+      text.classList.add('typing');
+      text.replaceChildren();
+      fillTyping(text, t('translate.thinking'));
+    }
+    onRetry();
+  });
+  actions.append(retry);
+  block.append(actions);
+}
+
 /** 气泡上的角色名。 */
-function roleLabel(role: Role): string {
+function roleLabel(role: MessageRole): string {
   if (role === 'coach') return coachLabel();
   if (role === 'hint') return t('family.who.yi');
+  if (role === 'translation') return t('translate.label');
   return t('role.user');
 }
 
@@ -151,27 +243,10 @@ export function showWelcome(): void {
   setToolsOpen(true);
   const wrap = el('div', 'welcome');
 
-  // 自由对话不打分：别摆评分维度，也别让人挑陪练对象——
+  // 自由对话不打分：别摆评分维度，也别让人挑评分口径——
   // 这一段就是聊天，想说什么说什么。
   if (store.mode === 'free') {
-    const art = el('div', 'welcome-art');
-    art.innerHTML = mascotImg('kou-listen', 'welcome-mark');
-    wrap.append(art);
-    wrap.append(el('h2', undefined, t('welcome.freeTitle')));
-    wrap.append(el('p', undefined, t('welcome.freeBody')));
-    const chips = el('div', 'chips');
-    for (const topic of TEMPLATES.slice(0, 3)) {
-      const chip = el('button', 'chip', topic);
-      chip.addEventListener('click', () => {
-        const input = byId<HTMLTextAreaElement>('input');
-        input.value = topic;
-        input.focus();
-        updateSendState();
-      });
-      chips.append(chip);
-    }
-    wrap.append(chips);
-    box.append(wrap);
+    box.append(freeWelcome(wrap));
     return;
   }
 
@@ -180,13 +255,30 @@ export function showWelcome(): void {
   // 主视觉是主角阿叩（侧耳倾听）：你就是这个角色，主角得站在门口。
   art.innerHTML = mascotImg('kou-listen', 'welcome-mark');
   wrap.append(art);
-  // 标题只留文字：品牌由上方那阿叩承担，再压一枚小印记只会糊成噪点。
+
+  // 翻译模式换一套开场说明：这一屏唯一要讲清楚的是「你写母语，对方说目标语言」，
+  // 沿用陪练那句「用英语作答」会直接把不会写的人挡在门外。
   const title = el('h2');
-  title.append(document.createTextNode(t('welcome.title')));
-  wrap.append(title);
-  wrap.append(
-    el('p', undefined, t('welcome.body', { lang: languageName(store.config?.app?.language) })),
-  );
+  if (store.mode === 'translate') {
+    title.append(document.createTextNode(t('welcome.translateTitle')));
+    wrap.append(title);
+    wrap.append(
+      el(
+        'p',
+        undefined,
+        t('welcome.translateBody', {
+          native: uiLanguageName(store.config?.app?.ui_language),
+          target: languageName(store.config?.app?.language),
+        }),
+      ),
+    );
+  } else {
+    title.append(document.createTextNode(t('welcome.title')));
+    wrap.append(title);
+    wrap.append(
+      el('p', undefined, t('welcome.body', { lang: languageName(store.config?.app?.language) })),
+    );
+  }
 
   // 选人：换一个人，语气和话题都跟着换。
   // 关系说明跟着标签走，并带上当前角色名——它描述的是选中的那一张卡，
@@ -206,21 +298,45 @@ export function showWelcome(): void {
   // 同一份清单摆两处只是重复，还把下面的话题按钮挤到屏幕外。
 
   // 话题来自当前角色：跟谁练，就聊谁的场景。
+  wrap.append(topicChips(role));
+  box.append(wrap);
+}
+
+/** 自由对话的欢迎页：不选角色、不摆话题模板库，给几句随手能聊的开场。 */
+function freeWelcome(wrap: HTMLElement): HTMLElement {
+  const art = el('div', 'welcome-art');
+  art.innerHTML = mascotImg('kou-listen', 'welcome-mark');
+  wrap.append(art);
+  wrap.append(el('h2', undefined, t('welcome.freeTitle')));
+  wrap.append(el('p', undefined, t('welcome.freeBody')));
+  const chips = el('div', 'chips');
+  for (const topic of TEMPLATES.slice(0, 3)) {
+    chips.append(topicChip(topic));
+  }
+  wrap.append(chips);
+  return wrap;
+}
+
+/** 一个可点的话题按钮：点一下填进输入框，用户还能改。 */
+function topicChip(topic: string): HTMLElement {
+  const chip = el('button', 'chip', topic);
+  chip.type = 'button';
+  chip.addEventListener('click', () => {
+    const input = byId<HTMLTextAreaElement>('input');
+    input.value = topic;
+    input.focus();
+    updateSendState();
+  });
+  return chip;
+}
+
+/** 角色自带的话题（后端下发），取不到时退回兜底模板。 */
+function topicChips(role: ReturnType<typeof currentRole>): HTMLElement {
   const topics = roleTopics(role);
   const list = topics.length > 0 ? topics : TEMPLATES;
   const chips = el('div', 'chips');
-  for (const topic of list.slice(0, 3)) {
-    const chip = el('button', 'chip', topic);
-    chip.addEventListener('click', () => {
-      const input = byId<HTMLTextAreaElement>('input');
-      input.value = topic;
-      input.focus();
-      updateSendState();
-    });
-    chips.append(chip);
-  }
-  wrap.append(chips);
-  box.append(wrap);
+  for (const topic of list.slice(0, 3)) chips.append(topicChip(topic));
+  return chips;
 }
 
 export interface SystemAction {
@@ -391,11 +507,25 @@ export function renderRestoredHistory(history: SessionHistory): void {
     );
   };
   const used = new Map<string, number>();
+  // 译文要挂回它翻译的那条用户消息：同轮里最近的一条用户气泡。
+  const lastUserRow = new Map<string, HTMLElement | null>();
   const messages = [...history.messages].sort((a, b) => a.created_at - b.created_at);
   for (const msg of messages) {
     if (msg.role === 'hint') {
       // 中文提示是陪练里的第二个角色，回看时也要还原成她自己的气泡。
       addMessage('hint', msg.content);
+      continue;
+    }
+    if (msg.role === 'translation') {
+      // 译文本就是用户那条消息的一部分：还原成气泡下方的译文块，不单独成行。
+      const row = lastUserRow.get(msg.turn_id);
+      const body = row?.querySelector<HTMLElement>('.msg-body');
+      if (body) {
+        // 每次都是「插到气泡正下方」：一轮里可能有多条用户消息，
+        // 全都要各带自己的译文，不能聚成一块。
+        const block = mountTranslation(body);
+        fillTranslation(block, msg.content);
+      }
       continue;
     }
     if (msg.role !== 'user') {
@@ -404,6 +534,7 @@ export function renderRestoredHistory(history: SessionHistory): void {
     }
     const bubble = addMessage('user', msg.content);
     const row = bubble.closest<HTMLElement>('.msg');
+    lastUserRow.set(msg.turn_id, row);
     const list = scoresByTurn.get(msg.turn_id) ?? [];
     const index = used.get(msg.turn_id) ?? 0;
     const score = list[index];

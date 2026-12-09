@@ -82,11 +82,12 @@ function field(
   control: string,
   subKey?: string,
   subFallback?: string,
+  stacked = false,
 ): string {
   const sub = subKey
     ? `<span class="field-sub" data-i18n="${subKey}">${subFallback ?? ''}</span>`
     : '';
-  return `<div class="field-row">
+  return `<div class="field-row${stacked ? ' field-row--stacked' : ''}">
       <div class="field-label">
         <span class="field-title" data-i18n="${titleKey}">${titleFallback}</span>
         ${sub}
@@ -352,12 +353,12 @@ ${TARGET_LANGUAGES.map(([code, endonym]) => `                     <option value=
                 <div class="field-row">
                   <div class="field-label">
                     <span class="field-title" data-i18n="settings.ttsEnabled">启用朗读</span>
+                    <span class="field-sub" data-i18n="settings.ttsEnabledText">在回复下方显示朗读按钮</span>
                   </div>
                   <div class="field-control">
                     <label class="switch">
                       <input type="checkbox" id="f-tts-enabled" />
                       <span class="switch-track"><span class="switch-thumb"></span></span>
-                      <span class="switch-text" data-i18n="settings.ttsEnabledText">在回复下方显示朗读按钮</span>
                     </label>
                   </div>
                 </div>
@@ -385,12 +386,12 @@ ${TARGET_LANGUAGES.map(([code, endonym]) => `                     <option value=
                 <div class="field-row">
                   <div class="field-label">
                     <span class="field-title" data-i18n="settings.asrEnabled">启用语音输入</span>
+                    <span class="field-sub" data-i18n="settings.asrEnabledText">在输入框旁显示麦克风按钮</span>
                   </div>
                   <div class="field-control">
                     <label class="switch">
                       <input type="checkbox" id="f-asr-enabled" />
                       <span class="switch-track"><span class="switch-thumb"></span></span>
-                      <span class="switch-text" data-i18n="settings.asrEnabledText">在输入框旁显示麦克风按钮</span>
                     </label>
                   </div>
                 </div>
@@ -442,6 +443,9 @@ ${TARGET_LANGUAGES.map(([code, endonym]) => `                     <option value=
                     { value: 'light', label: '浅色', i18n: 'theme.light' },
                     { value: 'dark', label: '深色', i18n: 'theme.dark' },
                   ]),
+                  undefined,
+                  undefined,
+                  true,
                 )}
                 ${field(
                   'settings.uiLang',
@@ -453,6 +457,9 @@ ${TARGET_LANGUAGES.map(([code, endonym]) => `                     <option value=
                     { value: 'de', label: 'Deutsch' },
                     { value: 'es', label: 'Español' },
                   ]),
+                  undefined,
+                  undefined,
+                  true,
                 )}
               </div>
             </div>
@@ -528,6 +535,7 @@ ${TARGET_LANGUAGES.map(([code, endonym]) => `                     <option value=
                 </div>
               </div>
             </div>
+          </section>
           <!-- 数据 -->
           <section class="settings-section hidden" data-section="data">
             <div class="page-head">
@@ -873,6 +881,7 @@ export async function saveSettings(): Promise<void> {
     // 换语言会换掉预设评分维度，表单里的维度列表要跟着重画。
     renderRubric();
     system(t('settings.saved'));
+    window.dispatchEvent(new Event('opensay:settings-saved'));
   } catch (e) {
     showSummary(errorMessage(e));
   }

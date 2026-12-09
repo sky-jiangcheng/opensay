@@ -11,7 +11,7 @@ import { el, byId } from '../lib/dom';
 import { dimensionLabel, providerLabel, stateLabel } from '../lib/labels';
 import { clampSideWidth, parseSideWidth, SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN } from '../lib/sidebar';
 import { thresholds, store } from '../state/store';
-import { t, languageName } from '../i18n';
+import { t, languageName, uiLanguageName } from '../i18n';
 import { icon, setIcon } from '../icons';
 import { mascotImg } from '../mascots';
 import type { Mode, PracticeTab, Theme, View } from '../lib/types';
@@ -243,6 +243,7 @@ export function mountShell(): void {
               <option value="pinned" data-i18n="session.filterPinned">置顶</option>
               <option value="low_score" data-i18n="session.filterLow">有低分</option>
               <option value="recent" data-i18n="session.filterRecent">最近7天</option>
+              <option value="translate" data-i18n="session.filterTranslate">翻译会话</option>
             </select>
           </div>
         </div>
@@ -298,12 +299,18 @@ export function mountShell(): void {
             <div class="composer-wrap" id="composer-wrap">
               <div class="goal-bar" id="goal-bar"></div>
               <div class="composer">
+                <!-- 模式是这一屏的「我在干什么」，独占一行放在文本框上方：
+                     跟工具行挤在一起时，多语言下会折行并压住工具按钮。 -->
+                <div class="composer-head">
+                  <div class="mode-switch" id="mode-switch" role="radiogroup" data-i18n-aria-label="mode.label">
+                    <button id="mode-coach" class="active" type="button" role="radio" aria-checked="true" data-i18n="mode.coach" data-i18n-title="mode.coachTip">陪练</button>
+                    <button id="mode-free" type="button" role="radio" aria-checked="false" data-i18n="mode.free" data-i18n-title="mode.freeTip">自由对话</button>
+                    <button id="mode-translate" type="button" role="radio" aria-checked="false" data-i18n="mode.translate" data-i18n-title="mode.translateTip">翻译</button>
+                  </div>
+                  <span class="mode-hint" id="mode-hint"></span>
+                </div>
                 <textarea id="input" rows="1" data-i18n-placeholder="input.topicPlaceholder"></textarea>
                 <div class="composer-tools">
-                  <div class="mode-switch">
-                    <button id="mode-coach" class="active" data-i18n="mode.coach">陪练</button>
-                    <button id="mode-free" data-i18n="mode.free">自由对话</button>
-                  </div>
                   <button class="tool-btn tools-toggle" id="btn-tools" data-i18n-title="tools.label" data-i18n-aria-label="tools.label" aria-expanded="false">${icon('more')}</button>
                   <div class="composer-extra" id="composer-extra">
                     <button class="tool-btn" id="btn-templates">${icon('template')}<span data-i18n="tools.templates">模板</span></button>
@@ -416,17 +423,42 @@ export function refreshRoleSwitch(): void {
 /**
  * 切换输入区模式并同步界面状态。
  *
- * 陪练与自由对话是**两段独立的对话**：模式一旦不同，当前会话就不再适用，
+ * 三种模式是**三段独立的对话**：模式一旦不同，当前会话就不再适用，
  * 调用方要负责换成另一段会话（见 app.ts 的 switchMode）。
  */
 export function applyMode(next: Mode): void {
   store.mode = next;
-  byId('mode-coach').classList.toggle('active', next === 'coach');
-  byId('mode-free').classList.toggle('active', next === 'free');
-  byId('mode-coach').setAttribute('aria-pressed', String(next === 'coach'));
-  byId('mode-free').setAttribute('aria-pressed', String(next === 'free'));
+  for (const mode of MODES) {
+    const btn = byId(`mode-${mode}`);
+    const on = mode === next;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-checked', String(on));
+  }
+  renderModeHint();
   renderGoal();
   renderHeader();
+}
+
+/** 三种模式的固定顺序；界面上按这个顺序摆，切换时也按它遍历。 */
+export const MODES: Mode[] = ['coach', 'free', 'translate'];
+
+/**
+ * 输入区模式下方的一句说明。
+ *
+ * 模式之间的差别不是「按钮亮哪个」就能看懂的：翻译模式要用户写母语、
+ * 陪练要用户写目标语言，写错语言就会一头雾水。所以当前模式始终带一行
+ * 说明，随模式与目标语言一起变。
+ */
+export function renderModeHint(): void {
+  const hint = byId('mode-hint');
+  if (!hint) return;
+  const key =
+    store.mode === 'translate'
+      ? 'mode.translateTip'
+      : store.mode === 'free'
+        ? 'mode.freeTip'
+        : 'mode.coachTip';
+  hint.textContent = t(key);
 }
 
 /**
@@ -454,6 +486,13 @@ export function renderHeader(): void {
     if (store.mode === 'free') {
       // 自由对话不打分：轮次、题目、达标线对它没有意义。
       parts.push(t('mode.free'));
+    } else if (store.mode === 'translate') {
+      // 翻译模式也不打分，但它多一层「谁说什么语言」的信息，比模式名有用。
+      parts.push(
+        t('goal.translateNote', {
+          target: languageName(store.config?.app?.language),
+        }),
+      );
     } else {
       // 达标线不在这里重复：输入区上方的目标栏已经写着「≥ N 分通过」，
       // 同一件事隔半屏摆两遍只会让人以为是两套标准。
@@ -478,13 +517,28 @@ export function renderHeader(): void {
   pill.classList.toggle('good', !store.busy && store.snapshot?.state === 'turn_complete');
 
   const input = byId<HTMLTextAreaElement>('input');
-  input.placeholder = store.session
-    ? t('placeholder.answer')
-    : store.mode === 'free'
-      ? t('placeholder.freeChat')
-      : t('placeholder.topic');
+  input.placeholder = inputPlaceholder();
   input.disabled = store.busy;
+  renderModeHint();
   updateSendState();
+}
+
+/**
+ * 输入框的占位文案。
+ *
+ * 翻译模式必须说清楚「用哪种语言写」：它是唯一一个要用户写母语的模式，
+ * 占位文案写成「用英语写出你的回答」会把人直接劝退。
+ */
+function inputPlaceholder(): string {
+  if (store.mode === 'translate') {
+    return t('placeholder.translate', {
+      native: uiLanguageName(store.config?.app?.ui_language),
+      target: languageName(store.config?.app?.language),
+    });
+  }
+  if (store.session) return t('placeholder.answer');
+  if (store.mode === 'free') return t('placeholder.freeChat');
+  return t('placeholder.topic');
 }
 
 /**
@@ -571,6 +625,20 @@ export function renderGoal(): void {
     bar.append(el('span', undefined, t('mode.free')));
     bar.append(el('span', 'sep', '·'));
     bar.append(el('span', undefined, t('goal.freeNote')));
+    return;
+  }
+
+  // 翻译模式同样不打分，而且它有一句更该被看见的说明：谁说什么语言。
+  if (store.mode === 'translate') {
+    bar.append(el('span', undefined, t('mode.translate')));
+    bar.append(el('span', 'sep', '·'));
+    bar.append(
+      el(
+        'span',
+        undefined,
+        t('goal.translateNote', { target: languageName(store.config?.app?.language) }),
+      ),
+    );
     return;
   }
 

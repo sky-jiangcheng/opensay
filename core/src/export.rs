@@ -139,6 +139,9 @@ fn role_label(role: &str) -> &str {
         "assistant" => "老师",
         // 中文提示助手小译：陪练里额外出现的那个说中文的角色。
         crate::roles::HINT_ROLE => "小译",
+        // 翻译模式下贴在用户气泡下的译文：它是「你那句话」的另一种语言版本，
+        // 不是对方说的话，导出时必须分开标注。
+        "translation" => "你的译文",
         other => other,
     }
 }
@@ -299,6 +302,23 @@ mod tests {
         assert_eq!(value["turns"][0]["ordinal"], 1);
         assert_eq!(value["messages"].as_array().unwrap().len(), 2);
         assert_eq!(value["scores"][0]["total"], 60);
+    }
+
+    #[test]
+    fn translation_lines_are_labelled_separately() {
+        // 翻译模式下一条用户消息后面跟着它的译文：导出时要能看出
+        // 「这句是我说的」和「这是我的译文」，而不是两轮对话。
+        let mut h = history();
+        h.messages.push(MessageRecord {
+            id: "msg_3".to_string(),
+            turn_id: "trn_1".to_string(),
+            role: "translation".to_string(),
+            content: "My hometown is a small city.".to_string(),
+            created_at: 1_735_732_804_000,
+        });
+        let md = session_markdown(&session(), &h);
+        assert!(md.contains("**你的译文**：My hometown is a small city."));
+        assert!(md.contains("**你**：My hometown is a small city."));
     }
 
     #[test]

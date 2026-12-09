@@ -94,6 +94,7 @@ pub fn run() {
             commands::assess_level,
             commands::define_word,
             commands::chat_stream,
+            commands::translate_text,
             commands::chat_opening,
             commands::coach_hint,
             commands::coach_feedback_message,

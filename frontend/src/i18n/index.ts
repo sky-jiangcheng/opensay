@@ -100,6 +100,19 @@ export function languageName(code?: string | null): string {
   return dict[`language.${key}`] ?? dict[`language.${key.split('-')[0]}`] ?? key;
 }
 
+/**
+ * 界面语言（母语）在界面上的名字。
+ *
+ * 翻译模式要说「用中文写」，这里把 `app.ui_language` 翻成当前界面语言的词。
+ * 与 [`languageName`] 分开：一个是「要学的语言」，一个是「你读得最顺的语言」，
+ * 两者在翻译模式下同时出现，用同一个函数取会混。
+ */
+export function uiLanguageName(code?: string | null): string {
+  const key = String(code ?? 'zh-CN');
+  const dict = DICTS[current] ?? enAll;
+  return dict[`uilang.${key}`] ?? dict[`uilang.${key.split('-')[0]}`] ?? key;
+}
+
 /** 把带 `data-i18n*` 属性的静态节点填充为当前语言。 */
 export function applyI18n(root: ParentNode = document): void {
   root.querySelectorAll<HTMLElement>('[data-i18n]').forEach((node) => {

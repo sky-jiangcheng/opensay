@@ -20,6 +20,7 @@ import {
   bindSideResize,
   loadSideWidth,
   loadTheme,
+  MODES,
   mountShell,
   refreshRoleSwitch,
   renderGoal,
@@ -163,6 +164,9 @@ export function switchLang(lang: Lang): void {
  */
 async function warnIfModelUnreachable(): Promise<void> {
   if (!desktopReady) return;
+  const banner = byId('startup-banner');
+  banner.querySelector('[data-model-warning]')?.remove();
+
   const cfg = store.config;
   if (!cfg) return;
   const baseUrl = cfg.model.base_url || providerBaseUrl(cfg.model.provider ?? 'custom');
@@ -173,9 +177,12 @@ async function warnIfModelUnreachable(): Promise<void> {
   } catch {
     return; // 探测本身失败不代表模型不可用，安静放过。
   }
-  if (reachable) return;
-  const banner = byId('startup-banner');
+  if (reachable) {
+    banner.classList.toggle('hidden', banner.childElementCount === 0);
+    return;
+  }
   const row = el('div', 'startup-warning');
+  row.dataset.modelWarning = '1';
   row.append(
     el('span', undefined, t('model.unreachable', { url: baseUrl })),
   );
@@ -190,6 +197,8 @@ async function warnIfModelUnreachable(): Promise<void> {
 // --- 事件绑定 ---------------------------------------------------------------
 
 function bindShellEvents(): void {
+  // 保存设置后端点可能变化：重新探测并替换旧横幅，避免拿旧 URL 误导用户。
+  window.addEventListener('opensay:settings-saved', () => void warnIfModelUnreachable());
   byId('btn-collapse').addEventListener('click', () => setCollapsed(!store.collapsed));
   byId('btn-dict').addEventListener('click', () => toggleDictionary());
   // 顶栏模型芯片是运行状态的一部分：点一下直达设置的「模型连接」，不用自己找路。
@@ -237,7 +246,7 @@ function bindSessionEvents(): void {
   filterSelect.addEventListener('change', () => {
     const value = filterSelect.value;
     store.sessionFilter =
-      value === 'pinned' || value === 'low_score' || value === 'recent'
+      value === 'pinned' || value === 'low_score' || value === 'recent' || value === 'translate'
         ? value
         : 'all';
     store.sessionLimit = 50;
@@ -277,8 +286,9 @@ function bindViewEvents(): void {
   // 练习视图内的子分段：对话 / 轨迹。
   byId('tab-chat').addEventListener('click', () => applyPracticeTab('chat'));
   byId('tab-timeline').addEventListener('click', () => applyPracticeTab('timeline'));
-  byId('mode-coach').addEventListener('click', () => void switchMode('coach'));
-  byId('mode-free').addEventListener('click', () => void switchMode('free'));
+  for (const mode of MODES) {
+    byId(`mode-${mode}`).addEventListener('click', () => void switchMode(mode));
+  }
 }
 
 function bindKeyboardEvents(): void {
@@ -366,8 +376,7 @@ async function boot(): Promise<void> {
   store.autoSpeak = localStorage.getItem('opensay.autoSpeak') === '1';
   byId('btn-speak').classList.toggle('on', store.autoSpeak);
   byId('btn-speak').setAttribute('aria-pressed', String(store.autoSpeak));
-  byId('mode-coach').setAttribute('aria-pressed', 'true');
-  byId('mode-free').setAttribute('aria-pressed', 'false');
+  applyMode('coach');
 
   bindEvents();
   // 设置页切换界面语言时由设置模块派发事件，这里统一处理重绘。

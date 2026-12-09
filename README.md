@@ -50,7 +50,7 @@ Most speaking tools stop at input. What learners actually lack is a loop that **
 
 | Entry point | Best for | What you get |
 | :--- | :--- | :--- |
-| **Desktop app** | Daily practice | Conversation / trail / insights views, per-language rubric scorecard, session list with scores, search and pinning, mistakes / progress / assessment, free chat, TTS, voice input, read-only LAN sync. |
+| **Desktop app** | Daily practice | Conversation / trail / insights views, per-language rubric scorecard, session list with scores, search and pinning, mistakes / progress / assessment, free chat, translate mode, TTS, voice input, read-only LAN sync. |
 | **CLI** | Keyboard-first and remote environments | Full-screen TUI and a lightweight line mode, with `/sessions` `/restore` `/review` `/trail` `/chat` and more, sharing config with the desktop app. |
 | **Eval CLI** | Model selection and regression | Gold-set replay, mean / variance reports, expected-verdict checks, and CI exit codes. |
 
@@ -80,6 +80,20 @@ opensay --topic "Describe your weekend"
 opensay --no-tui                      # lightweight line mode (auto-used in pipes / CI)
 ./scripts/install-cli.sh --uninstall  # uninstall
 ```
+
+TTY sessions use a full-screen TUI (interaction modeled after opencode):
+
+| Key | Action |
+| :--- | :--- |
+| `Enter` | Submit the answer / run the selected command |
+| `↑` `↓` / `PgUp` `PgDn` | Scroll the transcript; move selection in the command panel |
+| `/` + `Tab` | Command panel: fuzzy search commands, complete session ids (`/restore`, `/pin`, …) |
+| `F1` / `?` | Open the keybinding/command help overlay (`?` only when input is empty), `Esc` to close |
+| `Ctrl+C` | Interrupt the in-flight request while busy, exit while idle |
+| `Ctrl+P` / `Ctrl+N` | Previous / next input from history |
+| `Esc` | Exit |
+
+`--no-tui` line mode is for pipes and CI and exposes the same `/` commands.
 
 ### Option C: build from source
 
@@ -141,6 +155,7 @@ Preset dimensions and weights: [RUBRIC-PRESETS.zh-CN.md](RUBRIC-PRESETS.zh-CN.md
 | **Session management** | Search, filter, sort, pin, rename, delete, export to Markdown / JSON. | ✅ |
 | **Insights** | Mistakes (turns that had a low attempt, jump back into the original session), long-term progress (14-day trend and dimension averages), level assessment (recommended partner and topics apply in one click). | ✅ |
 | **Free chat** | Chat only, no scoring, no state transitions. Good for warm-ups. | ✅ |
+| **Translate mode** | Write in your native language (the UI language); the target-language version appears under your bubble and the other side replies in the target language. No scoring, and no need to write the target language first. | ✅ |
 | **Text-to-speech** | `browser` works with zero setup; `openai` / `azure` use `/audio/speech` and pick a per-language voice from `tts.voices`. | ✅ (`edge` pending) |
 | **Speech-to-text** | `browser` recognizes inside the WebView using the target locale (`ja-JP`, `de-DE`…); `http` records audio and calls `/audio/transcriptions`, then fills the input box. | ✅ |
 | **LAN sync** | Manual read-only server with a 6-digit pairing code, private addresses only, secrets stripped. | ✅ |
