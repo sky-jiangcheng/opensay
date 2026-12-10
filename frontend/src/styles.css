@@ -90,14 +90,14 @@ button {
 
 /* ---------- 标题栏（刘海）---------- */
 
-/* 折叠开关贴着侧栏右边界（分隔线正右侧），不跟交通灯挤在一角。
-   位置跟着 --side-w 走，用户拖宽/拖窄侧栏时按钮同步移动。 */
+/* 标题栏原本只为拖拽留白，现在空出来的正中间放当前会话主题：
+   这是整扇窗唯一的标题位置，Win / Mac 都按窗口居中看。 */
 .titlebar {
   flex: 0 0 38px;
   height: 38px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   padding: 0 10px;
   background: var(--bg-side);
   border-bottom: 1px solid var(--line);
@@ -105,11 +105,25 @@ button {
   position: relative;
 }
 
+.title-topic {
+  margin: 0;
+  max-width: min(56vw, 620px);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+/* 折叠开关落在主体层、贴着侧栏分隔线的右上端：
+   既跟着 --side-w 走，又不占标题栏的居中标题位。 */
 .tb-btn {
   position: absolute;
+  z-index: 2; /* 主体里的 .main 在 DOM 后面，不抬一层会被它的顶栏挡住点击。 */
   left: calc(var(--side-w, 272px) + 8px);
-  top: 50%;
-  transform: translateY(-50%);
+  top: 12px;
   width: 28px;
   height: 28px;
   display: grid;
@@ -539,9 +553,8 @@ button {
   position: relative;
 }
 
-/* 练习视图顶部：话题上下文 + 会话内子分段。
-   话题标题从全局顶栏挪到这里——它只对这一段会话有意义，
-   切到洞察 / 设置时不该还占着一行。 */
+/* 练习视图顶部：当前轮次上下文 + 会话内子分段。
+   话题标题已上移到窗口标题栏居中显示，这里不再重复一遍。 */
 .practice-head {
   flex: none;
   display: flex;
@@ -974,15 +987,6 @@ button {
 
 .top-title {
   min-width: 0;
-}
-
-.top-title h1 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 650;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .top-sub {
@@ -2707,15 +2711,20 @@ textarea:focus-visible {
 /* ---------- 侧栏折叠 ---------- */
 
 /* 折叠 = 整个侧栏藏起来。
-   之前留了一条 72px 的图标窄条，既点不准，又和标题栏那颗按钮重复；
-   现在收起后主区独占整窗，想回来点标题栏那颗按钮。 */
+   之前留了一条 72px 的图标窄条，既点不准，又和分隔线那颗按钮重复；
+   现在收起后主区独占整窗，想回来点主体左上角的按钮。 */
 .shell.collapsed .sidebar {
   display: none;
 }
 
-/* 侧栏没了就没有分隔线可贴：Mac 让开交通灯，Win 贴左边缘。 */
+/* 侧栏没了就没有分隔线可贴，按钮回到主体左上角；交通灯在标题栏，不再冲突。 */
 .shell.collapsed .tb-btn {
-  left: var(--collapse-left, 12px);
+  left: 12px;
+}
+
+/* 顶栏的内容和这颗按钮同处左上角，收起时给它让出 10px 间距。 */
+.shell.collapsed .topbar {
+  padding-left: 50px;
 }
 
 /* ---------- 开口家族：角色 / 头像 / 等级奖牌 ---------- */
