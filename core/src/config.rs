@@ -26,24 +26,73 @@ pub const MASTER_ENV: &str = "OPENSAY_MASTER_KEY";
 /// 维度权重求和允许的误差。
 pub const WEIGHT_TOLERANCE: f32 = 0.01;
 
-/// 展开路径开头的 `~`；非 `~/` 路径原样返回。
-pub fn expand_tilde(path: &str) -> String {
-    match path.strip_prefix("~/") {
-        Some(rest) if !rest.is_empty() => std::env::var("HOME")
-            .map(|home| format!("{home}/{rest}"))
-            .unwrap_or_else(|_| path.to_string()),
-        _ => path.to_string(),
+/// 用户主目录：Windows 桌面进程只有 USERPROFILE，没有 HOME。
+fn home_dir() -> Option<String> {
+    let nonempty = |v: String| (!v.trim().is_empty()).then_some(v);
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var("USERPROFILE")
+            .ok()
+            .and_then(nonempty)
+            .or_else(|| std::env::var("HOME").ok().and_then(nonempty))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var("HOME").ok().and_then(nonempty)
     }
 }
 
-/// 默认配置路径：XDG_CONFIG_HOME/opensay/config.json，回退 HOME/.config。
+/// 展开 `~/`：路径拼接交给 PathBuf，Windows 上不会混出反斜杠和斜杠。
+pub fn expand_tilde(path: &str) -> String {
+    expand_tilde_with_home(path, home_dir().as_deref())
+}
+
+fn expand_tilde_with_home(path: &str, home: Option<&str>) -> String {
+    let Some(rest) = path.strip_prefix("~/").filter(|r| !r.is_empty()) else {
+        return path.to_string();
+    };
+    match home.filter(|h| !h.is_empty()) {
+        Some(home) => PathBuf::from(home)
+            .join(rest)
+            .to_string_lossy()
+            .into_owned(),
+        None => path.to_string(),
+    }
+}
+
+/// Windows 配置目录：APPDATA\opensay，缺 APPDATA 时用 USERPROFILE 推回同一位置。
+/// 非 Windows 只由单测调用，否则 clippy -D warnings 会报 dead_code。
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_config_dir(appdata: Option<String>, profile: Option<String>) -> Option<PathBuf> {
+    let nonempty = |v: String| (!v.trim().is_empty()).then_some(PathBuf::from(v));
+    appdata
+        .and_then(nonempty)
+        .map(|p| p.join("opensay"))
+        .or_else(|| {
+            profile
+                .and_then(nonempty)
+                .map(|p| p.join("AppData").join("Roaming").join("opensay"))
+        })
+}
+
+/// 默认配置路径：显式 XDG_CONFIG_HOME 仍优先；Windows 默认落在 APPDATA\opensay，
+/// 其余平台沿用 XDG_CONFIG_HOME / HOME/.config，不再依赖 Windows 上缺失的 HOME。
 pub fn config_path() -> PathBuf {
-    let base = std::env::var("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config")
-        });
-    base.join("opensay").join("config.json")
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.trim().is_empty() {
+            return PathBuf::from(xdg).join("opensay").join("config.json");
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(dir) = windows_config_dir(std::env::var("APPDATA").ok(), home_dir()) {
+            return dir.join("config.json");
+        }
+    }
+    PathBuf::from(home_dir().unwrap_or_default())
+        .join(".config")
+        .join("opensay")
+        .join("config.json")
 }
 
 pub fn master_key_path() -> PathBuf {
@@ -1248,6 +1297,61 @@ fn major_version(v: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn expand_tilde_uses_provided_home() {
+        let got = expand_tilde_with_home(
+            "~/Library/Application Support/opensay/coach.db",
+            Some("/home/u"),
+        );
+        assert_eq!(
+            got,
+            PathBuf::from("/home/u/Library/Application Support/opensay/coach.db").to_string_lossy()
+        );
+    }
+
+    #[test]
+    fn expand_tilde_leaves_unexpandable_paths_alone() {
+        assert_eq!(expand_tilde_with_home("~/a", None), "~/a");
+        assert_eq!(expand_tilde_with_home("~", Some("/home/u")), "~");
+        assert_eq!(expand_tilde_with_home("/abs/a", Some("/home/u")), "/abs/a");
+    }
+
+    #[test]
+    fn windows_config_dir_prefers_appdata_then_userprofile() {
+        let appdata = r"C:\Users\u\AppData\Roaming";
+        let profile = r"C:\Users\u";
+        let got = windows_config_dir(Some(appdata.into()), Some(profile.into())).unwrap();
+        assert_eq!(got, PathBuf::from(appdata).join("opensay"));
+        let got = windows_config_dir(None, Some(profile.into())).unwrap();
+        assert_eq!(
+            got,
+            PathBuf::from(profile)
+                .join("AppData")
+                .join("Roaming")
+                .join("opensay")
+        );
+        assert!(windows_config_dir(None, None).is_none());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn config_path_honors_xdg_override() {
+        static ENV_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = std::env::var_os("XDG_CONFIG_HOME");
+        std::env::set_var("XDG_CONFIG_HOME", "/tmp/opensay-xdg-probe");
+        let got = config_path();
+        match previous {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+        assert_eq!(
+            got,
+            PathBuf::from("/tmp/opensay-xdg-probe/opensay/config.json")
+        );
+    }
 
     fn sample() -> Config {
         Config::default()
