@@ -676,6 +676,21 @@ pub async fn boost_chat(
         .await?)
 }
 
+/// Polish one article paragraph into idiomatic English.
+#[tauri::command]
+pub async fn polish_paragraph(
+    state: State<'_, AppState>,
+    topic: String,
+    draft: String,
+    previous: Option<Vec<String>>,
+) -> Result<String, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state
+        .service
+        .polish_paragraph(&config, &topic, &draft, previous.unwrap_or_default())
+        .await?)
+}
+
 /// 中文提示：陪练里那个说中文的角色（小译）给这一轮的中文提示。
 #[tauri::command]
 pub async fn coach_hint(
@@ -792,6 +807,7 @@ fn parse_filter(filter: Option<String>, confirm: u8) -> Result<SessionFilter, Er
         "coach" => Ok(SessionFilter::Mode(SessionMode::Coach)),
         "boost" | "free" => Ok(SessionFilter::Mode(SessionMode::Boost)),
         "translate" => Ok(SessionFilter::Mode(SessionMode::Translate)),
+        "writing" => Ok(SessionFilter::Mode(SessionMode::Writing)),
         "recent" => {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -435,6 +435,33 @@ pub fn boost_paired_user_message(text: &str) -> String {
     format!("学习者说：{text}")
 }
 
+/// System prompt for turning a mixed-language draft into one English paragraph.
+pub fn writing_polish_system_prompt() -> String {
+    "You are a careful English writing editor. Rewrite the draft as ONE idiomatic English paragraph. \
+     The draft may mix Chinese and English; render the whole paragraph in natural, native-like English. \
+     Keep the meaning and details, fix grammar and word choice, and smooth the flow. \
+     Match the tense, voice and tone of the previous paragraphs. \
+     Return only the paragraph: no explanation, no title, no bullets, no Markdown, no Chinese characters."
+        .to_string()
+}
+
+/// User message carrying the article topic, accepted paragraphs and the new draft.
+pub fn writing_polish_user_message(topic: &str, previous: &[String], draft: &str) -> String {
+    let context = if previous.is_empty() {
+        "(none)".to_string()
+    } else {
+        previous
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("{}. {}", i + 1, p))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    format!(
+        "Article topic: {topic}\n\nPrevious paragraphs:\n{context}\n\nDraft paragraph:\n{draft}"
+    )
+}
+
 /// 翻译模式的「一次调用」system prompt。
 ///
 /// 用户用母语说话，模型**一次**返回两样东西：
@@ -1075,5 +1102,23 @@ mod tests {
         assert!(prompt.contains("55/100"));
         assert!(prompt.contains("注意时态"));
         assert!(prompt.contains("Tell me more"));
+    }
+
+    #[test]
+    fn writing_prompt_labels_topic_context_and_draft() {
+        let message = writing_polish_user_message(
+            "My hometown",
+            &[
+                "I grew up near a river.".to_string(),
+                "It was quiet.".to_string(),
+            ],
+            "那里很安静, and we walked there every day",
+        );
+        assert!(message.contains("Article topic: My hometown"));
+        assert!(message.contains("1. I grew up near a river."));
+        assert!(message.contains("2. It was quiet."));
+        assert!(message.contains("Draft paragraph:"));
+        assert!(message.contains("那里很安静"));
+        assert!(writing_polish_system_prompt().contains("ONE idiomatic English paragraph"));
     }
 }

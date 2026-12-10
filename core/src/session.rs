@@ -56,6 +56,8 @@ pub enum SessionMode {
     /// 翻译模式：用户用母语说话，系统在气泡下给出目标语言译文，
     /// 对方角色直接用目标语言接着聊。不打分、不改写。
     Translate,
+    /// Writing mode: one session is one article, each accepted paragraph is a message pair.
+    Writing,
 }
 
 impl SessionMode {
@@ -64,6 +66,7 @@ impl SessionMode {
             SessionMode::Coach => "coach",
             SessionMode::Boost => "boost",
             SessionMode::Translate => "translate",
+            SessionMode::Writing => "writing",
         }
     }
 
@@ -73,6 +76,7 @@ impl SessionMode {
             // 旧数据里存的是「free」；保留别名，老会话恢复时不会掉回陪练。
             "boost" | "free" => Some(SessionMode::Boost),
             "translate" => Some(SessionMode::Translate),
+            "writing" => Some(SessionMode::Writing),
             _ => None,
         }
     }
@@ -415,21 +419,24 @@ mod tests {
             SessionMode::Coach,
             SessionMode::Boost,
             SessionMode::Translate,
+            SessionMode::Writing,
         ] {
             assert_eq!(SessionMode::parse(mode.as_str()), Some(mode));
         }
     }
 
-    /// 只有陪练打分；助力与翻译都不进状态机。
+    /// 只有陪练打分；助力、翻译与写作都不进状态机。
     #[test]
     fn only_coach_is_scored() {
         assert!(SessionMode::Coach.is_scored());
         assert!(!SessionMode::Boost.is_scored());
         assert!(!SessionMode::Translate.is_scored());
-        // 翻译模式要为用户气泡生成译文，其余两种不要。
+        assert!(!SessionMode::Writing.is_scored());
+        // 翻译模式要为用户气泡生成译文，其余模式不要。
         assert!(SessionMode::Translate.needs_translation());
         assert!(!SessionMode::Coach.needs_translation());
         assert!(!SessionMode::Boost.needs_translation());
+        assert!(!SessionMode::Writing.needs_translation());
     }
 
     /// 旧库里的 `free` 是助力模式的前身：恢复老会话时不能掉回陪练。

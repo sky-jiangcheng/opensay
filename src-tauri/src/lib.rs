@@ -98,6 +98,7 @@ pub fn run() {
             commands::translate_text,
             commands::translate_chat,
             commands::boost_chat,
+            commands::polish_paragraph,
             commands::chat_opening,
             commands::coach_hint,
             commands::coach_feedback_message,

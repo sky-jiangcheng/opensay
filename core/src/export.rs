@@ -3,7 +3,7 @@
 //! 纯函数、不碰文件系统：调用方拿到 [`SessionExport`] 后自行决定写盘或下载。
 
 use crate::scoring::Verdict;
-use crate::session::{MessageRecord, ScoreRecord, Session, SessionHistory};
+use crate::session::{MessageRecord, ScoreRecord, Session, SessionHistory, SessionMode};
 use serde::{Deserialize, Serialize};
 
 /// 导出的结果：推荐文件名 + 完整内容。
@@ -52,6 +52,23 @@ pub fn export_session(
 pub fn session_markdown(session: &Session, history: &SessionHistory) -> String {
     let mut out = String::new();
     out.push_str(&format!("# {}\n\n", session.topic));
+    if session.mode == SessionMode::Writing {
+        let mut paragraphs: Vec<&MessageRecord> = history
+            .messages
+            .iter()
+            .filter(|m| m.role == "polished")
+            .collect();
+        paragraphs.sort_by_key(|m| m.created_at);
+        if paragraphs.is_empty() {
+            out.push_str("_No adopted paragraph yet._\n");
+            return out;
+        }
+        for paragraph in paragraphs {
+            out.push_str(paragraph.content.trim());
+            out.push_str("\n\n");
+        }
+        return out;
+    }
     out.push_str(&format!("- 会话 ID：`{}`\n", session.id));
     out.push_str(&format!("- 开始时间：{}\n", fmt_time(session.started_at)));
     out.push_str(&format!("- 轮次：{}\n", history.turns.len()));
@@ -292,6 +309,24 @@ mod tests {
         );
         assert!(md.contains("Describe your hometown"));
         assert!(md.contains("还没有练习记录"));
+    }
+
+    #[test]
+    fn writing_export_only_keeps_adopted_paragraphs() {
+        let mut article = session();
+        article.mode = SessionMode::Writing;
+        let mut article_history = history();
+        article_history.messages[0].role = "user".to_string();
+        article_history.messages[1].role = "polished".to_string();
+        article_history.messages[1].content =
+            "My hometown is a quiet city by the river.".to_string();
+
+        let md = session_markdown(&article, &article_history);
+        assert!(md.contains("# Describe your hometown"));
+        assert!(md.contains("My hometown is a quiet city by the river."));
+        assert!(!md.contains("会话 ID"));
+        assert!(!md.contains("Nice, tell me more."));
+        assert!(!md.contains("60 分"));
     }
 
     #[test]

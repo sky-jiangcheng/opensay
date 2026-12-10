@@ -13,10 +13,11 @@ use opensay_core::{
     parse_report, parse_session_review, parse_translate_reply, parse_word_entry,
     score_system_prompt, score_user_message, session_review_prompt, session_review_user_message,
     translate_chat_system_prompt, translate_paired_system_prompt, translate_paired_user_message,
-    translation_prompt, translation_user_message, BoostReply, CoachError, CoachTurn, Config,
-    LevelAssessment, MachineSnapshot, MistakeItem, ModelEndpoint, ProgressOverview, ProgressScore,
-    ScoreReport, Secret, Session, SessionExport, SessionFilter, SessionHistory, SessionMode,
-    SessionSort, Thresholds, TranslateReply, TurnRecord, WordEntry,
+    translation_prompt, translation_user_message, writing_polish_system_prompt,
+    writing_polish_user_message, BoostReply, CoachError, CoachTurn, Config, LevelAssessment,
+    MachineSnapshot, MistakeItem, ModelEndpoint, ProgressOverview, ProgressScore, ScoreReport,
+    Secret, Session, SessionExport, SessionFilter, SessionHistory, SessionMode, SessionSort,
+    Thresholds, TranslateReply, TurnRecord, WordEntry,
 };
 use opensay_model::{
     json_with_retry, json_with_retry_messages, score_with_retry, ChatMessage, OpenAiClient,
@@ -713,6 +714,52 @@ impl CoachService {
         })
     }
 
+    /// Polish one article paragraph into idiomatic English.
+    pub async fn polish_paragraph(
+        &self,
+        config: &Config,
+        topic: &str,
+        draft: &str,
+        previous: Vec<String>,
+    ) -> Result<String, CoachError> {
+        let draft = draft.trim();
+        if draft.is_empty() {
+            return Err(CoachError::Internal("The paragraph is empty.".to_string()));
+        }
+        let endpoint = config.model.chat_endpoint();
+        let api_key = Self::api_key(&endpoint);
+        let context = Self::recent_paragraphs(previous);
+        tracing::info!(chars = draft.chars().count(), "开始润色文章段落");
+        let polished = self
+            .model
+            .chat(
+                &endpoint,
+                api_key.as_deref(),
+                &writing_polish_system_prompt(),
+                &writing_polish_user_message(topic, &context, draft),
+            )
+            .await
+            .map_err(CoachError::from)?;
+        Ok(polished.trim().to_string())
+    }
+
+    /// Keep the article context bounded to the newest paragraphs.
+    fn recent_paragraphs(paragraphs: Vec<String>) -> Vec<String> {
+        const BUDGET: usize = 4000;
+        let mut kept = Vec::new();
+        let mut used = 0usize;
+        for paragraph in paragraphs.into_iter().rev() {
+            let len = paragraph.chars().count();
+            if used + len > BUDGET {
+                break;
+            }
+            used += len;
+            kept.push(paragraph);
+        }
+        kept.reverse();
+        kept
+    }
+
     /// 生成一条中文提示：陪练里那个说中文的角色（小译）的话。
     ///
     /// 素材来自刚落库的那一轮打分——**不**由调用方转手传进来，
@@ -997,7 +1044,7 @@ fn build_transcript(history: &SessionHistory) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_translation;
+    use super::{normalize_translation, CoachService};
     use opensay_core::SessionMode;
 
     #[test]
@@ -1058,5 +1105,15 @@ mod tests {
             normalize_translation("我上周末去公园了", "   ", SessionMode::Translate),
             ""
         );
+    }
+
+    #[test]
+    fn article_context_keeps_newest_paragraphs() {
+        let kept = CoachService::recent_paragraphs(vec![
+            "A".repeat(3999),
+            "B".to_string(),
+            "C".to_string(),
+        ]);
+        assert_eq!(kept, vec!["B".to_string(), "C".to_string()]);
     }
 }
