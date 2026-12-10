@@ -3662,10 +3662,158 @@ textarea:focus-visible {
   line-height: 1.5;
 }
 
+/* 面板分页：查词 / 翻译。两页共用一条结果区高度，切页不跳。 */
+.dict-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-control);
+  border: 1px solid var(--line-border);
+  border-radius: var(--r-md);
+}
+
+.dict-tab {
+  min-height: 26px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-xs);
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+
+.dict-tab:hover {
+  color: var(--text-strong);
+}
+
+.dict-tab.active {
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-control, none);
+}
+
+.dict-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 翻译页：原文框在上，方向与按钮在下，结果独立滚动。 */
+.dict-trans {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.dict-trans-input {
+  width: 100%;
+  min-height: 88px;
+  max-height: 220px;
+  resize: vertical;
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--surface-control);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.dict-trans-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.dict-trans-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.dict-dir {
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+
+.dict-trans-bar .btn {
+  margin-left: auto;
+}
+
+.dict-trans-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.dict-trans-text {
+  /* 译文可能多段：保住换行，别把段落粘成一块。 */
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: var(--fs-base);
+  line-height: 1.7;
+  color: var(--text);
+}
+
+.dict-trans-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+/* 词形 / 近义 / 反义：一行标签 + 一组小胶囊。 */
+.dict-rel {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+}
+
+.dict-rel:empty {
+  display: none;
+}
+
+.dict-rel-label {
+  flex: 0 0 auto;
+  padding-top: 3px;
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+
+.dict-rel-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dict-chip {
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-soft);
+  background: var(--surface-raise);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.dict-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
 /* 选中即查：贴着选区浮出的小提示 */
 .dict-popover {
   position: fixed;
   z-index: 60;
+  display: flex;
+  gap: 6px;
 }
 
 .dict-popover-btn {

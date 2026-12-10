@@ -81,7 +81,7 @@ export const desktopReady = isTauri();
  * 真机上界面显示的版本来自 Tauri 运行时，与 src-tauri/tauri.conf.json 同源，
  * 不会再出现「安装包 0.4.0、界面写着 0.3.0」这种错位。
  */
-export const APP_VERSION = '1.2.5';
+export const APP_VERSION = '1.2.6';
 
 /** 取应用版本：真机读运行时，非桌面环境返回兜底常量。 */
 export async function appVersion(): Promise<string> {
@@ -188,6 +188,15 @@ export const api = {
    */
   translate: (text: string, mode?: SessionMode | null) =>
     call<string>('translate_text', { text, mode: mode ?? null }),
+
+  /**
+   * 整句 / 整段翻译：词典面板的「翻译」页用。
+   *
+   * `intoNative` 由调用方按原文语言判定（含中日韩字符就翻成目标语言，
+   * 否则翻成界面语言），后端不猜方向，界面标签与模型指令才一致。
+   */
+  translatePassage: (text: string, intoNative: boolean) =>
+    call<string>('translate_passage', { text, intoNative }),
 
   /**
    * 翻译模式的一次调用：同时返回译文与角色续聊的回复。
