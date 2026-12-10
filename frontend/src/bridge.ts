@@ -81,7 +81,7 @@ export const desktopReady = isTauri();
  * 真机上界面显示的版本来自 Tauri 运行时，与 src-tauri/tauri.conf.json 同源，
  * 不会再出现「安装包 0.4.0、界面写着 0.3.0」这种错位。
  */
-export const APP_VERSION = '1.2.3';
+export const APP_VERSION = '1.2.4';
 
 /** 取应用版本：真机读运行时，非桌面环境返回兜底常量。 */
 export async function appVersion(): Promise<string> {
@@ -121,7 +121,7 @@ export const api = {
   submit: () => call<MachineSnapshot>('submit_answer'),
   cancelSubmit: () => call<MachineSnapshot>('cancel_submit'),
   recordMessage: (
-    role: 'user' | 'assistant' | 'hint' | 'translation' | 'upgrade',
+    role: 'user' | 'assistant' | 'hint' | 'translation' | 'upgrade' | 'polished',
     content: string,
   ) => call<void>('record_message', { role, content }),
   sessionHistory: (sessionId: string) =>
@@ -206,6 +206,8 @@ export const api = {
    */
   boostChat: (history: ChatMessage[], text: string, mode?: SessionMode | null) =>
     call<BoostReply>('boost_chat', { history, text, mode: mode ?? null }),
+  polishParagraph: (topic: string, draft: string, previous: string[]) =>
+    call<string>('polish_paragraph', { topic, draft, previous }),
   nextTurn: (prompt?: string) => call<MachineSnapshot>('next_turn', { prompt: prompt ?? null }),
   reset: () => call<MachineSnapshot>('reset_practice'),
 
