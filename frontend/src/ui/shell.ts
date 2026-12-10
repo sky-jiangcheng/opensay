@@ -71,9 +71,10 @@ export function setToolsOpen(open: boolean): void {
  * 折叠 / 展开侧栏，并记住用户的选择。
  *
  * 折叠就是**整个藏起来**，不留图标窄条：窄条里那几个图标既点不准，
- * 又和标题栏的按钮重复。收起后想回来，点标题栏交通灯右边那颗按钮即可。
+ * 又和标题栏的按钮重复。收起后想回来，点标题栏左边那颗按钮即可。
  *
- * 折叠按钮常驻标题栏、不随侧栏一起隐藏，否则收起后没有入口能再展开。
+ * 折叠按钮常驻标题栏、不随侧栏一起隐藏，否则收起后没有入口能再展开；
+ * 展开时它贴着侧栏右边界，收起后回到左边缘（Mac 让开交通灯）。
  *
  * `persist` 只在**用户自己点了那颗按钮**时才是 true：
  * 「窗口太窄所以先自动折叠」是当下的适配，不是用户的偏好，
@@ -358,6 +359,13 @@ export function mountShell(): void {
     </div>
     <div class="sr-only" id="live" aria-live="polite" aria-atomic="true"></div>
   `;
+
+  // 收起侧栏后按钮要贴左边缘；Mac 的交通灯占着左上角，得让开。
+  const shell = document.querySelector('.shell') as HTMLElement;
+  shell.style.setProperty(
+    '--collapse-left',
+    /Mac|iPhone|iPad/.test(navigator.userAgent) ? '78px' : '12px',
+  );
 
   mountProfile();
   mountRoleSwitch();

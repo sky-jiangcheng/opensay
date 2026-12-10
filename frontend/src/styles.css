@@ -90,24 +90,28 @@ button {
 
 /* ---------- 标题栏（刘海）---------- */
 
-/* 折叠开关常驻标题栏、偏在交通灯右侧；侧栏折叠后它仍在，可再展开。 */
+/* 折叠开关贴着侧栏右边界（分隔线正右侧），不跟交通灯挤在一角。
+   位置跟着 --side-w 走，用户拖宽/拖窄侧栏时按钮同步移动。 */
 .titlebar {
   flex: 0 0 38px;
   height: 38px;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-left: 78px;
-  padding-right: 10px;
+  padding: 0 10px;
   background: var(--bg-side);
   border-bottom: 1px solid var(--line);
   user-select: none;
+  position: relative;
 }
 
 .tb-btn {
+  position: absolute;
+  left: calc(var(--side-w, 272px) + 8px);
+  top: 50%;
+  transform: translateY(-50%);
   width: 28px;
   height: 28px;
-  flex: 0 0 28px;
   display: grid;
   place-items: center;
   border-radius: 8px;
@@ -2704,9 +2708,14 @@ textarea:focus-visible {
 
 /* 折叠 = 整个侧栏藏起来。
    之前留了一条 72px 的图标窄条，既点不准，又和标题栏那颗按钮重复；
-   现在收起后主区独占整窗，想回来点标题栏交通灯右边那颗按钮。 */
+   现在收起后主区独占整窗，想回来点标题栏那颗按钮。 */
 .shell.collapsed .sidebar {
   display: none;
+}
+
+/* 侧栏没了就没有分隔线可贴：Mac 让开交通灯，Win 贴左边缘。 */
+.shell.collapsed .tb-btn {
+  left: var(--collapse-left, 12px);
 }
 
 /* ---------- 开口家族：角色 / 头像 / 等级奖牌 ---------- */
