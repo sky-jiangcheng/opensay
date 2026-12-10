@@ -117,15 +117,12 @@ button {
   pointer-events: none;
 }
 
-/* 折叠开关落在主体层、贴着侧栏分隔线的右上端：
-   既跟着 --side-w 走，又不占标题栏的居中标题位。 */
+/* 折叠开关是布局成员，不是浮层：展开时它排在「新对话」右边、侧栏头部最后一格，
+   收起后由脚本搬进顶栏左槽。位置跟着容器走，不再算 --side-w 坐标。 */
 .tb-btn {
-  position: absolute;
-  z-index: 2; /* 主体里的 .main 在 DOM 后面，不抬一层会被它的顶栏挡住点击。 */
-  left: calc(var(--side-w, 272px) + 8px);
-  top: 12px;
   width: 28px;
   height: 28px;
+  flex: 0 0 28px;
   display: grid;
   place-items: center;
   border-radius: 8px;
@@ -156,14 +153,23 @@ button {
   position: relative;
 }
 
-/* 侧栏顶部：新对话是侧栏第一主操作，折叠开关留在常驻标题栏，
-   折叠后仍有入口能展开（不随侧栏一起藏起来）。 */
+/* 侧栏顶部一行：新对话占满，折叠键贴在它右边。
+   两者同一行，折叠键就不会落到顶栏的领地上。 */
+.side-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* 侧栏顶部：新对话是侧栏第一主操作。 */
 .new-chat {
   min-height: 38px;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 9px;
-  margin-bottom: 10px;
   padding: 0 12px;
   border-radius: 12px;
   background: var(--accent-strong);
@@ -526,6 +532,10 @@ button {
   display: flex;
   flex-direction: column;
   position: relative;
+  /* 顶栏要按「自己这一列有多宽」降级，而不是按窗口宽度：
+     查词抽屉打开时主区会被挤窄，窗口宽度这时是个假数字。 */
+  container-type: inline-size;
+  container-name: main;
 }
 
 /* ---------- 视图容器 ---------- */
@@ -555,12 +565,14 @@ button {
 
 /* 练习视图顶部：当前轮次上下文 + 会话内子分段。
    话题标题已上移到窗口标题栏居中显示，这里不再重复一遍。 */
+/* 练习视图顶部：一行说完「在跟谁练」。模式、达标线、语言方向由目标栏负责，
+   这里不再复述——同一句话在一屏里出现三次，读的人只会去找差别。 */
 .practice-head {
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--sp-4);
-  padding: var(--sp-4) var(--sp-6);
+  padding: 8px var(--sp-6);
   border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
@@ -639,21 +651,31 @@ button {
   height: 100%;
 }
 
+/* 顶栏三区：左（折叠 + 角色）/ 中（视图切换）/ 右（模型与状态）。
+   grid 而不是 flex：中间那列可压缩，窄窗口先挤中间，不会把右区裁掉半个芯片。 */
 .topbar {
   height: 56px;
   flex: 0 0 56px;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  padding: 0 24px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--line);
   background: var(--bg);
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 /* 视图切换只在顶栏放一组：它紧贴内容，切到轨迹/洞察不丢话题上下文。
    侧栏不再重复一组入口——两组 tab 同源时会让人先想「该点哪个」。 */
 .viewtabs {
-  margin-left: auto;
+  justify-self: center;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -769,7 +791,42 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  justify-self: end;
+  min-width: 0;
+}
+
+/* 状态区是顶栏最先被挤的一格：芯片留一个上限，超了省略，
+   而不是把「待作答」整个裁到窗口外面。 */
+.run-status .model-chip {
+  max-width: 180px;
+}
+
+/* 主区自己被挤窄时（开查词抽屉、窗口极小）按「图标优先」降级：
+   先藏模型名，再藏视图标签，最后只留角色头像。入口一个不少，
+   但不会出现两组控件叠在一起。 */
+@container main (max-width: 620px) {
+  .run-status .model-chip {
+    display: none;
+  }
+
+  .viewtab span {
+    display: none;
+  }
+
+  .viewtab {
+    padding: 0 9px;
+  }
+}
+
+@container main (max-width: 460px) {
+  .role-switch-name,
+  .role-switch-caret {
+    display: none;
+  }
+
+  .role-switch-btn {
+    padding: 0 6px;
+  }
 }
 
 .run-status .model-chip {
@@ -2801,20 +2858,9 @@ textarea:focus-visible {
 /* ---------- 侧栏折叠 ---------- */
 
 /* 折叠 = 整个侧栏藏起来。
-   之前留了一条 72px 的图标窄条，既点不准，又和分隔线那颗按钮重复；
-   现在收起后主区独占整窗，想回来点主体左上角的按钮。 */
+   收起后主区独占整窗；折叠键由脚本搬进顶栏左槽，不在这里改坐标。 */
 .shell.collapsed .sidebar {
   display: none;
-}
-
-/* 侧栏没了就没有分隔线可贴，按钮回到主体左上角；交通灯在标题栏，不再冲突。 */
-.shell.collapsed .tb-btn {
-  left: 12px;
-}
-
-/* 顶栏的内容和这颗按钮同处左上角，收起时给它让出 10px 间距。 */
-.shell.collapsed .topbar {
-  padding-left: 50px;
 }
 
 /* ---------- 开口家族：角色 / 头像 / 等级奖牌 ---------- */
@@ -3163,16 +3209,19 @@ textarea:focus-visible {
     font-size: var(--fs-lg);
   }
 
-  /* 练习视图头部：话题与子分段在窄屏下各占一行，避免标题被挤没。 */
+  /* 练习视图头部：标题让位给分段控件就行，不必各占一行——
+     换行会让「对话 / 轨迹」拉成一条整行胶囊，看着像个输入框。 */
   .practice-head {
-    flex-wrap: wrap;
-    gap: var(--sp-2) var(--sp-3);
+    padding: 6px var(--sp-4);
+    gap: var(--sp-3);
   }
 
-  .subtabs {
-    margin-left: 0;
-    width: 100%;
-    justify-content: space-between;
+  .subtab span {
+    display: none;
+  }
+
+  .subtab {
+    padding: 0 8px;
   }
 
   /* 设置分栏：窄屏下左侧导航收窄，把宽度让给表单。 */
@@ -3379,19 +3428,17 @@ textarea:focus-visible {
 /* 词典是「临时查一下就走」的辅助区，低频，不该常驻占宽度。
    改成抽屉：打开时从右侧覆盖在主区之上，关闭即让出全部宽度，
    不再把对话区挤窄。 */
+/* 查词面板是主区的兄弟，不是盖在主区上的浮层：
+   它占一列宽度，主区随之收窄，输入框和发送键永远点得到。 */
 .dict-panel {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  flex: 0 0 320px;
   width: 320px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-side);
   border-left: 1px solid var(--line);
-  box-shadow: var(--shadow-menu);
   overflow: hidden;
-  z-index: 20;
 }
 
 .dict-head {
@@ -3640,6 +3687,11 @@ textarea:focus-visible {
 
 @media (max-width: 900px) {
   .dict-panel {
+    flex-basis: 268px;
     width: 268px;
+  }
+
+  .run-status .model-chip {
+    max-width: 120px;
   }
 }

@@ -61,7 +61,13 @@ import { renderMic, setMicState, toggleMic } from './ui/voice';
 import { copyLan, renderLan, toggleLan } from './ui/lan';
 import { refreshCoachLabels, refreshRolePickers, setRoleInfos } from './ui/roles';
 import { refreshAwards, refreshProfileBlocks, renderAwards } from './ui/family';
-import { bindSelectionLookup, mountDictionary, refreshDictionary, toggleDictionary } from './ui/dictionary';
+import {
+  bindSelectionLookup,
+  dictionaryOpen,
+  mountDictionary,
+  refreshDictionary,
+  toggleDictionary,
+} from './ui/dictionary';
 import { closeReview, refreshReview } from './ui/review';
 import { refreshAssessment } from './ui/assessment';
 
@@ -315,6 +321,11 @@ function bindKeyboardEvents(): void {
     }
     if (settingsOpen && e.key === 'Escape') {
       closeSettings();
+      return;
+    }
+    // 查词面板是抽屉：开着的时候 Esc 是唯一不用挪鼠标的关法。
+    if (e.key === 'Escape' && dictionaryOpen()) {
+      toggleDictionary(false);
       return;
     }
     if (settingsOpen && e.key === 'Tab') {

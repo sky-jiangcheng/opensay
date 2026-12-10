@@ -71,10 +71,11 @@ export function setToolsOpen(open: boolean): void {
  * 折叠 / 展开侧栏，并记住用户的选择。
  *
  * 折叠就是**整个藏起来**，不留图标窄条：窄条里那几个图标既点不准，
- * 又和分隔线上的按钮重复。收起后点主体左上角的按钮即可展开。
+ * 又和分隔线上的按钮重复。
  *
- * 折叠按钮挂在主体层、不随侧栏一起隐藏，否则收起后没有入口能再展开；
- * 展开时贴在侧栏分隔线右上，收起后回到主体左上角。
+ * 折叠键只有一个节点，跟着状态换位置：展开时它是侧栏头部的最后一个按钮，
+ * 收起后侧栏没了，它搬进顶栏左槽。位置由布局决定，不再用 --side-w 算坐标——
+ * 算坐标那版会正好压在顶栏的角色胶囊上。
  *
  * `persist` 只在**用户自己点了那颗按钮**时才是 true：
  * 「窗口太窄所以先自动折叠」是当下的适配，不是用户的偏好，
@@ -84,11 +85,21 @@ export function setCollapsed(next: boolean, persist = true): void {
   store.collapsed = next;
   document.querySelector('.shell')?.classList.toggle('collapsed', next);
   const btn = byId('btn-collapse');
+  placeCollapseButton(next);
   setIcon(btn, next ? 'panel-right' : 'panel');
   btn.title = next ? t('side.expand') : t('side.collapse');
   btn.setAttribute('aria-label', btn.title);
   btn.setAttribute('aria-expanded', String(!next));
   if (persist) localStorage.setItem(SIDE_COLLAPSED_KEY, next ? '1' : '0');
+}
+
+/** 折叠键在两处之间搬家：侧栏头部 ↔ 顶栏左槽。 */
+function placeCollapseButton(collapsed: boolean): void {
+  const btn = byId('btn-collapse');
+  const host = byId(collapsed ? 'topbar-left' : 'side-top');
+  if (btn.parentElement === host) return;
+  if (collapsed) host.prepend(btn);
+  else host.append(btn);
 }
 
 /**
@@ -218,16 +229,17 @@ export function mountShell(): void {
       </header>
 
       <div class="shell-body">
-      <button class="tb-btn" id="btn-collapse" type="button" data-i18n-title="side.collapse" data-i18n-aria-label="side.collapse" aria-expanded="true">
-        ${icon('panel')}
-      </button>
-
       <aside class="sidebar">
-        <button class="new-chat" id="btn-new" data-i18n-title="nav.newTitle" data-i18n-aria-label="nav.new">
-          ${icon('plus')}
-          <span class="new-label" data-i18n="nav.newLabel">新对话</span>
-          <span class="kbd">⌘T</span>
-        </button>
+        <div class="side-top" id="side-top">
+          <button class="new-chat" id="btn-new" data-i18n-title="nav.newTitle" data-i18n-aria-label="nav.new">
+            ${icon('plus')}
+            <span class="new-label" data-i18n="nav.newLabel">新对话</span>
+            <span class="kbd">⌘T</span>
+          </button>
+          <button class="tb-btn" id="btn-collapse" type="button" data-i18n-title="side.collapse" data-i18n-aria-label="side.collapse" aria-expanded="true">
+            ${icon('panel')}
+          </button>
+        </div>
 
         <div class="side-section-title" data-i18n="side.history">会话</div>
         <div class="side-tools">
@@ -262,13 +274,15 @@ export function mountShell(): void {
 
       <main class="main">
         <header class="topbar">
-          <div class="role-switch" id="role-switch">
-            <button class="role-switch-btn" id="btn-role" type="button" aria-haspopup="true" aria-expanded="false" data-i18n-title="role.switchTitle" data-i18n-aria-label="role.switchLabel">
-              <span class="role-switch-art" id="role-switch-art"></span>
-              <span class="role-switch-name" id="role-switch-name"></span>
-              <span class="role-switch-caret" id="role-switch-caret"></span>
-            </button>
-            <div class="role-popover hidden" id="role-popover" role="menu"></div>
+          <div class="topbar-left" id="topbar-left">
+            <div class="role-switch" id="role-switch">
+              <button class="role-switch-btn" id="btn-role" type="button" aria-haspopup="true" aria-expanded="false" data-i18n-title="role.switchTitle" data-i18n-aria-label="role.switchLabel">
+                <span class="role-switch-art" id="role-switch-art"></span>
+                <span class="role-switch-name" id="role-switch-name"></span>
+                <span class="role-switch-caret" id="role-switch-caret"></span>
+              </button>
+              <div class="role-popover hidden" id="role-popover" role="menu"></div>
+            </div>
           </div>
           <nav class="viewtabs" role="tablist" data-i18n-aria-label="view.switcher">
             <button class="viewtab active" id="tab-practice" role="tab" aria-selected="true">${icon('chat')}<span data-i18n="nav.practice">练习</span></button>
@@ -396,6 +410,14 @@ export function mountRoleSwitch(): void {
     }
   });
 
+  // Esc 也收起：弹出层开着时这颗按钮还握着焦点，键盘用户的第一反应就是 Esc。
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || pop.classList.contains('hidden')) return;
+    pop.classList.add('hidden');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.focus();
+  });
+
   // 选完即收，并让角色切换的全局广播去重绘各处。
   pop?.addEventListener('click', () => {
     pop.classList.add('hidden');
@@ -497,21 +519,13 @@ export function renderHeader(): void {
     parts.push(t('header.partner', { name: coachLabel() }));
   }
   if (store.session && store.mode !== 'writing') {
-    if (store.mode === 'boost') {
-      // 助力模式不打分：轮次、题目、达标线对它没有意义。
-      parts.push(t('mode.boost'));
-    } else if (store.mode === 'translate') {
-      // 翻译模式也不打分，但它多一层「谁说什么语言」的信息，比模式名有用。
-      parts.push(
-        t('goal.translateNote', {
-          target: languageName(store.config?.app?.language),
-        }),
-      );
-    } else {
+    if (store.mode === 'coach') {
       // 达标线不在这里重复：输入区上方的目标栏已经写着「≥ N 分通过」，
       // 同一件事隔半屏摆两遍只会让人以为是两套标准。
       parts.push(t('header.round', { round: store.snapshot?.round ?? 1 }));
     }
+    // 助力 / 翻译不打分，模式名与「谁说什么语言」都由目标栏和输入区提示负责；
+    // 这一行只回答「在跟谁练」，不把同一句话在三个地方各说一遍。
   }
   parts.forEach((text, i) => {
     if (i > 0) sub.append(el('span', 'sep', '·'));
