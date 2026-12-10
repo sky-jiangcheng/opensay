@@ -418,6 +418,7 @@ const SCORE_COLS: &str =
     "id, turn_id, attempt, total, verdict, dimensions_json, model_id, created_at, upgrade, alternatives_json";
 
 impl SessionRepo for SqliteRepo {
+    #[allow(clippy::too_many_arguments)]
     fn create_session(
         &mut self,
         topic: &str,

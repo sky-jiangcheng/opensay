@@ -16,6 +16,7 @@ struct FailingRepo {
 }
 
 impl SessionRepo for FailingRepo {
+    #[allow(clippy::too_many_arguments)]
     fn create_session(
         &mut self,
         topic: &str,

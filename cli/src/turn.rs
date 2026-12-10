@@ -19,12 +19,13 @@ pub enum TurnEvent {
     Status {
         hint: Option<String>,
         busy: Option<bool>,
-        state: Option<String>,
         attempts: Option<String>,
     },
     /// 流式增量文本。
     Token(String),
     /// 流式内容作废（模型说成中文，要重来一次）。
+    /// 当前实现在整段回复返回后判断，不再发这条事件；两个前端的处理留作流式接入用。
+    #[allow(dead_code)]
     Reset,
     /// 打分报告。出现在老师反馈之前，前端自行渲染成卡片或纯文本。
     Score { report: ScoreReport, released: bool },
@@ -74,7 +75,6 @@ where
     on_event(TurnEvent::Status {
         hint: Some("评分中…".to_string()),
         busy: Some(true),
-        state: None,
         attempts: None,
     });
 
@@ -83,7 +83,6 @@ where
         on_event(TurnEvent::Status {
             hint: Some("输入回答".to_string()),
             busy: Some(false),
-            state: None,
             attempts: None,
         });
         return outcome;
@@ -129,7 +128,6 @@ where
                     on_event(TurnEvent::Status {
                         hint: Some("输入回答".to_string()),
                         busy: Some(false),
-                        state: None,
                         attempts: None,
                     });
                     return outcome;
@@ -144,7 +142,6 @@ where
             on_event(TurnEvent::Status {
                 hint: Some("输入回答".to_string()),
                 busy: Some(false),
-                state: None,
                 attempts: None,
             });
             return outcome;
@@ -171,7 +168,6 @@ where
     }
 
     on_event(TurnEvent::Status {
-        state: Some(state_text(snapshot.state).to_string()),
         attempts: Some(format!("{}/{}", snapshot.attempts, snapshot.max_attempts)),
         hint: None,
         busy: None,
@@ -184,7 +180,6 @@ where
         on_event(TurnEvent::Status {
             hint: Some("输入回答".to_string()),
             busy: Some(false),
-            state: None,
             attempts: None,
         });
         return outcome;
@@ -240,7 +235,6 @@ where
     on_event(TurnEvent::Status {
         hint: Some("输入回答".to_string()),
         busy: Some(false),
-        state: None,
         attempts: None,
     });
 

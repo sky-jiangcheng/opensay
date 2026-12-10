@@ -299,6 +299,8 @@ pub struct PersistedTurn {
 
 /// 持久化端口。同步接口——本地 SQLite 足够快，无需 async。
 pub trait SessionRepo {
+    /// 参数是会话创建时的一次性快照，拆成参数对象只会多一层搬运。
+    #[allow(clippy::too_many_arguments)]
     fn create_session(
         &mut self,
         topic: &str,

@@ -100,13 +100,9 @@ fn fuzzy_score(needle: &str, haystack: &str) -> Option<usize> {
     let mut score = 100usize;
     let mut pos = 0usize;
     for want in needle.chars() {
-        match hay[pos..].iter().position(|ch| *ch == want) {
-            Some(off) => {
-                score += off + 1;
-                pos += off + 1;
-            }
-            None => return None,
-        }
+        let off = hay[pos..].iter().position(|ch| *ch == want)?;
+        score += off + 1;
+        pos += off + 1;
     }
     Some(score)
 }
@@ -278,7 +274,6 @@ async fn run_turn(
                 crate::turn::TurnEvent::Status {
                     hint,
                     busy,
-                    state: _,
                     attempts,
                 } => UiEvent::Status(Box::new(StatusUpdate {
                     hint,
@@ -345,7 +340,7 @@ async fn run_chat(
 
     // 助力模式：更优表达与续聊回复合并成一次调用，两件事同时回来。
     match service
-        .boost_chat(&config, history.clone(), &text, SessionMode::Boost)
+        .boost_chat(config, history.clone(), &text, SessionMode::Boost)
         .await
     {
         Ok(pair) => {
@@ -671,11 +666,6 @@ impl Tui {
         self.messages.push(Message::text(role, text));
     }
 
-    fn push_score(&mut self, report: &ScoreReport, released: bool) {
-        let card = ScoreCard::from_report(report, released, &self.config.correction.thresholds);
-        self.messages.push(Message::score(card));
-    }
-
     fn set_busy(&mut self, busy: bool, hint: impl Into<String>) {
         self.busy = busy;
         self.status.hint = hint.into();
@@ -987,12 +977,7 @@ impl Tui {
 
     /// 当前输入是否需要会话 id 参数（决定是否懒加载补全候选）。
     fn arg_command(&self) -> Option<&'static str> {
-        let cmd = self
-            .input
-            .trim_start()
-            .split_whitespace()
-            .next()?
-            .to_ascii_lowercase();
+        let cmd = self.input.split_whitespace().next()?.to_ascii_lowercase();
         SESSION_ARG_COMMANDS
             .iter()
             .find(|name| **name == cmd.as_str())
@@ -1242,7 +1227,7 @@ impl Tui {
             .max()
             .unwrap_or(4)
             .clamp(4, 12);
-        let card_width = width.saturating_sub(GUTTER).min(72).max(30);
+        let card_width = width.saturating_sub(GUTTER).clamp(30, 72);
         let verdict_color = if card.passed { OK } else { BAD };
         let mut lines = Vec::new();
 

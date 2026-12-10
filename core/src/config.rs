@@ -315,9 +315,10 @@ pub enum Persona {
     Strict,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Language {
     #[serde(rename = "en")]
+    #[default]
     En,
     #[serde(rename = "en-US")]
     EnUs,
@@ -397,9 +398,10 @@ impl Language {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UiLanguage {
     #[serde(rename = "zh-CN")]
+    #[default]
     ZhCn,
     #[serde(rename = "en-US")]
     EnUs,
@@ -460,18 +462,6 @@ impl UiLanguage {
     /// Keep the default out of serialized configs so older binaries still read them.
     fn is_default(&self) -> bool {
         *self == UiLanguage::ZhCn
-    }
-}
-
-impl Default for Language {
-    fn default() -> Self {
-        Language::En
-    }
-}
-
-impl Default for UiLanguage {
-    fn default() -> Self {
-        UiLanguage::ZhCn
     }
 }
 
