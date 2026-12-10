@@ -801,34 +801,6 @@ button {
   max-width: 180px;
 }
 
-/* 主区自己被挤窄时（开查词抽屉、窗口极小）按「图标优先」降级：
-   先藏模型名，再藏视图标签，最后只留角色头像。入口一个不少，
-   但不会出现两组控件叠在一起。 */
-@container main (max-width: 620px) {
-  .run-status .model-chip {
-    display: none;
-  }
-
-  .viewtab span {
-    display: none;
-  }
-
-  .viewtab {
-    padding: 0 9px;
-  }
-}
-
-@container main (max-width: 460px) {
-  .role-switch-name,
-  .role-switch-caret {
-    display: none;
-  }
-
-  .role-switch-btn {
-    padding: 0 6px;
-  }
-}
-
 .run-status .model-chip {
   margin-left: 0;
   /* 芯片是入口：点一下直达设置的模型连接，给它可点的手感。 */
@@ -2974,7 +2946,6 @@ textarea:focus-visible {
   object-fit: contain;
 }
 
-
 .avatar-user-medal {
   position: absolute;
   right: -12px;
@@ -3841,5 +3812,100 @@ button.dict-chip:hover {
 
   .run-status .model-chip {
     max-width: 120px;
+  }
+}
+
+/* 容器查询统一放在文件末尾：它不额外增加特异度，写得比基础规则早就会被覆盖。 */
+/* 主区自己被挤窄时（开查词抽屉、窗口极小）按「图标优先」降级：
+   先藏模型名，再藏视图标签，最后只留角色头像。入口一个不少，
+   但不会出现两组控件叠在一起。 */
+@container main (max-width: 620px) {
+  .run-status .model-chip {
+    display: none;
+  }
+
+  .viewtab span {
+    display: none;
+  }
+
+  .viewtab {
+    padding: 0 9px;
+  }
+
+  /* 工具行宁可只留图标，也不折成两行：
+     折行后「查词」单独掉到第二行，发送键还会被居中吊在两行之间。 */
+  .composer .tool-btn span {
+    display: none;
+  }
+
+  .composer .tool-btn {
+    padding: 0 9px;
+  }
+}
+
+/* 主区被抽屉挤窄时，欢迎页按小一号排：132px 的主视觉 + 五张 76px 的角色卡
+   在这个宽度里放不下，会被裁掉半个头像。 */
+@container main (max-width: 520px) {
+  .welcome {
+    padding: 0 8px;
+  }
+
+  .welcome .welcome-art {
+    width: 56px;
+    height: 56px;
+    margin-bottom: 4px;
+  }
+
+  .welcome h2 {
+    font-size: 17px;
+    margin-bottom: 4px;
+  }
+
+  /* 这段是介绍文案，在抽屉挤窄的宽度里最先让位：
+     留着它，角色卡就被顶到可视区外，只露出半截头像。 */
+  .welcome > p {
+    display: none;
+  }
+
+  /* 内容超了就从顶部排，让滚动条接手，而不是上下各裁一半。 */
+  .messages.welcome-mode {
+    padding: 12px 8px;
+  }
+
+  /* 有余量时仍然居中；真放不下时 auto 会让位成顶部对齐，滚动条接手。 */
+  .messages.welcome-mode .welcome {
+    margin: auto;
+  }
+
+  .welcome .welcome-pick {
+    margin-bottom: 0;
+  }
+
+  /* 五张卡必须排成一行：换成两行就会把第二行顶到可视区外。
+     两层都要撑满——只给 picker 宽度，外层按 max-content 收缩，卡片照样折行。 */
+  .welcome .welcome-pick,
+  .welcome .role-picker {
+    width: 100%;
+  }
+
+  .welcome .role-btn {
+    width: 56px;
+    padding: 6px 2px 4px;
+  }
+
+  .welcome .role-btn-art {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+@container main (max-width: 460px) {
+  .role-switch-name,
+  .role-switch-caret {
+    display: none;
+  }
+
+  .role-switch-btn {
+    padding: 0 6px;
   }
 }
