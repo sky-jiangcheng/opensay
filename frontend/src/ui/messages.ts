@@ -287,6 +287,128 @@ export function failUpgrade(block: HTMLElement, onRetry: () => void): void {
   failAux(block, 'upgrade', onRetry);
 }
 
+export interface WritingCardActions {
+  onPolish: (card: HTMLElement) => void;
+  onEdit: (card: HTMLElement) => void;
+  onRemove: (card: HTMLElement) => void;
+}
+
+/** One draft paragraph. The draft stays visible until its polished result is adopted. */
+export function addWritingDraft(text: string, actions: WritingCardActions): HTMLElement {
+  const box = byId('messages');
+  box.classList.remove('welcome-mode');
+  box.querySelector('.welcome')?.remove();
+  const card = el('article', 'writing-card');
+  card.dataset.draft = text;
+
+  const head = el('div', 'writing-card-head');
+  const title = el(
+    'span',
+    'writing-card-title',
+    t('writing.draft', { n: box.querySelectorAll('.writing-card').length + 1 }),
+  );
+  const tools = el('div', 'writing-card-tools');
+  const polish = el('button', 'act-btn', t('writing.polish'));
+  polish.type = 'button';
+  polish.addEventListener('click', () => actions.onPolish(card));
+  const edit = el('button', 'act-btn', t('writing.edit'));
+  edit.type = 'button';
+  edit.addEventListener('click', () => actions.onEdit(card));
+  const remove = el('button', 'act-btn', t('writing.remove'));
+  remove.type = 'button';
+  remove.addEventListener('click', () => actions.onRemove(card));
+  tools.append(polish, edit, remove);
+  head.append(title, tools);
+
+  card.append(head, el('div', 'writing-card-draft', text), el('div', 'writing-card-result hidden'));
+  box.append(card);
+  scrollBottom();
+  return card;
+}
+
+/** Fill the inline result of a draft card with the polished English paragraph. */
+export function showWritingResult(
+  card: HTMLElement,
+  text: string,
+  onAdopt: () => void,
+  onRetry: () => void,
+): void {
+  const result = card.querySelector<HTMLElement>('.writing-card-result');
+  if (!result) return;
+  result.replaceChildren();
+  result.classList.remove('hidden');
+  result.append(el('div', 'writing-card-text', text));
+  const actions = el('div', 'writing-card-actions');
+  const adopt = el('button', 'act-btn writing-adopt', t('writing.adopt'));
+  adopt.type = 'button';
+  adopt.addEventListener('click', onAdopt);
+  const retry = el('button', 'act-btn', t('action.retry'));
+  retry.type = 'button';
+  retry.addEventListener('click', onRetry);
+  const copy = iconLabelButton('act-btn', 'copy', t('action.copy'));
+  copy.addEventListener('click', () => {
+    void navigator.clipboard?.writeText(text);
+  });
+  actions.append(adopt, retry, copy);
+  result.append(actions);
+  scrollBottom();
+}
+
+/** Turn a draft card into a body paragraph; the original draft folds away. */
+export function markWritingAdopted(card: HTMLElement, no: number, polished: string): void {
+  card.classList.add('adopted');
+  card.dataset.paragraph = polished;
+  const title = card.querySelector<HTMLElement>('.writing-card-title');
+  if (title) title.textContent = t('writing.paragraph', { n: no });
+  card.querySelector('.writing-card-tools')?.remove();
+
+  const draft = card.querySelector<HTMLElement>('.writing-card-draft');
+  if (draft) {
+    const details = el('details', 'writing-card-original');
+    details.append(el('summary', undefined, t('writing.original')));
+    details.append(el('div', undefined, draft.textContent ?? ''));
+    draft.replaceWith(details);
+  }
+
+  const result = card.querySelector<HTMLElement>('.writing-card-result');
+  if (!result) return;
+  result.replaceChildren();
+  result.classList.remove('hidden');
+  result.append(el('div', 'writing-card-text', polished));
+  const actions = el('div', 'writing-card-actions');
+  const copy = iconLabelButton('act-btn', 'copy', t('action.copy'));
+  copy.addEventListener('click', () => {
+    void navigator.clipboard?.writeText(polished);
+  });
+  actions.append(copy);
+  result.append(actions);
+}
+
+/** Rebuild the article view from persisted draft/adopted message pairs. */
+export function renderWritingHistory(history: SessionHistory): void {
+  const box = byId('messages');
+  box.replaceChildren();
+  box.classList.remove('welcome-mode');
+  store.articleParagraphs = [];
+  let draft = '';
+  for (const msg of [...history.messages].sort((a, b) => a.created_at - b.created_at)) {
+    if (msg.role === 'user') {
+      draft = msg.content;
+      continue;
+    }
+    if (msg.role !== 'polished') continue;
+    const card = addWritingDraft(draft, {
+      onPolish: () => undefined,
+      onEdit: () => undefined,
+      onRemove: () => undefined,
+    });
+    markWritingAdopted(card, store.articleParagraphs.length + 1, msg.content);
+    store.articleParagraphs.push(msg.content);
+    draft = '';
+  }
+  if (box.childElementCount === 0) box.append(el('p', 'writing-empty', t('writing.empty')));
+}
+
 /** 气泡上的角色名。 */
 function roleLabel(role: MessageRole): string {
   if (role === 'coach') return coachLabel();
@@ -312,6 +434,10 @@ export function showWelcome(): void {
   // 每句会给出更优表达，对方直接接话。
   if (store.mode === 'boost') {
     box.append(boostWelcome(wrap));
+    return;
+  }
+  if (store.mode === 'writing') {
+    box.append(writingWelcome(wrap));
     return;
   }
 
@@ -379,6 +505,17 @@ function boostWelcome(wrap: HTMLElement): HTMLElement {
     chips.append(topicChip(topic));
   }
   wrap.append(chips);
+  return wrap;
+}
+
+function writingWelcome(wrap: HTMLElement): HTMLElement {
+  const art = el('div', 'welcome-art');
+  art.innerHTML = mascotImg('kou-listen', 'welcome-mark');
+  wrap.append(
+    art,
+    el('h2', undefined, t('writing.welcomeTitle')),
+    el('p', undefined, t('writing.welcomeBody')),
+  );
   return wrap;
 }
 

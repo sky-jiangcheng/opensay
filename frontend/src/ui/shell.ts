@@ -308,6 +308,7 @@ export function mountShell(): void {
                     <button id="mode-coach" class="active" type="button" role="radio" aria-checked="true" data-i18n="mode.coach" data-i18n-title="mode.coachTip">陪练</button>
                     <button id="mode-boost" type="button" role="radio" aria-checked="false" data-i18n="mode.boost" data-i18n-title="mode.boostTip">助力</button>
                     <button id="mode-translate" type="button" role="radio" aria-checked="false" data-i18n="mode.translate" data-i18n-title="mode.translateTip">翻译</button>
+                    <button id="mode-writing" type="button" role="radio" aria-checked="false" data-i18n="mode.writing" data-i18n-title="mode.writingTip">写作</button>
                   </div>
                   <span class="mode-hint" id="mode-hint"></span>
                 </div>
@@ -425,7 +426,7 @@ export function refreshRoleSwitch(): void {
 /**
  * 切换输入区模式并同步界面状态。
  *
- * 三种模式是**三段独立的对话**：模式一旦不同，当前会话就不再适用，
+ * 四种模式是**四段独立的对话**：模式一旦不同，当前会话就不再适用，
  * 调用方要负责换成另一段会话（见 app.ts 的 switchMode）。
  */
 export function applyMode(next: Mode): void {
@@ -436,13 +437,17 @@ export function applyMode(next: Mode): void {
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-checked', String(on));
   }
+  const writing = next === 'writing';
+  byId('tab-timeline').classList.toggle('hidden', writing);
+  byId('role-switch').classList.toggle('hidden', writing);
+  if (writing && store.practiceTab === 'timeline') applyPracticeTab('chat');
   renderModeHint();
   renderGoal();
   renderHeader();
 }
 
-/** 三种模式的固定顺序；界面上按这个顺序摆，切换时也按它遍历。 */
-export const MODES: Mode[] = ['coach', 'boost', 'translate'];
+/** 四种模式的固定顺序；界面上按这个顺序摆，切换时也按它遍历。 */
+export const MODES: Mode[] = ['coach', 'boost', 'translate', 'writing'];
 
 /**
  * 输入区模式下方的一句说明。
@@ -459,7 +464,9 @@ export function renderModeHint(): void {
       ? 'mode.translateTip'
       : store.mode === 'boost'
         ? 'mode.boostTip'
-        : 'mode.coachTip';
+        : store.mode === 'writing'
+          ? 'mode.writingTip'
+          : 'mode.coachTip';
   hint.textContent = t(key);
 }
 
@@ -482,9 +489,14 @@ export function renderHeader(): void {
   sub.replaceChildren();
 
   const parts: string[] = [];
-  // 现在是谁在跟你说话——换角色后这一行会跟着变。
-  parts.push(t('header.partner', { name: coachLabel() }));
-  if (store.session) {
+  if (store.mode === 'writing') {
+    parts.push(t('mode.writing'));
+    parts.push(t('writing.count', { n: store.articleParagraphs.length }));
+  } else {
+    // 现在是谁在跟你说话——换角色后这一行会跟着变。
+    parts.push(t('header.partner', { name: coachLabel() }));
+  }
+  if (store.session && store.mode !== 'writing') {
     if (store.mode === 'boost') {
       // 助力模式不打分：轮次、题目、达标线对它没有意义。
       parts.push(t('mode.boost'));
@@ -532,6 +544,7 @@ export function renderHeader(): void {
  * 占位文案写成「用英语写出你的回答」会把人直接劝退。
  */
 function inputPlaceholder(): string {
+  if (store.mode === 'writing') return t('placeholder.writing');
   if (store.mode === 'translate') {
     return t('placeholder.translate', {
       native: uiLanguageName(store.config?.app?.ui_language),
@@ -621,6 +634,14 @@ export function renderGoal(): void {
   const dims = store.config?.correction?.rubric.dimensions ?? [];
   const dimsText =
     dims.map((d) => dimensionLabel(d.name)).join(' / ') || t('goal.dimsFallback');
+
+  // Writing has no score or partner: the bar only states how a draft becomes body text.
+  if (store.mode === 'writing') {
+    bar.append(el('span', undefined, t('mode.writing')));
+    bar.append(el('span', 'sep', '·'));
+    bar.append(el('span', undefined, t('writing.goalNote')));
+    return;
+  }
 
   // 助力模式不打分：目标栏说清楚这一点，不拿达标线去要求用户。
   if (store.mode === 'boost') {

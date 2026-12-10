@@ -17,6 +17,7 @@ import {
   currentPromptCard,
   errorMessage,
   renderRestoredHistory,
+  renderWritingHistory,
   showWelcome,
   system,
 } from './messages';
@@ -121,7 +122,9 @@ function sessionRow(s: Session): HTMLElement {
     meta.append(badge);
   }
   const mode = s.mode ?? 'coach';
-  if (mode === 'boost') {
+  if (mode === 'writing') {
+    meta.append(el('span', 'session-mode session-mode--writing', t('mode.writing')));
+  } else if (mode === 'boost') {
     meta.append(el('span', 'session-mode session-mode--boost', t('mode.boost')));
   } else if (mode === 'translate') {
     // 翻译会话也不打分：徽标说明它是什么，比标一个角色名有用。
@@ -394,6 +397,7 @@ export async function openSession(s: Session): Promise<void> {
   try {
     store.session = s;
     store.chatHistory = [];
+    store.articleParagraphs = [];
     store.lastAnswerRow = null;
     localStorage.setItem(ACTIVE_KEY, s.id);
     // 会话自带模式：点开一段自由对话，界面就该切到自由对话。
@@ -407,15 +411,20 @@ export async function openSession(s: Session): Promise<void> {
       history = null;
     }
     if (history) {
-      renderRestoredHistory(history);
-      store.chatHistory = history.messages
-        // 只把用户与对方的英文回复放回上下文：
-        // 中文提示（小译）是插在旁边的话，不进英语对话。
-        .filter(
-          (m): m is MessageRecord & { role: 'user' | 'assistant' } =>
-            m.role === 'user' || m.role === 'assistant',
-        )
-        .map((m) => ({ role: m.role, content: m.content }));
+      if (store.mode === 'writing') {
+        renderWritingHistory(history);
+        store.chatHistory = [];
+      } else {
+        renderRestoredHistory(history);
+        store.chatHistory = history.messages
+          // 只把用户与对方的英文回复放回上下文：
+          // 中文提示（小译）是插在旁边的话，不进英语对话。
+          .filter(
+            (m): m is MessageRecord & { role: 'user' | 'assistant' } =>
+              m.role === 'user' || m.role === 'assistant',
+          )
+          .map((m) => ({ role: m.role, content: m.content }));
+      }
     } else {
       showWelcome();
       // 快照可能为空（后端没给或命令失败），这时就没有上一轮可以补展示。

@@ -1348,6 +1348,96 @@ button {
   font-size: var(--fs-xs);
 }
 
+/* ---------- 写作模式：一段一卡，英文正文为主、原稿折叠 ---------- */
+.writing-card {
+  width: min(100%, 760px);
+  margin: 0 auto var(--sp-5);
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--line-border);
+  border-radius: var(--r-lg);
+  background: var(--surface-raise);
+}
+
+.writing-card.adopted {
+  border-left: 3px solid var(--accent);
+}
+
+.writing-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+
+.writing-card-title {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text-dim);
+}
+
+.writing-card.adopted .writing-card-title {
+  color: var(--accent);
+}
+
+.writing-card-tools,
+.writing-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.writing-adopt {
+  color: var(--accent);
+}
+
+.writing-card-draft,
+.writing-card-text {
+  white-space: pre-wrap;
+  font-family: var(--font-read);
+  line-height: 1.7;
+}
+
+.writing-card-draft {
+  color: var(--text-read);
+}
+
+.writing-card-text {
+  font-size: var(--fs-md);
+  color: var(--text);
+}
+
+.writing-card-result {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line-soft);
+}
+
+.writing-card-actions {
+  margin-top: var(--sp-3);
+}
+
+.writing-card-original {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-xs);
+  color: var(--text-faint);
+}
+
+.writing-card-original summary {
+  cursor: pointer;
+}
+
+.writing-card-original div {
+  margin-top: var(--sp-2);
+  line-height: 1.6;
+}
+
+.writing-empty {
+  padding: var(--sp-6);
+  text-align: center;
+  color: var(--text-faint);
+}
+
 .msg-system {
   justify-content: center;
   align-items: center;

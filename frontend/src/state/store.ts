@@ -70,6 +70,8 @@ export interface StoreState {
   lastAnswerRow: HTMLElement | null;
   /** 对话上下文：陪练与自由模式共用，保证多轮连贯。 */
   chatHistory: ChatMessage[];
+  /** Accepted English paragraphs of the current article, used as writing context. */
+  articleParagraphs: string[];
   /** 语音输入状态。 */
   micState: MicState;
   /** 浏览器语音识别实例。 */
@@ -101,6 +103,7 @@ export const store: StoreState = {
   theme: 'system',
   lastAnswerRow: null,
   chatHistory: [],
+  articleParagraphs: [],
   micState: 'idle',
   browserAsr: null,
   recorder: null,

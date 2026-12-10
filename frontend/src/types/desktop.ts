@@ -60,7 +60,7 @@ export interface MachineSnapshot {
  * 会话模式：陪练（有打分、单次提交即反馈）、助力（只聊天，气泡下给更优表达）
  * 与翻译（用户说母语，系统在气泡下给出目标语言译文，对方用目标语言接话）。
  */
-export type SessionMode = 'coach' | 'boost' | 'translate';
+export type SessionMode = 'coach' | 'boost' | 'translate' | 'writing';
 
 export interface Session {
   id: string;
@@ -94,7 +94,8 @@ export type SessionFilter =
   | 'recent'
   | 'coach'
   | 'boost'
-  | 'translate';
+  | 'translate'
+  | 'writing';
 
 export interface TurnRecord {
   id: string;
@@ -112,9 +113,9 @@ export interface MessageRecord {
   /**
    * `hint` 是陪练里那个说中文的提示助手；`translation` 是翻译模式下
    * 贴在用户气泡下的译文，`upgrade` 是助力模式下贴在用户气泡下的更优表达。
-   * 三者都不进对话上下文。
+   * 三者都不进对话上下文。`polished` is the adopted English paragraph in writing mode.
    */
-  role: 'user' | 'assistant' | 'hint' | 'translation' | 'upgrade';
+  role: 'user' | 'assistant' | 'hint' | 'translation' | 'upgrade' | 'polished';
   content: string;
   created_at: number;
 }

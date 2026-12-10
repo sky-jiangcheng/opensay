@@ -1165,6 +1165,11 @@
   background: var(--hint-soft);
 }
 
+.session-mode--writing {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
 /* ---------- 侧栏拖拽把手 ---------- */
 
 .side-resize {

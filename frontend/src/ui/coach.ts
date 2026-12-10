@@ -6,7 +6,7 @@
  */
 import { api, ApiError } from '../bridge';
 import { t } from '../i18n';
-import { byId } from '../lib/dom';
+import { byId, el } from '../lib/dom';
 import { followUpQuestion } from '../lib/feedback';
 import { stateLabel } from '../lib/labels';
 import { authoritativeVerdict, wasReleased } from '../lib/verdict';
@@ -28,7 +28,11 @@ import {
   showThinking,
   showWelcome,
   system,
+  addWritingDraft,
+  markWritingAdopted,
+  showWritingResult,
   type ErrorAction,
+  type WritingCardActions,
 } from './messages';
 import { openSettings } from './settings';
 import { renderGoal, renderHeader, updateSendState, showChatView } from './shell';
@@ -486,6 +490,7 @@ export async function newSession(): Promise<void> {
   store.session = null;
   store.snapshot = null;
   store.chatHistory = [];
+  store.articleParagraphs = [];
   store.lastAnswerRow = null;
   localStorage.removeItem(ACTIVE_KEY);
   // 在轨迹 / 洞察页点「新对话」也要回到对话视图，欢迎页才看得见。
@@ -514,6 +519,11 @@ export async function send(): Promise<void> {
 
   if (!store.session && store.mode === 'translate') {
     await startTranslateSession(text);
+    return;
+  }
+
+  if (!store.session && store.mode === 'writing') {
+    await startWritingSession(text);
     return;
   }
 
@@ -557,6 +567,10 @@ export async function send(): Promise<void> {
     return;
   }
 
+  if (store.mode === 'writing') {
+    addWritingDraft(text, writingCardActions());
+    return;
+  }
   if (store.mode === 'boost') {
     await runBoostChat(text);
     return;
@@ -631,4 +645,116 @@ export async function startTranslateSession(first: string): Promise<void> {
   }
   store.busy = false;
   await runTranslateChat(first);
+}
+
+function writingCardActions(): WritingCardActions {
+  return {
+    onPolish: (card) => void polishWritingDraft(card),
+    onEdit: (card) => {
+      const input = byId<HTMLTextAreaElement>('input');
+      input.value = card.dataset.draft ?? '';
+      card.remove();
+      input.focus();
+      updateSendState();
+    },
+    onRemove: (card) => card.remove(),
+  };
+}
+
+export async function startWritingSession(first: string): Promise<void> {
+  store.busy = true;
+  renderHeader();
+  try {
+    const created = await api.startSession(t('writing.articleTopic'), null, 'writing');
+    store.session = created;
+    store.snapshot = await api.snapshot();
+    store.chatHistory = [];
+    store.articleParagraphs = [];
+    store.lastAnswerRow = null;
+    localStorage.setItem(ACTIVE_KEY, created.id);
+    await refreshSessions();
+    renderHeader();
+    renderGoal();
+  } catch (e) {
+    byId<HTMLTextAreaElement>('input').value = first;
+    showError(t('chat.createFailed'), errorMessage(e), [
+      { label: t('action.openSettings'), onClick: openSettings },
+    ]);
+    store.busy = false;
+    renderHeader();
+    updateSendState();
+    return;
+  }
+  store.busy = false;
+  addWritingDraft(first, writingCardActions());
+  renderHeader();
+  updateSendState();
+}
+
+async function polishWritingDraft(card: HTMLElement): Promise<void> {
+  const draft = card.dataset.draft?.trim() ?? '';
+  if (!draft || store.busy || !store.session) return;
+  const result = card.querySelector<HTMLElement>('.writing-card-result');
+  result?.classList.remove('hidden');
+  result?.replaceChildren(el('div', 'writing-card-text typing', t('writing.polishing')));
+  clearError();
+  store.busy = true;
+  renderHeader();
+  try {
+    const polished = (
+      await api.polishParagraph(store.session.topic, draft, [...store.articleParagraphs])
+    ).trim();
+    if (!polished) throw new Error('Empty polish result');
+    showWritingResult(
+      card,
+      polished,
+      () => void adoptWritingParagraph(card, polished),
+      () => void polishWritingDraft(card),
+    );
+  } catch (e) {
+    result?.classList.add('hidden');
+    showError(t('chat.failed'), errorMessage(e), [
+      {
+        label: t('action.retry'),
+        onClick: () => {
+          clearError();
+          void polishWritingDraft(card);
+        },
+      },
+      { label: t('action.openSettings'), onClick: openSettings },
+    ]);
+  } finally {
+    store.busy = false;
+    renderHeader();
+    updateSendState();
+  }
+}
+
+async function adoptWritingParagraph(card: HTMLElement, polished: string): Promise<void> {
+  const draft = card.dataset.draft?.trim() ?? '';
+  if (!draft || card.classList.contains('adopted') || store.busy) return;
+  clearError();
+  store.busy = true;
+  renderHeader();
+  try {
+    await api.recordMessage('user', draft);
+    await api.recordMessage('polished', polished);
+    store.articleParagraphs.push(polished);
+    markWritingAdopted(card, store.articleParagraphs.length, polished);
+    await refreshSessions();
+  } catch (e) {
+    showError(t('chat.failed'), errorMessage(e), [
+      {
+        label: t('action.retry'),
+        onClick: () => {
+          clearError();
+          void adoptWritingParagraph(card, polished);
+        },
+      },
+    ]);
+  } finally {
+    store.busy = false;
+    renderHeader();
+    updateSendState();
+  }
 }

@@ -31,7 +31,7 @@ export type View = 'practice' | 'insights' | 'settings';
 export type PracticeTab = 'chat' | 'timeline';
 
 /** 输入区模式：陪练（打分）、助力（气泡下给更优表达），或翻译（母语进、目标语言出）。 */
-export type Mode = 'coach' | 'boost' | 'translate';
+export type Mode = 'coach' | 'boost' | 'translate' | 'writing';
 
 /** 主题选择。 */
 export type Theme = 'system' | 'light' | 'dark';
