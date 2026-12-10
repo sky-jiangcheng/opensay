@@ -5,17 +5,23 @@
 //! 流式输出统一走 token 回调，由调用方决定渲染方式（终端 stdout / Tauri 事件）。
 
 use opensay_core::{
-    chat_system_prompt, coach_feedback_fallback, coach_feedback_prompt, define_word_prompt,
-    define_word_user_message, deviates_from_target, hint_system_prompt, hint_user_message,
-    language_retry_hint, level_assessment_prompt, level_assessment_user_message,
-    parse_level_assessment, parse_report, parse_session_review, parse_word_entry,
+    boost_paired_system_prompt, boost_paired_user_message, chat_system_prompt,
+    coach_feedback_fallback, coach_feedback_prompt, coach_turn_system_prompt,
+    coach_turn_user_message, define_word_prompt, define_word_user_message, deviates_from_target,
+    hint_system_prompt, hint_user_message, language_retry_hint, level_assessment_prompt,
+    level_assessment_user_message, parse_boost_reply, parse_coach_turn, parse_level_assessment,
+    parse_report, parse_session_review, parse_translate_reply, parse_word_entry,
     score_system_prompt, score_user_message, session_review_prompt, session_review_user_message,
-    translate_chat_system_prompt, translation_prompt, translation_user_message, CoachError, Config,
+    translate_chat_system_prompt, translate_paired_system_prompt, translate_paired_user_message,
+    translation_prompt, translation_user_message, BoostReply, CoachError, CoachTurn, Config,
     LevelAssessment, MachineSnapshot, MistakeItem, ModelEndpoint, ProgressOverview, ProgressScore,
     ScoreReport, Secret, Session, SessionExport, SessionFilter, SessionHistory, SessionMode,
-    SessionSort, Thresholds, TurnRecord, WordEntry,
+    SessionSort, Thresholds, TranslateReply, TurnRecord, WordEntry,
 };
-use opensay_model::{json_with_retry, score_with_retry, ChatMessage, OpenAiClient, RetryPolicy};
+use opensay_model::{
+    json_with_retry, json_with_retry_messages, score_with_retry, ChatMessage, OpenAiClient,
+    RetryPolicy,
+};
 use std::collections::HashMap;
 
 use crate::{CoachHandle, PersistMeta};
@@ -327,6 +333,59 @@ impl CoachService {
         self.apply_score(config, report, topic, answer, mode).await
     }
 
+    /// 陪练模式的一次交互：**同一次调用**里拿到打分与对方角色接话。
+    ///
+    /// 原本是两次往返：先 `score_answer` 打分，再把分数交给对话模型
+    /// （`coach_feedback_prompt` + `chat_stream`）生成老师反馈。两次网络 +
+    /// 两次推理，用户体感就是「说完话要等半天」。合并成一次 JSON 调用后，
+    /// 分数、评语、升级表达与接话同时返回，界面一次填充。
+    ///
+    /// 返回的 `CoachTurn.report` 由调用方走原有的 `apply_score` 落库，
+    /// 状态机与历史记录与旧链路完全一致，只少了一次往返。
+    pub async fn coach_turn(
+        &self,
+        config: &Config,
+        topic: &str,
+        answer: &str,
+        recent: &str,
+    ) -> Result<CoachTurn, CoachError> {
+        let endpoint = config.model.chat_endpoint();
+        let api_key = Self::api_key(&endpoint);
+        let rubric = &config.correction.rubric;
+        let system = coach_turn_system_prompt(
+            rubric,
+            Self::persona(config),
+            Self::role(config),
+            config.app.language,
+            config.app.ui_language,
+        );
+        let user = coach_turn_user_message(topic, answer, recent);
+
+        tracing::info!(topic = %topic, model = %endpoint.model_id, "开始打分+接话（单次交互）");
+
+        let turn = json_with_retry(
+            &self.model,
+            &endpoint,
+            api_key.as_deref(),
+            &system,
+            &user,
+            RetryPolicy::default(),
+            |raw| {
+                parse_coach_turn(raw, rubric).map_err(|e| opensay_model::ModelError::Truncated {
+                    detail: format!("打分+接话结果解析失败：{e}"),
+                    hint_max_tokens: None,
+                })
+            },
+        )
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "打分+接话失败");
+            CoachError::from(e)
+        })?;
+
+        Ok(turn)
+    }
+
     /// 完整评分链路：组装 Prompt → 带重试调模型 → 投递 Actor 落库。
     pub async fn score_answer(
         &self,
@@ -543,6 +602,117 @@ impl CoachService {
         Ok(normalize_translation(text, &translated, mode))
     }
 
+    /// 翻译模式的一次调用：**同时**返回译文与角色续聊的回复。
+    ///
+    /// 译文与对话原本是两条独立请求，界面要等两次往返，容易出现
+    /// 「对话内容先出来、译文反而更晚」的卡顿。合并成一次 JSON 调用后，
+    /// 译文与回复同源同时返回，界面一次填充，对话更顺。
+    ///
+    /// 走**对话**端点：这是「随手一句口译 + 接话」，要快、要自然，
+    /// 不该占用低温度的打分链路。历史上下文一并带上，译文才符合语境。
+    pub async fn translate_chat(
+        &self,
+        config: &Config,
+        history: Vec<ChatMessage>,
+        text: &str,
+        mode: SessionMode,
+    ) -> Result<TranslateReply, CoachError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CoachError::Internal("要翻译的内容不能为空".to_string()));
+        }
+        let endpoint = config.model.chat_endpoint();
+        let api_key = Self::api_key(&endpoint);
+        tracing::info!(chars = text.chars().count(), "开始翻译并续聊");
+
+        let mut messages = Vec::with_capacity(history.len() + 2);
+        messages.push(ChatMessage::system(translate_paired_system_prompt(
+            Self::persona(config),
+            Self::role(config),
+            config.app.language,
+            config.app.ui_language,
+        )));
+        messages.extend(history);
+        messages.push(ChatMessage::user(translate_paired_user_message(text)));
+
+        let reply = json_with_retry_messages(
+            &self.model,
+            &endpoint,
+            api_key.as_deref(),
+            messages,
+            RetryPolicy::default(),
+            |raw| {
+                parse_translate_reply(raw).map_err(|e| opensay_model::ModelError::Truncated {
+                    detail: format!("翻译+续聊结果解析失败：{e}"),
+                    hint_max_tokens: None,
+                })
+            },
+        )
+        .await
+        .map_err(CoachError::from)?;
+
+        // 译文仍按翻译模式的老规矩收拾：去引号、去前缀、去原文复述。
+        let translation = normalize_translation(text, &reply.translation, mode);
+        Ok(TranslateReply {
+            translation,
+            reply: reply.reply.trim().to_string(),
+        })
+    }
+
+    /// 助力模式的一次调用：**同时**返回气泡下的更优表达与角色续聊的回复。
+    ///
+    /// 用户每发一句，模型一次给出「更高级、更地道的表达」并直接接话，
+    /// 两件事同源同时返回，界面一次填充；回复里会按语境提出问题引导对话。
+    pub async fn boost_chat(
+        &self,
+        config: &Config,
+        history: Vec<ChatMessage>,
+        text: &str,
+        mode: SessionMode,
+    ) -> Result<BoostReply, CoachError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CoachError::Internal("要助力的内容不能为空".to_string()));
+        }
+        let endpoint = config.model.chat_endpoint();
+        let api_key = Self::api_key(&endpoint);
+        tracing::info!(
+            mode = mode.as_str(),
+            chars = text.chars().count(),
+            "开始生成更优表达并续聊"
+        );
+
+        let mut messages = Vec::with_capacity(history.len() + 2);
+        messages.push(ChatMessage::system(boost_paired_system_prompt(
+            Self::persona(config),
+            Self::role(config),
+            config.app.language,
+        )));
+        messages.extend(history);
+        messages.push(ChatMessage::user(boost_paired_user_message(text)));
+
+        let reply = json_with_retry_messages(
+            &self.model,
+            &endpoint,
+            api_key.as_deref(),
+            messages,
+            RetryPolicy::default(),
+            |raw| {
+                parse_boost_reply(raw).map_err(|e| opensay_model::ModelError::Truncated {
+                    detail: format!("更优表达+续聊结果解析失败：{e}"),
+                    hint_max_tokens: None,
+                })
+            },
+        )
+        .await
+        .map_err(CoachError::from)?;
+
+        Ok(BoostReply {
+            upgrade: reply.upgrade.trim().to_string(),
+            reply: reply.reply.trim().to_string(),
+        })
+    }
+
     /// 生成一条中文提示：陪练里那个说中文的角色（小译）的话。
     ///
     /// 素材来自刚落库的那一轮打分——**不**由调用方转手传进来，
@@ -592,11 +762,7 @@ impl CoachService {
                 config.app.language,
                 config.app.ui_language,
             )),
-            None => Ok(coach_feedback_fallback(
-                topic,
-                answer,
-                config.app.language,
-            )),
+            None => Ok(coach_feedback_fallback(topic, answer, config.app.language)),
         }
     }
 
@@ -760,7 +926,14 @@ fn normalize_translation(source: &str, raw: &str, mode: SessionMode) -> String {
         .to_string();
 
     // 「Translation: xxx」「译文：xxx」这类前缀：只留冒号后面的那一句。
-    for prefix in ["Translation:", "translation:", "译文：", "译文:", "翻译：", "翻译:"] {
+    for prefix in [
+        "Translation:",
+        "translation:",
+        "译文：",
+        "译文:",
+        "翻译：",
+        "翻译:",
+    ] {
         if let Some(rest) = text.strip_prefix(prefix) {
             text = rest.trim().to_string();
         }
@@ -794,7 +967,8 @@ fn normalize_translation(source: &str, raw: &str, mode: SessionMode) -> String {
 /// 老师说的话标成「老师」，用户说的标成「我」；有分数的轮次附上分数，
 /// 模型才知道哪一句说得不好。中文提示（小译）单独标名，
 /// 免得复盘把它当成对方说的话。
-fn build_transcript(history: &SessionHistory) -> String {    let mut lines: Vec<String> = Vec::new();
+fn build_transcript(history: &SessionHistory) -> String {
+    let mut lines: Vec<String> = Vec::new();
     for message in &history.messages {
         let text = message.content.trim();
         if text.is_empty() {
@@ -874,10 +1048,7 @@ mod tests {
     fn non_translate_modes_are_left_untouched() {
         // 这条清洗只服务于翻译气泡：别的模式传进来什么就返回什么。
         let raw = "Translation: whatever the model said.";
-        assert_eq!(
-            normalize_translation("原文", raw, SessionMode::Coach),
-            raw
-        );
+        assert_eq!(normalize_translation("原文", raw, SessionMode::Coach), raw);
     }
 
     #[test]

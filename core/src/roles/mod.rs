@@ -271,7 +271,11 @@ mod tests {
 
     #[test]
     fn opening_line_fills_the_topic() {
-        let line = opening_line(Some(RoleId::Teacher), Language::En, "  Describe your hometown  ");
+        let line = opening_line(
+            Some(RoleId::Teacher),
+            Language::En,
+            "  Describe your hometown  ",
+        );
         assert!(
             line.contains("Describe your hometown"),
             "开场白没有带上话题"

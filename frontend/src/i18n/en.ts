@@ -98,10 +98,10 @@ export const en: Record<keyof typeof zh, string> = {
   'tools.dict': 'Look up',
   'model.loading': 'Loading model…',
   'mode.coach': 'Coach',
-  'mode.free': 'Free chat',
+  'mode.boost': 'Boost',
   'mode.translate': 'Translate',
-  'mode.coachTip': 'Scored and corrected — pass to move on',
-  'mode.freeTip': 'Just chatting, no scoring',
+  'mode.coachTip': 'Scored and corrected — one answer, immediate feedback',
+  'mode.boostTip': 'A polished expression under each line, plus a live reply',
   'mode.translateTip': 'Write your language, get a reply in the target one',
   'goal.translateNote': 'No scoring · replies in {target}',
   'placeholder.translate': 'Write in {native} — I will translate it into {target}…',
@@ -111,6 +111,12 @@ export const en: Record<keyof typeof zh, string> = {
   'translate.retry': 'Retry translation',
   'translate.speakTitle': 'Read this translation aloud',
   'translate.copyTitle': 'Copy this translation',
+  'boost.label': 'Polished expression',
+  'boost.thinking': 'Polishing…',
+  'boost.failed': "Couldn't polish this line",
+  'boost.retry': 'Retry polishing',
+  'boost.speakTitle': 'Read this polished expression aloud',
+  'boost.copyTitle': 'Copy this polished expression',
   'welcome.translateTitle': 'Say what you can, practise what you want',
   'welcome.translateBody':
     'You write in {native}; I put the {target} version under your bubble and the other side answers in {target}. No scoring, and no need to write {target} first.',
@@ -330,12 +336,12 @@ export const en: Record<keyof typeof zh, string> = {
   'header.round': 'Round {round}',
   'header.partner': 'Practising with {name}',
   'placeholder.answer': 'Write your answer in English…',
-  'placeholder.freeChat': 'Type anything in English to start chatting…',
+  'placeholder.boost': 'Type anything to chat — a polished expression follows…',
   'placeholder.topic': 'Enter a practice topic, e.g. Describe your weekend',
   'goal.dimsFallback': 'Grammar / Natural wording / Sentence variety / Coherence',
   'goal.selectTopic': 'Pick a topic to start',
   'goal.dims': 'Scored on {dims}',
-  'goal.freeNote': 'No scoring, just language exchange',
+  'goal.boostNote': 'No scoring — a polished expression for every line',
   'goal.target': 'This round',
   'goal.answer': 'Answer in {lang}',
   'language.en': 'English',
@@ -436,10 +442,10 @@ export const en: Record<keyof typeof zh, string> = {
   'score.needsCorrection': 'Needs revision ({n}/{max})—improve and send again.',
   'chat.started': 'Session started: {topic}',
   'chat.createFailed': "Couldn't create a session",
-  'chat.freeTopic': 'Free chat',
-  'chat.freeStarted':
-    'Free chat started. No scoring here—switch back to Coach for scored practice.',
-  'chat.freeCreateFailed': "Couldn't start free chat",
+  'chat.boostTopic': 'Boost chat',
+  'chat.boostStarted':
+    'Boost chat started. Every line gets a polished expression, and your partner keeps replying.',
+  'chat.boostCreateFailed': "Couldn't start boost chat",
 
   'mic.idle': '🎙 Voice input',
   'mic.preparing': '… Preparing',
@@ -538,8 +544,8 @@ export const en: Record<keyof typeof zh, string> = {
   'assessment.applied': '{name} is now your partner, and the topic is filled in.',
   'assessment.applyFailed': 'Could not apply: {msg}',
   'assessment.failed': 'Assessment failed: {msg}',
-  'welcome.freeTitle': 'What do you want to talk about?',
-  'welcome.freeBody':
-    'Free chat is just language exchange — no scores, no corrections. Say anything, your partner keeps the conversation going.',
+  'welcome.boostTitle': 'What do you want to talk about?',
+  'welcome.boostBody':
+    'Boost mode is just language exchange — no scores, no corrections. Say anything; a more polished, natural expression appears under your line, and your partner keeps the conversation going.',
 
 };

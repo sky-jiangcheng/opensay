@@ -55,6 +55,20 @@ pub struct ScoreReport {
     pub alternatives: Vec<String>,
 }
 
+/// 陪练模式一次交互的完整结果：打分 + 对方角色接话的回复。
+///
+/// 原本「打分」与「对话者接话」是两次 provider 往返（先打分拿到分，
+/// 再把分交给对话模型生成反馈），用户要等两次网络和两次推理。
+/// 合并成一次调用后，分数与接话同时返回，界面一次填充，体感明显更快。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CoachTurn {
+    /// 这一次表达的打分。
+    pub report: ScoreReport,
+    /// 对话者（老师 / 妈妈 / 同学…）用目标语言接话的回复。
+    #[serde(default)]
+    pub reply: String,
+}
+
 /// 判定结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -194,6 +208,42 @@ pub fn parse_report(raw: &str, rubric: &Rubric) -> Result<ScoreReport, ScoringEr
         upgrade: pick_upgrade(&value),
         alternatives: pick_alternatives(&value),
     })
+}
+
+/// 解析「打分 + 接话」的一次性返回。
+///
+/// 结构与 `parse_report` 相同，只是多了一个 `reply` 字段：
+/// - 有 `dimensions` 就正常打分；
+/// - 没有 `dimensions` 但直接给了 `reply`，说明模型把两件事分开写了，
+///   按解析失败处理，交给重试——宁可重问一次，也不能凭空造一个分数。
+pub fn parse_coach_turn(raw: &str, rubric: &Rubric) -> Result<CoachTurn, ScoringError> {
+    let report = parse_report(raw, rubric)?;
+    let value: Value = {
+        let cleaned = strip_code_fence(raw);
+        match serde_json::from_str(cleaned) {
+            Ok(v) => v,
+            Err(_) => match extract_json(cleaned) {
+                Some(found) => serde_json::from_str(found)?,
+                None => {
+                    return Ok(CoachTurn {
+                        report,
+                        reply: String::new(),
+                    })
+                }
+            },
+        }
+    };
+    let reply = value
+        .as_object()
+        .and_then(|obj| {
+            ["reply", "response", "answer", "coach_reply", "say"]
+                .iter()
+                .find_map(|k| obj.get(*k).and_then(Value::as_str))
+        })
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_string();
+    Ok(CoachTurn { report, reply })
 }
 
 /// 取「升级表达」。字段名各家模型写法不一，都认。
@@ -481,5 +531,53 @@ mod tests {
         assert_eq!(mk(85).verdict(&t), Verdict::Confirmed);
         assert_eq!(mk(89).verdict(&t), Verdict::Confirmed);
         assert_eq!(mk(90).verdict(&t), Verdict::AutoPassed);
+    }
+
+    #[test]
+    fn coach_turn_parses_score_and_reply_together() {
+        // 一次交互同时返回打分与接话：这是陪练提速的核心契约。
+        let raw = r#"{"dimensions":[{"name":"语法","score":80,"comment":"时态"},
+            {"name":"用词地道性","score":75,"comment":"可更自然"},
+            {"name":"句式多样性","score":70,"comment":"稍单调"},
+            {"name":"连贯性","score":85,"comment":"连贯"}],
+            "upgrade":"I went to the park last weekend.",
+            "alternatives":["Last weekend I visited the park."],
+            "reply":"Sounds lovely! What did you enjoy most there?"}"#;
+        let turn = parse_coach_turn(raw, &rubric()).unwrap();
+        assert_eq!(turn.report.dimensions.len(), 4);
+        assert_eq!(turn.report.total, 78);
+        assert_eq!(
+            turn.report.upgrade.as_deref(),
+            Some("I went to the park last weekend.")
+        );
+        assert_eq!(turn.report.alternatives.len(), 1);
+        assert_eq!(turn.reply, "Sounds lovely! What did you enjoy most there?");
+    }
+
+    #[test]
+    fn coach_turn_accepts_alternate_reply_keys() {
+        let raw = r#"{"dimensions":[{"name":"语法","score":90}],
+            "response":"That sounds fun."}"#;
+        let turn = parse_coach_turn(raw, &rubric()).unwrap();
+        // 缺的维度按 0 分计入，总分因此远低于 90；这里只断言「分数被解析出来」。
+        assert_eq!(turn.report.dimensions[0].score, 90);
+        assert!(turn.report.total > 0);
+        assert_eq!(turn.reply, "That sounds fun.");
+    }
+
+    #[test]
+    fn coach_turn_without_reply_leaves_it_empty() {
+        // 模型只回了分数：分数照用，接话留空由界面兜底，不算失败。
+        let raw = r#"{"dimensions":[{"name":"语法","score":88,"comment":"不错"}]}"#;
+        let turn = parse_coach_turn(raw, &rubric()).unwrap();
+        assert_eq!(turn.report.dimensions[0].score, 88);
+        assert!(turn.reply.is_empty());
+    }
+
+    #[test]
+    fn coach_turn_without_dimensions_is_an_error() {
+        // 只有 reply、没有维度 = 输出不合规：宁可重问，也不能造一个分数。
+        let raw = r#"{"reply":"Nice to meet you."}"#;
+        assert!(parse_coach_turn(raw, &rubric()).is_err());
     }
 }

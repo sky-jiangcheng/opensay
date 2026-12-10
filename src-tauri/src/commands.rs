@@ -5,11 +5,12 @@
 use opensay_app::{CoachService, StreamEvent};
 use opensay_core::{
     build_provider_config, ensure_master_key, expand_tilde, AsrEngine, AsrError, AsrResult,
-    AsrTranscriber, ChatOverride, CoachError, Config, ErrorPayload, Language, LevelAssessment,
-    MachineSnapshot, MistakeItem, Persona, ProgressOverview, ProviderConfigRequest, ProviderId,
-    ProviderInfo, RoleId, RoleInfo, ScoreReport, Session, SessionExport, SessionFilter,
-    SessionHistory, SessionMode, SessionReview, SessionSort, Thresholds, TtsEngine, TtsRequest,
-    TtsSynthesizer, TurnRecord, UiLanguage, WordEntry,
+    AsrTranscriber, ChatOverride, CoachError, CoachTurn, Config, ErrorPayload, Language,
+    LevelAssessment, MachineSnapshot, MistakeItem, Persona, ProgressOverview,
+    ProviderConfigRequest, ProviderId, ProviderInfo, RoleId, RoleInfo, ScoreReport, Session,
+    SessionExport, SessionFilter, SessionHistory, SessionMode, SessionReview, SessionSort,
+    Thresholds, TtsEngine, TtsRequest, TtsSynthesizer, TurnRecord, UiLanguage, WordEntry,
+    BoostReply, TranslateReply,
 };
 use opensay_model::{ChatMessage, HttpAsrEngine, HttpTtsEngine, OpenAiClient};
 use tauri::State;
@@ -464,7 +465,7 @@ pub async fn cancel_submit(state: State<'_, AppState>) -> Result<MachineSnapshot
     Ok(state.service.cancel_submit().await?)
 }
 
-/// 记录一条对话消息（用户自由对话或老师回复），供恢复会话使用。
+/// 记录一条对话消息（用户在助力模式的发言或老师回复），供恢复会话使用。
 #[tauri::command]
 pub async fn record_message(
     state: State<'_, AppState>,
@@ -607,8 +608,8 @@ pub async fn chat_stream(
 
 /// 翻译模式：把用户这句母语翻成目标语言，贴在气泡下方。
 ///
-/// 与对话分开两条命令：译文要**先于**对方回复出现在界面上，
-/// 又不能混进对话上下文（否则对方会照抄译文）。分开后两件事互不阻塞。
+/// 保留为单点翻译能力；翻译模式的对话主链路走 [`translate_chat`]，
+/// 译文与回复合并成一次调用，避免两者先后不齐。
 #[tauri::command]
 pub async fn translate_text(
     state: State<'_, AppState>,
@@ -619,6 +620,59 @@ pub async fn translate_text(
     Ok(state
         .service
         .translate_text(&config, &text, parse_mode(mode))
+        .await?)
+}
+
+/// 陪练模式的一次交互：同一次调用里拿到打分与对方角色接话。
+///
+/// 原本打分与接话是两次往返（先打分、再把分数交给对话模型），
+/// 合并后用户只等一次推理，界面一次拿到分数、评语与老师回复。
+#[tauri::command]
+pub async fn coach_turn(
+    state: State<'_, AppState>,
+    topic: String,
+    answer: String,
+    recent: Option<String>,
+) -> Result<CoachTurn, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state
+        .service
+        .coach_turn(&config, &topic, &answer, recent.as_deref().unwrap_or(""))
+        .await?)
+}
+
+/// 翻译模式的一次调用：同时返回译文与角色续聊的回复。
+///
+/// 译文与对话合并成一次推理，二者同时返回，不再出现「对话内容先出、
+/// 译文反而更晚」的卡顿。
+#[tauri::command]
+pub async fn translate_chat(
+    state: State<'_, AppState>,
+    history: Vec<ChatMessage>,
+    text: String,
+    mode: Option<String>,
+) -> Result<TranslateReply, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state
+        .service
+        .translate_chat(&config, history, &text, parse_mode(mode))
+        .await?)
+}
+
+/// 助力模式的一次调用：同时返回气泡下的更优表达与角色续聊的回复。
+///
+/// 用户每发一句，模型一次给出更高级、更地道的表达并直接接话。
+#[tauri::command]
+pub async fn boost_chat(
+    state: State<'_, AppState>,
+    history: Vec<ChatMessage>,
+    text: String,
+    mode: Option<String>,
+) -> Result<BoostReply, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state
+        .service
+        .boost_chat(&config, history, &text, parse_mode(mode))
         .await?)
 }
 
@@ -727,8 +781,8 @@ fn confirm_threshold(state: &State<'_, AppState>) -> Result<u8, ErrorPayload> {
 
 /// 解析筛选条件；`recent` 固定为最近 7 天。
 ///
-/// `coach` / `free` 是**模式**筛选：陪练与自由对话是两段独立的对话，
-/// 界面切模式时靠它找出那一段最近的历史。
+/// `coach` / `boost` / `translate` 是**模式**筛选：三种模式是三段独立的对话，
+/// 界面切模式时靠它找出那一段最近的历史。`free` 是助力模式的旧名，一并认。
 fn parse_filter(filter: Option<String>, confirm: u8) -> Result<SessionFilter, ErrorPayload> {
     let raw = filter.unwrap_or_default();
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -736,7 +790,7 @@ fn parse_filter(filter: Option<String>, confirm: u8) -> Result<SessionFilter, Er
         "pinned" => Ok(SessionFilter::Pinned),
         "low_score" => Ok(SessionFilter::LowScore(confirm)),
         "coach" => Ok(SessionFilter::Mode(SessionMode::Coach)),
-        "free" => Ok(SessionFilter::Mode(SessionMode::Free)),
+        "boost" | "free" => Ok(SessionFilter::Mode(SessionMode::Boost)),
         "translate" => Ok(SessionFilter::Mode(SessionMode::Translate)),
         "recent" => {
             let now = std::time::SystemTime::now()

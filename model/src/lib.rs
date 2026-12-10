@@ -16,5 +16,7 @@ pub use client::{extract_content, parse_model_ids, OpenAiClient};
 pub use error::ModelError;
 pub use pool::pooled_blocking_client;
 pub use request::{chat_completions_url, models_url, ChatMessage, ChatRequest, ResponseFormat};
-pub use retry::{json_with_retry, retry_with_budget, score_with_retry, RetryPolicy};
+pub use retry::{
+    json_with_retry, json_with_retry_messages, retry_with_budget, score_with_retry, RetryPolicy,
+};
 pub use tts::{HttpTtsEngine, SpeechRequest};

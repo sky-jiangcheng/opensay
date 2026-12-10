@@ -129,6 +129,44 @@ impl OpenAiClient {
         self.chat_json(endpoint, api_key, system, user, true).await
     }
 
+    /// 带完整多轮上下文的一次性 JSON 问答（非流式）。
+    ///
+    /// 助力 / 翻译模式的「一次调用返回两样东西」需要前面的对话做语境，
+    /// 而 [`ask_json`] 只发 system + user 两条，所以单独开一条：
+    /// 结构与 [`chat_json`] 一致，只是消息由调用方给出。
+    pub async fn ask_json_messages(
+        &self,
+        endpoint: &ModelEndpoint,
+        api_key: Option<&str>,
+        messages: Vec<ChatMessage>,
+    ) -> Result<String, ModelError> {
+        let req = ChatRequest {
+            model: endpoint.model_id.clone(),
+            messages,
+            temperature: endpoint.temperature,
+            max_tokens: endpoint.max_tokens,
+            stream: Some(false),
+            response_format: Some(ResponseFormat::json_object()),
+        };
+
+        let body = match self.post_json(endpoint, api_key, &req).await {
+            Err(ModelError::Http { status, body })
+                if mentions_json_mode(&body) && (400..500).contains(&status) =>
+            {
+                tracing::warn!("供应商不支持 response_format=json_object，降级为提示词约束");
+                let plain = ChatRequest {
+                    response_format: None,
+                    ..req
+                };
+                self.post_json(endpoint, api_key, &plain).await?
+            }
+            other => other?,
+        };
+
+        let completion = extract_completion(&body)?;
+        Ok(completion.content)
+    }
+
     /// 非流式 JSON 对话：带 `response_format` 失败时自动降级。
     async fn chat_json(
         &self,

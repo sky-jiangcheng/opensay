@@ -38,18 +38,22 @@ pub use dictionary::{parse_word_entry, DictionaryError, WordEntry};
 pub use error::{CoachError, ErrorPayload, Retryable};
 pub use export::{export_session, session_json, session_markdown, ExportFormat, SessionExport};
 pub use insight::{
-    parse_level_assessment, parse_session_review, InsightError, LevelAssessment, ReviewIssue,
-    SessionReview,
+    parse_boost_reply, parse_level_assessment, parse_session_review, parse_translate_reply,
+    BoostReply, InsightError, LevelAssessment, ReviewIssue, SessionReview, TranslateReply,
 };
 pub use json::extract_json;
-pub use language::{cjk_count, cjk_ratio, deviates_from_target, is_cjk, is_kana, kana_count, looks_chinese};
+pub use language::{
+    cjk_count, cjk_ratio, deviates_from_target, is_cjk, is_kana, kana_count, looks_chinese,
+};
 pub use prompt::{
-    chat_system_prompt, coach_feedback_fallback, coach_feedback_prompt, define_word_prompt,
-    define_word_user_message, follow_up_question, hint_system_prompt, hint_user_message,
+    boost_paired_system_prompt, boost_paired_user_message, chat_system_prompt,
+    coach_feedback_fallback, coach_feedback_prompt, coach_turn_system_prompt,
+    coach_turn_user_message, define_word_prompt, define_word_user_message, follow_up_question,
+    hint_system_prompt, hint_user_message, language_retry_hint, language_rule,
     level_assessment_prompt, level_assessment_user_message, score_system_prompt,
-    score_user_message, session_review_prompt, session_review_user_message, language_retry_hint,
-    language_rule, translate_chat_rule, translate_chat_system_prompt, translation_prompt,
-    translation_user_message, PROMPT_VERSION,
+    score_user_message, session_review_prompt, session_review_user_message, translate_chat_rule,
+    translate_chat_system_prompt, translate_paired_system_prompt, translate_paired_user_message,
+    translation_prompt, translation_user_message, PROMPT_VERSION,
 };
 pub use providers::{
     lookup, lookup_str, provider_infos, ProviderId, ProviderInfo, ProviderOverride, ProviderSpec,
@@ -58,7 +62,9 @@ pub use roles::{
     default_role, hint_companion, opening_line, persona_for, role_infos, HintCompanion, RoleId,
     RoleInfo, HINT_ROLE,
 };
-pub use scoring::{parse_report, DimensionScore, ScoreReport, ScoringError, Verdict};
+pub use scoring::{
+    parse_coach_turn, parse_report, CoachTurn, DimensionScore, ScoreReport, ScoringError, Verdict,
+};
 pub use session::{
     Id, MessageRecord, MistakeItem, PersistedTurn, ProgressOverview, ProgressScore, RepoError,
     ScoreRecord, ScoreWrite, Session, SessionFilter, SessionHistory, SessionMode, SessionRepo,

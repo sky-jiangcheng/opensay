@@ -4,8 +4,8 @@
 use opensay_app::CoachHandle;
 use opensay_core::{
     DimensionScore, Language, PersistedTurn, PracticeState, RepoError, RoleId, ScoreRecord,
-    ScoreReport, Session, SessionFilter, SessionRepo, SessionSort, Thresholds, TurnRecord, TurnWrite,
-    UiLanguage,
+    ScoreReport, Session, SessionFilter, SessionRepo, SessionSort, Thresholds, TurnRecord,
+    TurnWrite, UiLanguage,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

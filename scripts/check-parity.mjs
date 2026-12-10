@@ -125,7 +125,7 @@ const capabilities = [
     cli: ['/review'],
   },
   {
-    label: '自由对话',
+    label: '助力模式',
     tauri: ['chat_stream', 'record_message'],
     bridge: ['chat', 'recordMessage'],
     cli: ['/chat'],
@@ -143,6 +143,27 @@ const capabilities = [
     bridge: ['coachHint'],
     cli: [],
     note: '练习流程自动触发',
+  },
+  {
+    label: '陪练一次交互（打分+接话）',
+    tauri: ['coach_turn', 'apply_score'],
+    bridge: ['coachTurn', 'applyScore'],
+    cli: [],
+    note: '练习流程自动触发',
+  },
+  {
+    label: '助力模式一次交互（表达+接话）',
+    tauri: ['boost_chat'],
+    bridge: ['boostChat'],
+    cli: [],
+    note: '练习流程自动触发',
+  },
+  {
+    label: '翻译模式一次交互（译文+接话）',
+    tauri: ['translate_chat', 'translate_text'],
+    bridge: ['translateChat', 'translate'],
+    cli: [],
+    note: '桌面专有',
   },
   {
     label: '评分 / 下一轮 / 回滚',

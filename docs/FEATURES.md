@@ -81,7 +81,7 @@ Both are stored with the score, so **older records can still be copied**. The "c
 | Export | Markdown / JSON |
 | Restore | Rebuild the state machine from the database and replay the conversation, scorecard, and trail |
 | Review | `analyze_session`: break a whole conversation down into highlights, problems (with better phrasings) and next steps |
-| Mode badge | Every session says whether it is practice or free chat; opening one switches the UI back to that mode |
+| Mode badge | Every session says whether it is practice, boost, or translate; opening one switches the UI back to that mode |
 | Score | Every session carries its latest score (`last_score`); the list shows "score · partner · time" on a second line, and the CLI `/sessions` prints the same |
 
 The desktop app operates in the left sidebar; the CLI equivalents are `/sessions` `/pick` `/pin` `/rename` `/delete` `/export` `/restore`.
@@ -116,7 +116,7 @@ Commands: `list_mistakes` / `low_score_turns` / `progress_overview` / `assess_le
 
 ## 6. Two modes
 
-| | Practice partner | Free chat |
+| | Practice partner | Boost |
 | :--- | :--- | :--- |
 | What it does | Score → keep revising until it passes | Chat only |
 | State machine | Runs the full state machine | Not advanced |
@@ -125,7 +125,7 @@ Commands: `list_mistakes` / `low_score_turns` / `progress_overview` / `assess_le
 
 **The two modes are two separate conversations**: the mode lives on the session (`sessions.mode`), so switching modes restores that mode's most recent session and never carries the previous context over. Every row in the session list carries a mode badge.
 
-The desktop input area switches between "Practice partner / Free chat"; the CLI uses `/chat`.
+The desktop input area switches between "Practice partner / Boost / Translate"; the CLI uses `/chat`.
 
 ---
 
@@ -219,7 +219,7 @@ Logging uses `tracing`, controlled by `RUST_LOG`; the default is `opensay=info,w
 - **Conversation view**: user bubbles are right-aligned; teacher messages include the four-dimension scorecard (with the upgraded expression) and action buttons; Yi's Chinese hint is a different bubble sitting next to the English conversation; restoring a session adds a "current question" card at the end of the stream.
 - **Trail view**: four stats (rounds / average / best / latest), a score line chart (pass line, dots jump to the matching detail row) and a collapsible state-machine log.
 - **Insights view**: the mistakes / progress / assessment sub-tabs (see section 4).
-- **Input area**: goal bar, topic templates, dictionary lookup, practice partner / free chat, voice input, auto read-aloud and send.
+- **Input area**: goal bar, topic templates, dictionary lookup, practice partner / boost / translate, voice input, auto read-aloud and send.
 
 ---
 

@@ -4,10 +4,10 @@
 //! （例如保存老师反馈失败时，一个提示了另一个静默吞掉）。
 //! 现在只有这一份实现，两个前端只负责「怎么显示」。
 
-use opensay_app::{CoachService, StreamEvent};
+use opensay_app::CoachService;
 use opensay_core::{
-    coach_feedback_prompt, follow_up_question, is_released, Config, MachineSnapshot, ScoreReport,
-    SessionMode, Thresholds, Verdict, HINT_ROLE,
+    follow_up_question, is_released, Config, MachineSnapshot, ScoreReport, SessionMode, Thresholds,
+    Verdict, HINT_ROLE,
 };
 
 use opensay_model::ChatMessage;
@@ -89,18 +89,54 @@ where
         return outcome;
     }
 
-    let snapshot = match service
-        .score_answer(
-            config,
-            topic.to_string(),
-            answer.to_string(),
-            SessionMode::Coach,
-        )
-        .await
-    {
-        Ok(s) => s,
+    // 一次交互：同时拿到打分与对方角色接话，省掉第二次推理。
+    let recent = history
+        .iter()
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|m| {
+            format!(
+                "{}：{}",
+                if m.role == "user" { "我" } else { "对方" },
+                m.content
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let (snapshot, coach_reply) = match service.coach_turn(config, topic, answer, &recent).await {
+        Ok(turn) => {
+            let reply = turn.reply.clone();
+            match service
+                .apply_score(
+                    config,
+                    turn.report,
+                    Some(topic.to_string()),
+                    Some(answer.to_string()),
+                    SessionMode::Coach,
+                )
+                .await
+            {
+                Ok(snapshot) => (snapshot, reply),
+                Err(e) => {
+                    if let Err(cancel) = service.cancel_submit().await {
+                        on_event(TurnEvent::Notice(format!("恢复作答状态失败：{cancel}")));
+                    }
+                    on_event(TurnEvent::Notice(format!("打分落库失败：{e}")));
+                    on_event(TurnEvent::Status {
+                        hint: Some("输入回答".to_string()),
+                        busy: Some(false),
+                        state: None,
+                        attempts: None,
+                    });
+                    return outcome;
+                }
+            }
+        }
         Err(e) => {
-            // 打分失败时撤销本次提交，否则状态机会停在 awaiting_score。
             if let Err(cancel) = service.cancel_submit().await {
                 on_event(TurnEvent::Notice(format!("恢复作答状态失败：{cancel}")));
             }
@@ -114,7 +150,6 @@ where
             return outcome;
         }
     };
-
     let thresholds = &config.correction.thresholds;
     let verdict = snapshot
         .last_report
@@ -157,67 +192,22 @@ where
 
     outcome.finished = true;
 
-    on_event(TurnEvent::Status {
-        hint: Some("老师反馈中…".to_string()),
-        state: None,
-        attempts: None,
-        busy: None,
-    });
-
-    let feedback = snapshot
-        .last_report
-        .as_ref()
-        .map(|report| {
-            coach_feedback_prompt(
-                topic,
-                answer,
-                report,
-                config.app.language,
-                config.app.ui_language,
-            )
-        })
-        .unwrap_or_else(|| format!("当前问题：{topic}\n我的回答：{answer}"));
-    history.push(ChatMessage::user(feedback));
-
-    let mut streamed = String::new();
-    let mut coach_reply = String::new();
-    match service
-        .chat_stream(config, history.clone(), SessionMode::Coach, |event| match event {
-            StreamEvent::Token(delta) => {
-                streamed.push_str(delta);
-                on_event(TurnEvent::Token(delta.to_string()));
-            }
-            StreamEvent::Reset => {
-                streamed.clear();
-                on_event(TurnEvent::Reset);
-            }
-        })
-        .await
-    {
-        Ok(text) => {
-            let text = if text.trim().is_empty() {
-                streamed
-            } else {
-                text
-            };
-            if text.trim().is_empty() {
-                history.pop();
-            } else {
-                // 老师反馈落库，保证导出/恢复时对话完整。
-                if let Err(e) = service
-                    .record_message("assistant".to_string(), text.clone())
-                    .await
-                {
-                    on_event(TurnEvent::Notice(format!("保存老师反馈失败：{e}")));
-                }
-                coach_reply = text.clone();
-                history.push(ChatMessage::assistant(text));
-            }
+    // 老师接话已经随打分一起回来：不再发第二次对话请求，直接显示。
+    let coach_reply = coach_reply.trim().to_string();
+    if coach_reply.is_empty() {
+        history.pop();
+        on_event(TurnEvent::Notice(
+            "老师没有接话，本轮只保留评分。".to_string(),
+        ));
+    } else {
+        on_event(TurnEvent::Token(coach_reply.clone()));
+        if let Err(e) = service
+            .record_message("assistant".to_string(), coach_reply.clone())
+            .await
+        {
+            on_event(TurnEvent::Notice(format!("保存老师反馈失败：{e}")));
         }
-        Err(e) => {
-            history.pop();
-            on_event(TurnEvent::Notice(format!("对话失败：{e}")));
-        }
+        history.push(ChatMessage::assistant(coach_reply.clone()));
     }
 
     outcome.coach_reply = coach_reply.clone();

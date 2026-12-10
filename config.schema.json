@@ -236,8 +236,8 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 10,
-              "default": 3,
-              "description": "同一轮允许的最大修改次数，超出后按最佳努力放行，避免用户卡死。"
+              "default": 1,
+              "description": "同一轮允许的最大提交次数。默认 1：用户发一句，教练直接给出更优表达与点评并续聊，不再要求改到达标。"
             }
           }
         }

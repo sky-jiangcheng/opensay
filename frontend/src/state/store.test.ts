@@ -28,8 +28,8 @@ function configWith(confirm: number, auto: number, max: number): Config {
 }
 
 describe('thresholds', () => {
-  it('无配置时回退到 Rust Thresholds::default() 的 85 / 90 / 3', () => {
-    expect(thresholds(null)).toEqual({ confirm: 85, auto: 90, max: 3 });
+  it('无配置时回退到 Rust Thresholds::default() 的 85 / 90 / 1', () => {
+    expect(thresholds(null)).toEqual({ confirm: 85, auto: 90, max: 1 });
   });
 
   it('读取配置里的阈值', () => {
@@ -40,7 +40,7 @@ describe('thresholds', () => {
     const fallback = thresholds(null);
     expect(fallback.confirm).toBe(85);
     expect(fallback.auto).toBe(90);
-    expect(fallback.max).toBe(3);
+    expect(fallback.max).toBe(1);
   });
 });
 

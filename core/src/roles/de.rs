@@ -16,7 +16,8 @@ pub(super) fn content(id: RoleId) -> Content {
                 "Schreib deiner Lehrerin eine E-Mail und bitte um einen Tag frei",
                 "Wenn du ein halbes Jahr im Ausland lernen könntest, was würdest du tun?",
             ],
-            opening: "Hallo, ich bin Grey. Heute üben wir „{topic}“. Erzähl es auf Deutsch, und wir \
+            opening:
+                "Hallo, ich bin Grey. Heute üben wir „{topic}“. Erzähl es auf Deutsch, und wir \
                  feilen gemeinsam daran.",
         },
         RoleId::Classmate => Content {
@@ -31,7 +32,8 @@ pub(super) fn content(id: RoleId) -> Content {
                 "Empfiehl einen Anime oder einen Film, den du liebst",
                 "Wenn morgen eine Prüfung wäre, wie würdest du heute Abend lernen?",
             ],
-            opening: "Hey! „{topic}“ – genau mein Ding. Erzähl es einfach auf Deutsch, denk nicht zu \
+            opening:
+                "Hey! „{topic}“ – genau mein Ding. Erzähl es einfach auf Deutsch, denk nicht zu \
                  viel nach!",
         },
         RoleId::Mum => Content {
@@ -59,7 +61,8 @@ pub(super) fn content(id: RoleId) -> Content {
                 "Sprich mit deinem Vater über eine Fähigkeit, die du lernen willst",
                 "Beschreib eine Reise, die du mit deiner Familie machen möchtest",
             ],
-            opening: "Hey, schön dich zu sehen. Also, „{topic}“ – erzähl es auf Deutsch. Ich höre zu.",
+            opening:
+                "Hey, schön dich zu sehen. Also, „{topic}“ – erzähl es auf Deutsch. Ich höre zu.",
         },
         RoleId::Friend => Content {
             persona: "Du bist Pulu, der kleine Papagei auf Kous Fensterbank. Kurz, sprunghaft und \

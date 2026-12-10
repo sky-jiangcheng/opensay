@@ -120,12 +120,8 @@ impl ModelScorer {
 
 impl Scorer for ModelScorer {
     fn score(&self, case: &GoldCase) -> Result<ScoreReport, CoachError> {
-        let system = score_system_prompt(
-            &self.rubric,
-            self.persona,
-            self.language,
-            self.ui_language,
-        );
+        let system =
+            score_system_prompt(&self.rubric, self.persona, self.language, self.ui_language);
         let user = score_user_message(&case.topic, &case.answer);
         self.rt
             .block_on(score_with_retry(

@@ -418,7 +418,26 @@ mod tests {
     }
 
     fn machine() -> PracticeMachine {
-        PracticeMachine::new(Thresholds::default()) // 85 / 90 / 3
+        // 显式给 3 次：状态机的多轮修改路径仍要被覆盖。
+        // 产品默认值已改为单次提交（见 `default_is_single_attempt`）。
+        PracticeMachine::new(Thresholds {
+            confirm_score: 85,
+            auto_pass_score: 90,
+            max_attempts: 3,
+        })
+    }
+
+    /// 产品默认阈值：陪练单次提交即放行，不再要求改到达标。
+    #[test]
+    fn default_is_single_attempt() {
+        let thresholds = Thresholds::default();
+        assert_eq!(thresholds.max_attempts, 1);
+
+        let mut m = PracticeMachine::new(thresholds);
+        m.submit_answer().unwrap();
+        let t = m.apply_score(report(40)).unwrap().clone();
+        assert_eq!(t.to, PracticeState::TurnComplete, "未达标也要直接放行");
+        assert!(is_released(Verdict::NeedsCorrection, 1, &thresholds));
     }
 
     #[test]

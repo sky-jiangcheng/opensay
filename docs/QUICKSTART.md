@@ -126,7 +126,7 @@ For the full field reference and mixed configurations, see [CONFIGURATION.md](CO
 
 The input area also offers:
 
-- **Coach / Free chat / Translate** toggle: free chat only chats, without scoring; in translate mode you write in your native language, the target-language version appears under your bubble, and the other side answers in the target language — no need to write it first;
+- **Coach / Boost / Translate** toggle: boost only chats, without scoring, and puts a polished expression under each line; in translate mode you write in your native language, the target-language version appears under your bubble, and the other side answers in the target language — no need to write it first;
 - **Auto read-aloud**: reads teacher feedback aloud using TTS;
 - **Voice input**: the recognition result is filled into the input box and sent after you confirm;
 - **Settings → LAN sync**: lets the iOS client read the read-only configuration.
@@ -158,7 +158,7 @@ Common slash commands:
 | `/review` | Mistakes notebook |
 | `/trail` | Practice trail |
 | `/pick` | Interactively select a session |
-| `/chat` | Free chat |
+| `/chat` | Boost |
 | `/configure` / `/config` | Configure / view configuration |
 | `/quit` | Quit |
 

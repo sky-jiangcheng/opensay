@@ -8,6 +8,7 @@
 
 use crate::client::{OpenAiClient, ScoreOptions};
 use crate::error::ModelError;
+use crate::request::ChatMessage;
 use opensay_core::{ModelEndpoint, Rubric, ScoreReport};
 use std::future::Future;
 use std::time::Duration;
@@ -36,7 +37,9 @@ impl Default for RetryPolicy {
         RetryPolicy {
             // 免费模型路由可能连着几次都落到推理型模型身上，多给一次机会。
             max_attempts: 4,
-            base_delay_ms: 150,
+            // 重试之间留出足够的等待：免费路由被限流时，太短的退避只会
+            // 让连续几次都撞在同一道墙上；放慢节奏反而更容易成功。
+            base_delay_ms: 500,
         }
     }
 }
@@ -152,6 +155,36 @@ where
         let parse = std::sync::Arc::clone(&parse);
         async move {
             let raw = client.ask_json(&ep, api_key, system, user).await?;
+            parse(&raw)
+        }
+    })
+    .await
+}
+
+/// 带完整多轮上下文的 JSON 问答重试。
+///
+/// 助力 / 翻译模式的一次调用需要前面的对话做语境，消息由调用方组装，
+/// 因此不能复用 [`json_with_retry`]（它只发 system + user 两条）。
+/// 解析与预算调整的逻辑完全一致，只是请求体换成整段消息。
+pub async fn json_with_retry_messages<T, F>(
+    client: &OpenAiClient,
+    endpoint: &ModelEndpoint,
+    api_key: Option<&str>,
+    messages: Vec<ChatMessage>,
+    policy: RetryPolicy,
+    parse: F,
+) -> Result<T, ModelError>
+where
+    F: Fn(&str) -> Result<T, ModelError>,
+{
+    let parse = std::sync::Arc::new(parse);
+    retry_with_budget(endpoint, policy, move |ep| {
+        let parse = std::sync::Arc::clone(&parse);
+        let messages = messages.clone();
+        async move {
+            let raw = client
+                .ask_json_messages(&ep, api_key, messages.clone())
+                .await?;
             parse(&raw)
         }
     })

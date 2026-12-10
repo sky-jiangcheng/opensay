@@ -8,7 +8,7 @@
 
 <p align="center">
   <b>A local-first speaking coach for English, Japanese, German and Spanish.</b><br/>
-  Pick a topic → speak your answer → get a rubric score in your target language → revise until you pass.<br/>
+  Pick a topic → speak your answer → get a rubric score plus an upgrade expression in your target language → the coach continues the conversation.<br/>
   The desktop app and CLI share one config file and one SQLite session store; run models on Ollama or any OpenAI-compatible endpoint.<br/>
   English is the measured baseline; Japanese, German and Spanish run end to end but are still 🧪 unmeasured.
 </p>
@@ -39,7 +39,7 @@ Most speaking tools stop at input. What learners actually lack is a loop that **
 
 | The problem today | What OpenSay does |
 | :--- | :--- |
-| 🗣️ **Input without output**: vocabulary and sample answers do not make you speak. | **A forced output loop**: every turn requires an answer; below the pass threshold, you revise and resubmit until you pass or hit the attempt limit. |
+| 🗣️ **Input without output**: vocabulary and sample answers do not make you speak. | **A forced output loop**: every turn requires an answer; you submit once and the coach returns a rubric score with an upgrade expression and commentary, then keeps the conversation going. |
 | 🎯 **Black-box scoring**: one total score tells you nothing about what to fix. | **Explainable scoring**: the four dimensions of your target language (English: grammar / idiomatic wording / sentence variety / coherence), with weights, comments, and concrete suggestions. |
 | 🔒 **Cloud by default**: practice history, voice, and API keys go to a third party. | **Local-first**: Ollama + SQLite by default; API keys are encrypted at rest; LAN sync returns a read-only snapshot with secrets stripped. |
 | 🧩 **Desktop and CLI drift apart**: config, sessions, and rules diverge. | **One core**: business rules live only in `core/`; the desktop app, CLI, and eval CLI share the same implementation and config. |
@@ -50,7 +50,7 @@ Most speaking tools stop at input. What learners actually lack is a loop that **
 
 | Entry point | Best for | What you get |
 | :--- | :--- | :--- |
-| **Desktop app** | Daily practice | Conversation / trail / insights views, per-language rubric scorecard, session list with scores, search and pinning, mistakes / progress / assessment, free chat, translate mode, TTS, voice input, read-only LAN sync. |
+| **Desktop app** | Daily practice | Conversation / trail / insights views, per-language rubric scorecard, session list with scores, search and pinning, mistakes / progress / assessment, boost mode, translate mode, TTS, voice input, read-only LAN sync. |
 | **CLI** | Keyboard-first and remote environments | Full-screen TUI and a lightweight line mode, with `/sessions` `/restore` `/review` `/trail` `/chat` and more, sharing config with the desktop app. |
 | **Eval CLI** | Model selection and regression | Gold-set replay, mean / variance reports, expected-verdict checks, and CI exit codes. |
 
@@ -114,14 +114,12 @@ The desktop app and CLI share `~/.config/opensay/config.json`: save in one and t
 ```mermaid
 flowchart LR
     T["Pick a topic"] --> A["Speak / voice input"]
-    A --> S["Rubric scoring"]
-    S -->|"Below threshold"| C["Read feedback · revise · resubmit"]
-    C --> S
-    S -->|"Passed"| N["Next turn"]
+    A --> S["Rubric scoring + upgrade expression"]
+    S --> N["Coach gives feedback · continue"]
     N --> A
 ```
 
-The state machine has four states: `idle → awaiting_score → needs_correction / turn_complete`. Every submission counts as an attempt; if you hit the maximum without passing, OpenSay "best-effort releases" the turn so you are never stuck. Full rules: [FEATURES.md](docs/FEATURES.md#1-practice-loop).
+The state machine has four states: `idle → awaiting_score → needs_correction / turn_complete`. By default a turn is **single-attempt**: you submit once, the coach returns a rubric score plus a more natural "upgrade expression" and commentary, then the conversation continues directly — you are never asked to resubmit. The `max_attempts` setting still exists for those who want the old revise-until-pass loop; hitting the limit "best-effort releases" the turn so you are never stuck. Full rules: [FEATURES.md](docs/FEATURES.md#1-practice-loop).
 
 ---
 
@@ -154,7 +152,7 @@ Preset dimensions and weights: [RUBRIC-PRESETS.zh-CN.md](RUBRIC-PRESETS.zh-CN.md
 | **Explainable scoring** | Four dimensions **per target language** (particles and honorifics for Japanese, case and register for German, mood and ser/estar for Spanish), weights, per-dimension comments, pass threshold; verdicts: auto-pass / pass confirmation / needs revision. | ✅ |
 | **Session management** | Search, filter, sort, pin, rename, delete, export to Markdown / JSON. | ✅ |
 | **Insights** | Mistakes (turns that had a low attempt, jump back into the original session), long-term progress (14-day trend and dimension averages), level assessment (recommended partner and topics apply in one click). | ✅ |
-| **Free chat** | Chat only, no scoring, no state transitions. Good for warm-ups. | ✅ |
+| **Boost** | Chat with a polished expression under each line; no scoring, no state transitions. Good for warm-ups. | ✅ |
 | **Translate mode** | Write in your native language (the UI language); the target-language version appears under your bubble and the other side replies in the target language. No scoring, and no need to write the target language first. | ✅ |
 | **Text-to-speech** | `browser` works with zero setup; `openai` / `azure` use `/audio/speech` and pick a per-language voice from `tts.voices`. | ✅ (`edge` pending) |
 | **Speech-to-text** | `browser` recognizes inside the WebView using the target locale (`ja-JP`, `de-DE`…); `http` records audio and calls `/audio/transcriptions`, then fills the input box. | ✅ |

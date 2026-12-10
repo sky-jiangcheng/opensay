@@ -1274,6 +1274,72 @@ button {
   font-size: var(--fs-xs);
 }
 
+/* ---------- 助力模式：用户气泡下的更优表达 ---------- */
+/*
+  与译文块同构，只是标签与配色不同：译文是「我这句话另一种语言怎么说」，
+  更优表达是「我这句话更高级地道的说法」，都挂在用户一侧、紧邻原句。
+*/
+.msg-upgrade {
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 8px 12px 9px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 4px 12px 12px 4px;
+  background: var(--accent-soft);
+  font-family: var(--font-read);
+  font-size: 14.5px;
+  line-height: 1.62;
+  color: var(--text);
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg-upgrade-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.msg-upgrade-label {
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.msg-upgrade.pending .msg-upgrade-text {
+  min-height: 20px;
+  color: var(--text-faint);
+}
+
+.msg-upgrade.failed {
+  border-left-color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.msg-upgrade.failed .msg-upgrade-text {
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  color: var(--bad);
+}
+
+.msg-upgrade-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.msg-upgrade-actions .act-btn {
+  min-height: 26px;
+  padding: 0 6px;
+  font-size: var(--fs-xs);
+}
+
 .msg-system {
   justify-content: center;
   align-items: center;

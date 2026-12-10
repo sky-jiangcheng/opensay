@@ -7,7 +7,8 @@
 
 use opensay_core::{
     Language, MessageRecord, PersistedTurn, PracticeState, RepoError, RoleId, ScoreRecord, Session,
-    SessionFilter, SessionMode, SessionRepo, SessionSort, TurnRecord, TurnWrite, UiLanguage, Verdict,
+    SessionFilter, SessionMode, SessionRepo, SessionSort, TurnRecord, TurnWrite, UiLanguage,
+    Verdict,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
@@ -114,7 +115,7 @@ impl SqliteRepo {
         Ok(())
     }
 
-    /// 老库没有 `mode` 列：补上，让「陪练 / 自由对话」分得开。
+    /// 老库没有 `mode` 列：补上，让「陪练 / 助力 / 翻译」分得开。
     /// 旧记录一律算陪练模式——历史上只有陪练这一种。
     fn ensure_mode_column(&self) -> Result<(), RepoError> {
         let exists: i64 = self
@@ -313,11 +314,7 @@ fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
             )
         })?,
         ui_language: UiLanguage::parse(&ui).ok_or_else(|| {
-            rusqlite::Error::InvalidColumnType(
-                8,
-                "ui_language".into(),
-                rusqlite::types::Type::Text,
-            )
+            rusqlite::Error::InvalidColumnType(8, "ui_language".into(), rusqlite::types::Type::Text)
         })?,
         last_score: r.get::<_, Option<i64>>(9)?.map(|v| v as u8),
     })

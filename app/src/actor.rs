@@ -33,7 +33,7 @@ pub struct PersistMeta {
     pub config_version: String,
     /// 本次会话的对话对象；留空表示用默认角色。
     pub role: Option<RoleId>,
-    /// 本次会话的模式（陪练 / 自由对话）。
+    /// 本次会话的模式（陪练 / 助力 / 翻译）。
     pub mode: SessionMode,
     /// Language captured from config when a session is created lazily.
     pub target_language: Language,

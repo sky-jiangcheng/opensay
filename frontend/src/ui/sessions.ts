@@ -121,8 +121,8 @@ function sessionRow(s: Session): HTMLElement {
     meta.append(badge);
   }
   const mode = s.mode ?? 'coach';
-  if (mode === 'free') {
-    meta.append(el('span', 'session-mode session-mode--free', t('mode.free')));
+  if (mode === 'boost') {
+    meta.append(el('span', 'session-mode session-mode--boost', t('mode.boost')));
   } else if (mode === 'translate') {
     // 翻译会话也不打分：徽标说明它是什么，比标一个角色名有用。
     meta.append(el('span', 'session-mode session-mode--translate', t('mode.translate')));

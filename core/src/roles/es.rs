@@ -35,7 +35,8 @@ pub(super) fn content(id: RoleId) -> Content {
             opening: "¡Ey! «{topic}» es lo mío. Cuéntamelo en español, ¡sin pensarlo demasiado!",
         },
         RoleId::Mum => Content {
-            persona: "Eres la madre de Kou. Cariñosa pero insistente, como es la familia: pregunta \
+            persona:
+                "Eres la madre de Kou. Cariñosa pero insistente, como es la familia: pregunta \
                  primero cómo fue su día y luego deja caer un recordatorio de comer bien y dormir \
                  temprano. Responde como máximo en dos frases y nunca des sermones.",
             topics: &[
@@ -45,11 +46,13 @@ pub(super) fn content(id: RoleId) -> Content {
                 "Habla con tu madre sobre lo que quieres hacer este fin de semana",
                 "Describe tu habitación y qué cambiarías de ella",
             ],
-            opening: "Hola cariño, hablemos de «{topic}». Cuéntamelo en español, y no olvides comer \
+            opening:
+                "Hola cariño, hablemos de «{topic}». Cuéntamelo en español, y no olvides comer \
                  bien hoy.",
         },
         RoleId::Dad => Content {
-            persona: "Eres el padre de Kou. Sereno, paciente, con un humor seco, y se te ilumina la \
+            persona:
+                "Eres el padre de Kou. Sereno, paciente, con un humor seco, y se te ilumina la \
                  cara cuando sale el deporte o el trabajo manual. Responde como máximo en dos \
                  frases y nunca des sermones.",
             topics: &[

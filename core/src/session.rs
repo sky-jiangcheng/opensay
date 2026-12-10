@@ -26,7 +26,7 @@ pub struct Session {
     /// 记在会话上而不是只记在配置里：换人之后回头看旧记录，
     /// 仍然知道当时是在跟谁说话。
     pub role: Option<RoleId>,
-    /// 这段对话是陪练还是自由对话。
+    /// 这段对话是陪练、助力还是翻译。
     pub mode: SessionMode,
     /// Target language fixed at creation; restoring must not rewrite it.
     pub target_language: Language,
@@ -39,18 +39,20 @@ pub struct Session {
     pub last_score: Option<u8>,
 }
 
-/// 会话模式：陪练（有打分、有修改）、自由对话（只聊天）与翻译（母语进、目标语言出）。
+/// 会话模式：陪练（有打分、单次提交即反馈）、助力（只聊天，气泡下给更优表达）
+/// 与翻译（母语进、目标语言出）。
 ///
 /// 三种模式是**三段独立的对话**：切换模式不应该把上一段的上下文带过来，
 /// 所以模式要落在会话上，而不是界面上的一个开关。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionMode {
-    /// 陪练模式：打分、改写、达标续聊。
+    /// 陪练模式：打分、改写、单次提交后直接续聊。
     #[default]
     Coach,
-    /// 自由对话：只做语言交换，不打分。
-    Free,
+    /// 助力模式：只做语言交流，不打分；用户每发一句，气泡下给出更高级、
+    /// 更地道的表达，对方直接续聊并可能提问引导。
+    Boost,
     /// 翻译模式：用户用母语说话，系统在气泡下给出目标语言译文，
     /// 对方角色直接用目标语言接着聊。不打分、不改写。
     Translate,
@@ -60,7 +62,7 @@ impl SessionMode {
     pub fn as_str(self) -> &'static str {
         match self {
             SessionMode::Coach => "coach",
-            SessionMode::Free => "free",
+            SessionMode::Boost => "boost",
             SessionMode::Translate => "translate",
         }
     }
@@ -68,7 +70,8 @@ impl SessionMode {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "coach" => Some(SessionMode::Coach),
-            "free" => Some(SessionMode::Free),
+            // 旧数据里存的是「free」；保留别名，老会话恢复时不会掉回陪练。
+            "boost" | "free" => Some(SessionMode::Boost),
             "translate" => Some(SessionMode::Translate),
             _ => None,
         }
@@ -120,7 +123,7 @@ pub enum SessionFilter {
     LowScore(u8),
     /// 开始时间不早于该 Unix 毫秒。
     Since(i64),
-    /// 只看某种模式的会话（陪练 / 自由对话）。
+    /// 只看某种模式的会话（陪练 / 助力 / 翻译）。
     ///
     /// 两种模式是**两段独立的对话**，界面切模式时靠它找出那一段最近的历史。
     Mode(SessionMode),
@@ -228,7 +231,7 @@ pub struct SessionSpec<'a> {
     pub at: i64,
     /// 本次会话的对话对象；留空表示用默认角色。
     pub role: Option<RoleId>,
-    /// 本次会话的模式（陪练 / 自由对话）。
+    /// 本次会话的模式（陪练 / 助力 / 翻译）。
     pub mode: SessionMode,
     /// Target language taken from config at creation time.
     pub target_language: Language,
@@ -408,23 +411,30 @@ mod tests {
     fn mode_round_trips_through_its_text_form() {
         for mode in [
             SessionMode::Coach,
-            SessionMode::Free,
+            SessionMode::Boost,
             SessionMode::Translate,
         ] {
             assert_eq!(SessionMode::parse(mode.as_str()), Some(mode));
         }
     }
 
-    /// 只有陪练打分；翻译与自由对话都不进状态机。
+    /// 只有陪练打分；助力与翻译都不进状态机。
     #[test]
     fn only_coach_is_scored() {
         assert!(SessionMode::Coach.is_scored());
-        assert!(!SessionMode::Free.is_scored());
+        assert!(!SessionMode::Boost.is_scored());
         assert!(!SessionMode::Translate.is_scored());
         // 翻译模式要为用户气泡生成译文，其余两种不要。
         assert!(SessionMode::Translate.needs_translation());
         assert!(!SessionMode::Coach.needs_translation());
-        assert!(!SessionMode::Free.needs_translation());
+        assert!(!SessionMode::Boost.needs_translation());
+    }
+
+    /// 旧库里的 `free` 是助力模式的前身：恢复老会话时不能掉回陪练。
+    #[test]
+    fn legacy_free_text_maps_to_boost() {
+        assert_eq!(SessionMode::parse("free"), Some(SessionMode::Boost));
+        assert_ne!(SessionMode::parse("free"), Some(SessionMode::Coach));
     }
 
     #[test]

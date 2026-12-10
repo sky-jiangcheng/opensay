@@ -80,7 +80,7 @@ let chat = match (chat_model_id, chat_temperature) {
 };
 ```
 
-于是「打开设置 → 只改达标线 → 保存」这个动作，会把配置文件里 `model.chat.temperature`（以及 chat 的 `base_url` / `api_key` 覆盖）一并清掉。这比误触更隐蔽：没有任何提示，下次自由对话的温度已经悄悄变了。
+于是「打开设置 → 只改达标线 → 保存」这个动作，会把配置文件里 `model.chat.temperature`（以及 chat 的 `base_url` / `api_key` 覆盖）一并清掉。这比误触更隐蔽：没有任何提示，下次助力模式的温度已经悄悄变了。
 
 ### 1.4 保存不是原子的
 

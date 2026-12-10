@@ -318,7 +318,7 @@ async fn run_turn(
     let _ = tx.send(UiEvent::Done);
 }
 
-/// 自由对话：不推进状态机，仅维护上下文并落库。
+/// 助力对话：不推进状态机，一次调用拿到更优表达与续聊回复，仅维护上下文并落库。
 async fn run_chat(
     service: &CoachService,
     config: &Config,
@@ -342,32 +342,31 @@ async fn run_chat(
     {
         send(UiEvent::Message(Role::System, format!("保存消息失败：{e}")));
     }
-    history.push(ChatMessage::user(text));
-    let mut streamed = String::new();
+
+    // 助力模式：更优表达与续聊回复合并成一次调用，两件事同时回来。
     match service
-        .chat_stream(config, history.clone(), SessionMode::Free, |event| match event {
-            opensay_app::StreamEvent::Token(delta) => {
-                streamed.push_str(delta);
-                send(UiEvent::Token(delta.to_string()));
-            }
-            opensay_app::StreamEvent::Reset => {
-                streamed.clear();
-                send(UiEvent::Reset);
-            }
-        })
+        .boost_chat(&config, history.clone(), &text, SessionMode::Boost)
         .await
     {
-        Ok(text) => {
-            let text = if text.trim().is_empty() {
-                streamed
-            } else {
-                text
-            };
-            if text.trim().is_empty() {
-                history.pop();
-            } else {
+        Ok(pair) => {
+            if let Err(e) = service
+                .record_message("upgrade".to_string(), pair.upgrade.clone())
+                .await
+            {
+                send(UiEvent::Message(
+                    Role::System,
+                    format!("保存更优表达失败：{e}"),
+                ));
+            }
+            if !pair.upgrade.trim().is_empty() {
+                send(UiEvent::Message(
+                    Role::System,
+                    format!("更优表达：{}", pair.upgrade.trim()),
+                ));
+            }
+            if !pair.reply.trim().is_empty() {
                 if let Err(e) = service
-                    .record_message("assistant".to_string(), text.clone())
+                    .record_message("assistant".to_string(), pair.reply.clone())
                     .await
                 {
                     send(UiEvent::Message(
@@ -375,17 +374,20 @@ async fn run_chat(
                         format!("保存老师回复失败：{e}"),
                     ));
                 }
-                history.push(ChatMessage::assistant(text));
+                send(UiEvent::Message(Role::Coach, pair.reply.clone()));
+                history.push(ChatMessage::user(text));
+                history.push(ChatMessage::assistant(pair.reply));
+            } else {
+                send(UiEvent::Message(Role::System, "对方没有回复".to_string()));
             }
         }
         Err(e) => {
-            history.pop();
             send(UiEvent::Message(Role::System, format!("对话失败：{e}")));
         }
     }
 
     send(UiEvent::Status(Box::new(StatusUpdate {
-        hint: Some("自由对话".to_string()),
+        hint: Some("助力".to_string()),
         busy: Some(false),
         attempts: None,
         round: None,
@@ -787,16 +789,16 @@ impl Tui {
             } else {
                 self.free_chat = !self.free_chat;
                 self.status.hint = if self.free_chat {
-                    "自由对话".to_string()
+                    "助力".to_string()
                 } else {
                     "输入回答".to_string()
                 };
                 self.push(
                     Role::System,
                     if self.free_chat {
-                        "已进入自由对话模式（/chat 退出）"
+                        "已进入助力模式（/chat 退出）"
                     } else {
-                        "已退出自由对话模式，回到陪练模式"
+                        "已退出助力模式，回到陪练模式"
                     },
                 );
             }
@@ -1087,7 +1089,7 @@ impl Tui {
 
     fn input_title(&self) -> &'static str {
         if self.free_chat {
-            "自由对话"
+            "助力"
         } else if self.session_id.is_none() {
             "开始练习"
         } else {
@@ -1933,16 +1935,16 @@ impl Tui {
                                                 } else {
                                                     self.free_chat = !self.free_chat;
                                                     self.status.hint = if self.free_chat {
-                                                        "自由对话".to_string()
+                                                        "助力".to_string()
                                                     } else {
                                                         "输入回答".to_string()
                                                     };
                                                     self.push(
                                                         Role::System,
                                                         if self.free_chat {
-                                                            "已进入自由对话模式（/chat 退出）"
+                                                            "已进入助力模式（/chat 退出）"
                                                         } else {
-                                                            "已退出自由对话模式，回到陪练模式"
+                                                            "已退出助力模式，回到陪练模式"
                                                         },
                                                     );
                                                 }

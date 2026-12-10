@@ -8,7 +8,7 @@ use crate::roles::RoleId;
 use crate::ScoreReport;
 
 /// 提示词版本。打分口径变化时递增。
-pub const PROMPT_VERSION: &str = "v7";
+pub const PROMPT_VERSION: &str = "v8";
 
 /// 英语练习的语言硬约束（[`language_rule`] 的英语分支）。
 ///
@@ -37,7 +37,10 @@ fn language_bands(language: Language) -> (&'static str, &'static str) {
         ),
         Language::De => (DE, DE),
         Language::Es => (ES, ES),
-        _ => ("用词准确、句式有变化、表达连贯", "用词地道、句式变化与连贯性"),
+        _ => (
+            "用词准确、句式有变化、表达连贯",
+            "用词地道、句式变化与连贯性",
+        ),
     }
 }
 
@@ -113,6 +116,97 @@ pub fn score_system_prompt(
          输出格式（条目数必须与维度数一致）：\n\
          {{\"dimensions\":[{example}],\"upgrade\":\"<更地道的一句话>\",\"alternatives\":[\"<备选1>\",\"<备选2>\"]}}"
     )
+}
+
+/// 陪练模式的「一次交互」system prompt：打分 + 接话一起要。
+///
+/// 原本是两次往返——先打分，再把分数交给对话模型生成老师反馈。用户要等
+/// 两轮网络 + 两轮推理，体感很慢。这里把两件事合进同一个 JSON：
+/// 一次请求同时拿到分数、评语、升级表达和对方角色的接话。
+///
+/// 角色人设同时进提示词：判分是「教练」，接话是「那个角色」，
+/// 两件事在同一次推理里完成，语气不会互相打架。
+pub fn coach_turn_system_prompt(
+    rubric: &Rubric,
+    persona: Persona,
+    role: Option<RoleId>,
+    language: Language,
+    comment_language: UiLanguage,
+) -> String {
+    let role = role.unwrap_or_else(crate::roles::default_role);
+    let voice = crate::roles::persona_for(language, role);
+
+    let dims = rubric
+        .dimensions
+        .iter()
+        .map(|d| format!("- {}（权重 {:.0}%）", d.name, d.weight * 100.0))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let example = rubric
+        .dimensions
+        .iter()
+        .map(|d| {
+            format!(
+                "{{\"name\":\"{}\",\"score\":<0-100>,\"comment\":\"<点评>\"}}",
+                d.name
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let dim_names = rubric
+        .dimensions
+        .iter()
+        .map(|d| d.name.as_str())
+        .collect::<Vec<_>>()
+        .join("、");
+
+    let tone = match persona {
+        Persona::Encouraging => "点评语气鼓励，但评分必须按统一标尺，不因鼓励而抬分。",
+        Persona::Strict => "点评语气严谨，直接指出语法与用词问题。",
+    };
+
+    let coach = language.label_zh();
+    let comment = comment_language.label_zh();
+    let (band, bar) = language_bands(language);
+
+    format!(
+        "你要一次完成两件事：先给学习者的这句{coach}打分，再以你的角色身份用{coach}接话。\n\n\
+         你的角色：\n{voice}\n{tone}\n\n\
+         第一件事——打分。只对用户这一句{coach}表达，按以下维度打分（0-100 的整数）：\n{dims}\n\n\
+         统一标尺（适用于每个维度）：\n\
+         - 0-69：语法或用词错误明显影响理解；\n\
+         - 70-84：能理解，但有明确语法或用词问题；\n\
+         - 85-89：仅有轻微瑕疵，表达准确自然；\n\
+         - 90-100：{band}，且没有明显瑕疵。\n\
+         简短但只是正确的回答通常不超过 84 分；90 分以上必须体现{bar}。\n\
+         1. 只依据用户这句话，不要补全未说出的信息；\n\
+         2. 分数必须反映真实水平，不要一律给高分；\n\
+         3. 每个维度给一句不超过 20 字的{comment}点评；\n\
+         4. 必须为上面列出的每一个维度（{dim_names}）各输出一个条目，维度名与上面完全一致，\
+         不得省略、合并或新增——少一个维度，该维度就按 0 分计入总分；\n\
+         5. upgrade：把用户这一句改写成更地道、更自然的{coach}，保留原意，能直接照着用；\n\
+         6. alternatives：再给 1-2 个不同风格的备选说法（更口语 / 更正式 / 更高级）。\n\n\
+         第二件事——接话。以你的角色身份，用{coach}对这一句直接回应：\n\
+         - 像正常对话一样往下聊，不要复述分数、不要念维度名、不要提 upgrade；\n\
+         - 顺着语境自然提出一个问题，引导学习者继续说下去；\n\
+         - 你自己只讲{coach}，绝不说别的语言。\n\n\
+         只输出一个 JSON 对象：不要 Markdown 代码块、不要开场白、不要解释。\n\
+         输出格式：\n\
+         {{\"dimensions\":[{example}],\"upgrade\":\"<更地道的一句话>\",\
+         \"alternatives\":[\"<备选1>\",\"<备选2>\"],\"reply\":\"<角色接话的回复>\"}}"
+    )
+}
+
+/// 陪练一次性调用的 user message：带上当前问题、学习者的回答与最近对话。
+pub fn coach_turn_user_message(prompt: &str, answer: &str, recent: &str) -> String {
+    let mut message = format!("当前问题：{prompt}\n学习者这一句：{answer}");
+    let recent = recent.trim();
+    if !recent.is_empty() {
+        message.push_str(&format!("\n\n最近的对话（帮你顺着语境接话）：\n{recent}"));
+    }
+    message
 }
 
 /// 查词用的 system prompt。
@@ -297,6 +391,103 @@ pub fn translation_user_message(text: &str) -> String {
     format!("要翻译的原文：{text}")
 }
 
+/// 助力模式的「一次调用」system prompt。
+///
+/// 用户每发一句，模型**一次**返回两样东西：
+/// - `upgrade`：把这句话改写成更高级、更地道的目标语言表达，贴在用户气泡下；
+/// - `reply`：以角色身份用目标语言直接续聊，可能顺势提出问题引导对话。
+///
+/// 合并成一次调用，避免「对话已经说完、升级表达还没回来」的卡顿，
+/// 也让气泡下的表达与对话回复来自同一次推理、口径一致。
+pub fn boost_paired_system_prompt(
+    persona: Persona,
+    role: Option<RoleId>,
+    language: Language,
+) -> String {
+    let role = role.unwrap_or_else(crate::roles::default_role);
+    let voice = crate::roles::persona_for(language, role);
+
+    let strict = match persona {
+        Persona::Encouraging => {
+            "Keep the tone encouraging, but never overstate how good the learner is."
+        }
+        Persona::Strict => "Keep the tone precise; you may point out problems directly.",
+    };
+
+    let coach = language.label_zh();
+    format!(
+        "{voice}\n{strict}\n\
+         你在「助力模式」里陪学习者聊天。每收到学习者的一句话，一次返回两样东西：\n\
+         1. upgrade：把学习者这句话改写成更高级、更地道的{coach}表达——保留原意，用更准确的词汇\
+         与更自然的句式，语法必须完全正确，能直接照着用；若原句已经很地道，就给出一个更丰富或更正式的等价说法；\n\
+         2. reply：以你的角色身份用{coach}直接接话续聊，自然地回应对方，并可以根据语境提出一个问题，引导对话继续。\n\
+         要求：\n\
+         - reply 必须像正常对话，不要复述 upgrade，不要解释你在做什么；\n\
+         - 不要纠正学习者的语法，改写交给 upgrade；\n\
+         - 只输出一个 JSON 对象，不要输出 Markdown 代码块、开场白或任何解释。\n\
+         输出格式：\n\
+         {{\"upgrade\":\"<更高级更地道的表达>\",\"reply\":\"<角色续聊的回复>\"}}"
+    )
+}
+
+/// 助力模式 paired 请求里的 user message。
+pub fn boost_paired_user_message(text: &str) -> String {
+    format!("学习者说：{text}")
+}
+
+/// 翻译模式的「一次调用」system prompt。
+///
+/// 用户用母语说话，模型**一次**返回两样东西：
+/// - `translation`：把这句话翻成自然、地道的目标语言，贴在用户气泡下；
+/// - `reply`：以角色身份用目标语言直接续聊，可能顺势提出问题引导对话。
+///
+/// 合并成一次调用，译文与对话回复同时回来，不再出现「对话内容先出、
+/// 译文反而更晚」的卡顿；也让译文与续聊来自同一次推理，语境一致。
+///
+/// 当界面语言是中文、目标语言是英语时，用户常会写出中英混杂的句子
+/// （如「我昨天去公园了，very nice」）。提示词明确要求把整句统一翻成
+/// 地道的英语，而不是逐段直译或保留中文。
+pub fn translate_paired_system_prompt(
+    persona: Persona,
+    role: Option<RoleId>,
+    language: Language,
+    native: UiLanguage,
+) -> String {
+    let role = role.unwrap_or_else(crate::roles::default_role);
+    let voice = crate::roles::persona_for(language, role);
+
+    let strict = match persona {
+        Persona::Encouraging => {
+            "Keep the tone encouraging and warm; the learner is here to be understood."
+        }
+        Persona::Strict => "Keep the tone precise and brief.",
+    };
+
+    let target = language.base().label_zh();
+    let native = native.label_zh();
+    format!(
+        "{voice}\n{strict}\n\
+         你在「翻译模式」里陪学习者聊天：学习者用{native}说话，你始终用{target}回应。\n\
+         每收到学习者的一句话，一次返回两样东西：\n\
+         1. translation：把学习者这句话翻成自然、地道的{target}口语——像{target}母语者随口说出来的话，\
+         不要逐字直译，保留原句的语气（疑问、感叹、犹豫都要还在）；\n\
+         2. reply：以你的角色身份用{target}直接接话续聊，自然地回应对方，并根据语境提出一个问题，引导对话继续。\n\
+         要求：\n\
+         - 学习者的句子可能{native}与{target}混杂：把整句统一翻成流畅的{target}，\
+         不要在译文里留下{native}，也不要逐段拼接；\n\
+         - 原文里已经是{target}的部分，融入译文、保持自然，不要原样堆砌；\n\
+         - reply 不要复述译文、不要翻译自己的回复，也不要纠正学习者的语法；\n\
+         - 只输出一个 JSON 对象，不要输出 Markdown 代码块、开场白或任何解释。\n\
+         输出格式：\n\
+         {{\"translation\":\"<目标语言译文>\",\"reply\":\"<角色续聊的回复>\"}}"
+    )
+}
+
+/// 翻译模式 paired 请求里的 user message。
+pub fn translate_paired_user_message(text: &str) -> String {
+    format!("学习者说：{text}")
+}
+
 /// 模型说错语言时，重试时补的一句。
 pub fn language_retry_hint(language: Language) -> String {
     match language.base() {
@@ -365,8 +556,17 @@ pub fn coach_feedback_prompt(
         })
         .collect::<Vec<_>>()
         .join("\n");
+    // 陪练单次提交即放行：把「升级表达」直接交给对话模型，
+    // 老师这一轮就能把它讲出来，用户不必再改一遍重发。
+    let upgrade = report
+        .upgrade
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|u| format!("A more natural way to say it: {u}\n"))
+        .unwrap_or_default();
     format!(
-        "Current question: {prompt}\nMy answer: {answer}\n\nScore for this round: {}/100\n{dimensions}\n\n\
+        "Current question: {prompt}\nMy answer: {answer}\n\nScore for this round: {}/100\n{dimensions}\n{upgrade}\n\n\
          The dimension names and comments above are {} labels written by the scoring step; \
          use them only to judge the score. Respond in {}, keep your tone consistent with the \
          score, and naturally ask one next question.\n{}",

@@ -131,61 +131,95 @@ export function addMessage(role: MessageRole, text: string): HTMLElement {
 }
 
 /**
- * 用户气泡下方的译文块（翻译模式）。
+ * 用户气泡下方的辅助表达块。
  *
- * 结构上它是**用户那条消息的一部分**，不是对方说的话：挂在同一侧的
- * `msg-body` 里，靠一道左侧细线 + 「译文」标签和原句分开。这样：
- * - 视觉上「我写的」和「它翻成什么」是同一件事的两面，不会被读成两轮对话；
- * - 复制/朗读只作用于译文本身，不会把母语原文一起念出来。
+ * 翻译模式用它放「译文」，助力模式用它放「更优表达」。结构上它是
+ * **用户那条消息的一部分**，不是对方说的话：挂在同一侧的 `msg-body` 里，
+ * 靠一道左侧细线 + 小标签和原句分开。这样：
+ * - 视觉上「我写的」和「它换成什么」是同一件事的两面，不会被读成两轮对话；
+ * - 复制/朗读只作用于这一块本身，不会把原句一起念出来。
  *
- * 先放一个占位（`pending`），译文回来再原地替换——用户不用等翻译完才看到自己说了什么。
+ * 先放一个占位（`pending`），结果回来再原地替换——用户不用等模型说完才看到自己说了什么。
  */
-export function translationBlock(): HTMLElement {
-  const block = el('div', 'msg-translation pending');
-  const head = el('div', 'msg-translation-head');
-  head.append(el('span', 'msg-translation-label', t('translate.label')));
+export type AuxKind = 'translation' | 'upgrade';
+
+const AUX_I18N: Record<
+  AuxKind,
+  {
+    label: string;
+    thinking: string;
+    failed: string;
+    retry: string;
+    copyTitle: string;
+    speakTitle: string;
+  }
+> = {
+  translation: {
+    label: 'translate.label',
+    thinking: 'translate.thinking',
+    failed: 'translate.failed',
+    retry: 'translate.retry',
+    copyTitle: 'translate.copyTitle',
+    speakTitle: 'translate.speakTitle',
+  },
+  upgrade: {
+    label: 'boost.label',
+    thinking: 'boost.thinking',
+    failed: 'boost.failed',
+    retry: 'boost.retry',
+    copyTitle: 'boost.copyTitle',
+    speakTitle: 'boost.speakTitle',
+  },
+};
+
+export function auxBlock(kind: AuxKind): HTMLElement {
+  const cfg = AUX_I18N[kind];
+  const block = el('div', `msg-${kind} pending`);
+  const head = el('div', `msg-${kind}-head`);
+  head.append(el('span', `msg-${kind}-label`, t(cfg.label)));
   block.append(head);
-  const text = el('div', 'msg-translation-text typing');
-  fillTyping(text, t('translate.thinking'));
+  const text = el('div', `msg-${kind}-text typing`);
+  fillTyping(text, t(cfg.thinking));
   block.append(text);
   return block;
 }
 
 /**
- * 把译文块插到用户气泡**正下方**。
+ * 把辅助表达块插到用户气泡**正下方**。
  *
  * 不能简单 append 到 msg-body：气泡后面还挂着评分胶囊，append 会排到
- * 「72/100 · 需要修改」下面，读起来像译文是评分的一部分。插在气泡之后，
+ * 「72/100 · 需要修改」下面，读起来像辅助表达是评分的一部分。插在气泡之后，
  * 无论评分卡先来后到，位置都对。
  */
-export function mountTranslation(body: HTMLElement): HTMLElement {
-  const block = translationBlock();
+export function mountAux(body: HTMLElement, kind: AuxKind): HTMLElement {
+  const block = auxBlock(kind);
   const bubble = body.querySelector('.bubble');
   if (bubble) bubble.after(block);
   else body.append(block);
   return block;
 }
 
-/** 译文回来后原地填充：清掉占位、写入正文、挂上复制与朗读。 */
-export function fillTranslation(block: HTMLElement, translated: string): void {
+/** 结果回来后原地填充：清掉占位、写入正文、挂上复制与朗读。 */
+export function fillAux(block: HTMLElement, kind: AuxKind, value: string): void {
+  const cfg = AUX_I18N[kind];
   block.classList.remove('pending');
-  const text = block.querySelector<HTMLElement>('.msg-translation-text');
+  const text = block.querySelector<HTMLElement>(`.msg-${kind}-text`);
   if (!text) return;
   text.classList.remove('typing');
   text.replaceChildren();
-  text.textContent = translated;
+  text.textContent = value;
 
-  const actions = el('div', 'msg-translation-actions');
+  const actions = el('div', `msg-${kind}-actions`);
   const copy = iconLabelButton('act-btn', 'copy', t('action.copy'));
-  copy.title = t('translate.copyTitle');
+  copy.title = t(cfg.copyTitle);
   copy.addEventListener('click', () => {
-    void navigator.clipboard?.writeText(translated);
+    void navigator.clipboard?.writeText(value);
   });
   const speak = iconLabelButton('act-btn', 'volume', t('action.speak'));
-  speak.title = t('translate.speakTitle');
+  speak.title = t(cfg.speakTitle);
   speak.addEventListener('click', () => {
     void api
-      .speak(translated)
+      .speak(value)
       .catch((e: unknown) => system(t('speak.failed', { msg: errorMessage(e) })));
   });
   actions.append(copy);
@@ -194,32 +228,63 @@ export function fillTranslation(block: HTMLElement, translated: string): void {
   scrollBottom();
 }
 
-/** 翻译失败：把占位换成一行可重试的提示，而不是留一个永远转的圈。 */
-export function failTranslation(block: HTMLElement, onRetry: () => void): void {
+/** 结果失败：把占位换成一行可重试的提示，而不是留一个永远转的圈。 */
+export function failAux(block: HTMLElement, kind: AuxKind, onRetry: () => void): void {
+  const cfg = AUX_I18N[kind];
   block.classList.remove('pending');
   block.classList.add('failed');
-  const text = block.querySelector<HTMLElement>('.msg-translation-text');
+  const text = block.querySelector<HTMLElement>(`.msg-${kind}-text`);
   if (text) {
     text.classList.remove('typing');
     text.replaceChildren();
-    text.textContent = t('translate.failed');
+    text.textContent = t(cfg.failed);
   }
-  block.querySelector('.msg-translation-actions')?.remove();
-  const actions = el('div', 'msg-translation-actions');
-  const retry = iconLabelButton('act-btn', 'history', t('translate.retry'));
+  block.querySelector(`.msg-${kind}-actions`)?.remove();
+  const actions = el('div', `msg-${kind}-actions`);
+  const retry = iconLabelButton('act-btn', 'history', t(cfg.retry));
   retry.addEventListener('click', () => {
     block.classList.remove('failed');
     block.classList.add('pending');
-    block.querySelector('.msg-translation-actions')?.remove();
+    block.querySelector(`.msg-${kind}-actions`)?.remove();
     if (text) {
       text.classList.add('typing');
       text.replaceChildren();
-      fillTyping(text, t('translate.thinking'));
+      fillTyping(text, t(cfg.thinking));
     }
     onRetry();
   });
   actions.append(retry);
   block.append(actions);
+}
+
+// 翻译模式的历史接口：保留为薄封装，历史回放仍按「译文」还原。
+export function translationBlock(): HTMLElement {
+  return auxBlock('translation');
+}
+
+export function mountTranslation(body: HTMLElement): HTMLElement {
+  return mountAux(body, 'translation');
+}
+
+export function fillTranslation(block: HTMLElement, translated: string): void {
+  fillAux(block, 'translation', translated);
+}
+
+export function failTranslation(block: HTMLElement, onRetry: () => void): void {
+  failAux(block, 'translation', onRetry);
+}
+
+/** 助力模式的辅助块接口：气泡下放「更优表达」。 */
+export function mountUpgrade(body: HTMLElement): HTMLElement {
+  return mountAux(body, 'upgrade');
+}
+
+export function fillUpgrade(block: HTMLElement, upgrade: string): void {
+  fillAux(block, 'upgrade', upgrade);
+}
+
+export function failUpgrade(block: HTMLElement, onRetry: () => void): void {
+  failAux(block, 'upgrade', onRetry);
 }
 
 /** 气泡上的角色名。 */
@@ -243,10 +308,10 @@ export function showWelcome(): void {
   setToolsOpen(true);
   const wrap = el('div', 'welcome');
 
-  // 自由对话不打分：别摆评分维度，也别让人挑评分口径——
-  // 这一段就是聊天，想说什么说什么。
-  if (store.mode === 'free') {
-    box.append(freeWelcome(wrap));
+  // 助力模式不展示评分维度与角色话题：这一段就是随手聊天，
+  // 每句会给出更优表达，对方直接接话。
+  if (store.mode === 'boost') {
+    box.append(boostWelcome(wrap));
     return;
   }
 
@@ -302,13 +367,13 @@ export function showWelcome(): void {
   box.append(wrap);
 }
 
-/** 自由对话的欢迎页：不选角色、不摆话题模板库，给几句随手能聊的开场。 */
-function freeWelcome(wrap: HTMLElement): HTMLElement {
+/** 助力模式的欢迎页：不选角色、不摆话题模板库，给几句随手能聊的开场。 */
+function boostWelcome(wrap: HTMLElement): HTMLElement {
   const art = el('div', 'welcome-art');
   art.innerHTML = mascotImg('kou-listen', 'welcome-mark');
   wrap.append(art);
-  wrap.append(el('h2', undefined, t('welcome.freeTitle')));
-  wrap.append(el('p', undefined, t('welcome.freeBody')));
+  wrap.append(el('h2', undefined, t('welcome.boostTitle')));
+  wrap.append(el('p', undefined, t('welcome.boostBody')));
   const chips = el('div', 'chips');
   for (const topic of TEMPLATES.slice(0, 3)) {
     chips.append(topicChip(topic));
@@ -516,15 +581,17 @@ export function renderRestoredHistory(history: SessionHistory): void {
       addMessage('hint', msg.content);
       continue;
     }
-    if (msg.role === 'translation') {
-      // 译文本就是用户那条消息的一部分：还原成气泡下方的译文块，不单独成行。
+    // 译文 / 更优表达本就是用户那条消息的一部分：还原成气泡下方的辅助块，不单独成行。
+    if (msg.role === 'translation' || msg.role === 'upgrade') {
+      const kind = msg.role === 'translation' ? 'translation' : 'upgrade';
       const row = lastUserRow.get(msg.turn_id);
       const body = row?.querySelector<HTMLElement>('.msg-body');
       if (body) {
         // 每次都是「插到气泡正下方」：一轮里可能有多条用户消息，
-        // 全都要各带自己的译文，不能聚成一块。
-        const block = mountTranslation(body);
-        fillTranslation(block, msg.content);
+        // 全都要各带自己的辅助表达，不能聚成一块。
+        const block = mountAux(body, kind);
+        if (kind === 'translation') fillTranslation(block, msg.content);
+        else fillUpgrade(block, msg.content);
       }
       continue;
     }

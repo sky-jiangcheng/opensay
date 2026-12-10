@@ -23,7 +23,7 @@ pub const HELP: &str = "\
   /review [--below N] [--limit N]  列出低分轮次（错题本）
   /trail [会话 id]          查看轮次得分轨迹
   /pick [关键词]            选择并恢复会话（TUI 支持 ↑↓）
-  /chat                     切换自由对话模式
+  /chat                     切换助力模式（每句给更优表达并续聊）
   /config                   查看当前配置（仅行模式）
   /configure                重新配置（仅行模式）
   /help                     显示帮助
@@ -40,7 +40,7 @@ pub const COMMAND_PALETTE: &[(&str, &str)] = &[
     ("/pick", "选择并恢复一个历史会话"),
     ("/sessions", "列出 / 搜索历史会话"),
     ("/restore", "按 id 恢复会话并回放历史"),
-    ("/chat", "切换自由对话模式"),
+    ("/chat", "切换助力模式（每句给更优表达并续聊）"),
     ("/review", "查看低分轮次（错题本）"),
     ("/trail", "查看当前会话的得分轨迹"),
     ("/pin", "置顶 / 取消置顶会话"),

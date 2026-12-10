@@ -43,6 +43,28 @@ pub struct SessionReview {
     pub recommended_topics: Vec<String>,
 }
 
+/// 助力模式一次调用的返回：气泡下的更优表达 + 角色续聊的回复。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BoostReply {
+    /// 把用户这句话升级成的更高级、更地道的表达。
+    #[serde(default)]
+    pub upgrade: String,
+    /// 角色用目标语言直接续聊的回复。
+    #[serde(default)]
+    pub reply: String,
+}
+
+/// 翻译模式一次调用的返回：气泡下的译文 + 角色续聊的回复。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TranslateReply {
+    /// 用户这句话翻成的目标语言译文。
+    #[serde(default)]
+    pub translation: String,
+    /// 角色用目标语言直接续聊的回复。
+    #[serde(default)]
+    pub reply: String,
+}
+
 /// 水平评估结果。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LevelAssessment {
@@ -122,6 +144,34 @@ pub fn parse_level_assessment(raw: &str) -> Result<LevelAssessment, InsightError
         ),
     };
     Ok(assessment)
+}
+
+/// 解析助力模式的一次调用结果。
+///
+/// 模型可能把字段名写成 `upgrade`/`reply`，也可能写成 `better`/`response`；
+/// 两个字段都容错，缺哪个就留空，由界面决定是否显示。
+pub fn parse_boost_reply(raw: &str) -> Result<BoostReply, InsightError> {
+    let value = parse_json(raw)?;
+    let Some(obj) = value.as_object() else {
+        return Err(InsightError::Empty);
+    };
+    Ok(BoostReply {
+        upgrade: pick_str(obj, &["upgrade", "better", "improved", "polish"]).unwrap_or_default(),
+        reply: pick_str(obj, &["reply", "response", "answer", "reply_text"]).unwrap_or_default(),
+    })
+}
+
+/// 解析翻译模式的一次调用结果。
+pub fn parse_translate_reply(raw: &str) -> Result<TranslateReply, InsightError> {
+    let value = parse_json(raw)?;
+    let Some(obj) = value.as_object() else {
+        return Err(InsightError::Empty);
+    };
+    Ok(TranslateReply {
+        translation: pick_str(obj, &["translation", "translated", "target", "target_text"])
+            .unwrap_or_default(),
+        reply: pick_str(obj, &["reply", "response", "answer", "reply_text"]).unwrap_or_default(),
+    })
 }
 
 /// 解析 JSON：先整段，失败再从正文里抠出片段。
@@ -261,5 +311,48 @@ mod tests {
             parse_session_review("看不懂").unwrap_err(),
             InsightError::Parse(_)
         ));
+    }
+
+    #[test]
+    fn parses_boost_reply() {
+        let raw = r#"{"upgrade":"I wound up staying home instead.","reply":"That sounds restful. What did you do to relax?"}"#;
+        let reply = parse_boost_reply(raw).unwrap();
+        assert_eq!(reply.upgrade, "I wound up staying home instead.");
+        assert_eq!(
+            reply.reply,
+            "That sounds restful. What did you do to relax?"
+        );
+    }
+
+    #[test]
+    fn boost_reply_accepts_alternate_field_names() {
+        let raw = r#"{"better":"Sounds like a great plan.","response":"Tell me more about it."}"#;
+        let reply = parse_boost_reply(raw).unwrap();
+        assert_eq!(reply.upgrade, "Sounds like a great plan.");
+        assert_eq!(reply.reply, "Tell me more about it.");
+    }
+
+    #[test]
+    fn parses_translate_reply() {
+        let raw = r#"{"translation":"I went to the park last weekend.","reply":"Nice! What did you do there?"}"#;
+        let reply = parse_translate_reply(raw).unwrap();
+        assert_eq!(reply.translation, "I went to the park last weekend.");
+        assert_eq!(reply.reply, "Nice! What did you do there?");
+    }
+
+    #[test]
+    fn translate_reply_accepts_alternate_field_names() {
+        let raw = r#"{"translated":"It was really fun.","answer":"I'm glad you enjoyed it."}"#;
+        let reply = parse_translate_reply(raw).unwrap();
+        assert_eq!(reply.translation, "It was really fun.");
+        assert_eq!(reply.reply, "I'm glad you enjoyed it.");
+    }
+
+    #[test]
+    fn paired_reply_wrapped_in_prose_still_parses() {
+        let raw = "好的：\n{\"upgrade\":\"Better sentence.\",\"reply\":\"Great.\"}";
+        let reply = parse_boost_reply(raw).unwrap();
+        assert_eq!(reply.upgrade, "Better sentence.");
+        assert_eq!(reply.reply, "Great.");
     }
 }

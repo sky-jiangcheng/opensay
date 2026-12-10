@@ -125,6 +125,6 @@ export function thresholds(config: Config | null): Thresholds {
   return {
     confirm: t?.confirm_score ?? 85,
     auto: t?.auto_pass_score ?? 90,
-    max: t?.max_attempts ?? 3,
+    max: t?.max_attempts ?? 1,
   };
 }

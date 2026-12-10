@@ -19,13 +19,16 @@ import type {
 } from './types/config';
 import type {
   AsrResult,
+  BoostReply,
   ChatMessage,
+  CoachTurn,
   ErrorPayload,
   LanStatus,
   LevelAssessment,
   MachineSnapshot,
   MistakeItem,
   ProgressOverview,
+  ScoreReport,
   Session,
   SessionExport,
   SessionFilter,
@@ -33,6 +36,7 @@ import type {
   SessionMode,
   SessionReview,
   SessionSort,
+  TranslateReply,
   WordEntry,
 } from './types/desktop';
 import type { TtsRequest } from './types/tts';
@@ -116,12 +120,42 @@ export const api = {
 
   submit: () => call<MachineSnapshot>('submit_answer'),
   cancelSubmit: () => call<MachineSnapshot>('cancel_submit'),
-  recordMessage: (role: 'user' | 'assistant' | 'hint' | 'translation', content: string) =>
-    call<void>('record_message', { role, content }),
+  recordMessage: (
+    role: 'user' | 'assistant' | 'hint' | 'translation' | 'upgrade',
+    content: string,
+  ) => call<void>('record_message', { role, content }),
   sessionHistory: (sessionId: string) =>
     call<SessionHistory>('get_session_history', { sessionId }),
   score: (topic: string, answer: string, mode?: SessionMode | null) =>
     call<MachineSnapshot>('score_answer', { topic, answer, mode: mode ?? null }),
+
+  /**
+   * 直接应用结构化打分（不调模型）。
+   *
+   * 陪练走 `coachTurn` 一次拿到报告后，用它把报告投进状态机与历史，
+   * 避免再为落库多跑一次模型。
+   */
+  applyScore: (
+    report: ScoreReport,
+    topic?: string | null,
+    answer?: string | null,
+    mode?: SessionMode | null,
+  ) =>
+    call<MachineSnapshot>('apply_score', {
+      report,
+      topic: topic ?? null,
+      answer: answer ?? null,
+      mode: mode ?? null,
+    }),
+
+  /**
+   * 陪练一次交互：同一次调用拿到打分与对方角色接话。
+   *
+   * 原本打分与接话是两次往返（`score` + `chat`），用户要等两次推理；
+   * 现在分数、评语、升级表达与老师回复一次返回。
+   */
+  coachTurn: (topic: string, answer: string, recent?: string | null) =>
+    call<CoachTurn>('coach_turn', { topic, answer, recent: recent ?? null }),
 
   /** 给老师的反馈消息（英语）：带上这一轮的评分，措辞由后端统一生成。 */
   coachFeedbackMessage: (topic: string, answer: string) =>
@@ -149,11 +183,29 @@ export const api = {
   /**
    * 翻译模式：把用户这句母语翻成目标语言，贴在气泡下方。
    *
-   * 与对话分开两条命令：译文要先于对方回复出现，又不能混进对话上下文
-   * （否则对方会把译文照抄一遍）。分开后两件事可以并行。
+   * 保留为单点翻译能力；翻译模式的对话主链路走 [`translateChat`]，
+   * 译文与回复合并成一次调用，避免两者先后不齐。
    */
   translate: (text: string, mode?: SessionMode | null) =>
     call<string>('translate_text', { text, mode: mode ?? null }),
+
+  /**
+   * 翻译模式的一次调用：同时返回译文与角色续聊的回复。
+   *
+   * 译文与对话合并成一次推理，二者同时回来，不再出现「对话内容先出、
+   * 译文反而更晚」的卡顿；也不会把译文混进对话上下文。
+   */
+  translateChat: (history: ChatMessage[], text: string, mode?: SessionMode | null) =>
+    call<TranslateReply>('translate_chat', { history, text, mode: mode ?? null }),
+
+  /**
+   * 助力模式的一次调用：同时返回气泡下的更优表达与角色续聊的回复。
+   *
+   * 用户每发一句，模型一次给出「更高级更地道的表达」并直接续聊，
+   * 两件事同源，不会出现表达与对话互相等待。
+   */
+  boostChat: (history: ChatMessage[], text: string, mode?: SessionMode | null) =>
+    call<BoostReply>('boost_chat', { history, text, mode: mode ?? null }),
   nextTurn: (prompt?: string) => call<MachineSnapshot>('next_turn', { prompt: prompt ?? null }),
   reset: () => call<MachineSnapshot>('reset_practice'),
 

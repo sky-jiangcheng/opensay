@@ -953,14 +953,9 @@ impl Rubric {
 
     /// 是否仍是某个内置预设（也就是没被用户改过）。
     pub fn is_builtin_preset(&self) -> bool {
-        [
-            Language::En,
-            Language::Ja,
-            Language::De,
-            Language::Es,
-        ]
-        .iter()
-        .any(|language| *self == Rubric::for_language(*language))
+        [Language::En, Language::Ja, Language::De, Language::Es]
+            .iter()
+            .any(|language| *self == Rubric::for_language(*language))
     }
 
     /// 按名字查权重；找不到返回 0，交给加权总分自行兜底。
@@ -1003,7 +998,9 @@ impl Default for Thresholds {
         Thresholds {
             confirm_score: 85,
             auto_pass_score: 90,
-            max_attempts: 3,
+            // 陪练单次提交即放行：用户发一句，教练直接给出更优表达与点评并续聊，
+            // 不再要求改到达标。保留字段只为兼容旧配置，默认不再是 3 次重试。
+            max_attempts: 1,
         }
     }
 }
@@ -1326,8 +1323,14 @@ mod tests {
     #[test]
     fn default_config_keeps_legacy_json_shape() {
         let json = sample().to_pretty_json().unwrap();
-        assert!(!json.contains("ui_language"), "default must stay out of serialized config");
-        assert!(!json.contains("voice_locale"), "unset override must stay out");
+        assert!(
+            !json.contains("ui_language"),
+            "default must stay out of serialized config"
+        );
+        assert!(
+            !json.contains("voice_locale"),
+            "unset override must stay out"
+        );
     }
 
     #[test]
@@ -1408,18 +1411,38 @@ mod tests {
     #[test]
     fn tts_voice_follows_the_target_language() {
         let mut tts = sample().tts;
-        assert_eq!(tts.voice_for(Language::En), None, "没配音色时不该凭空造一个");
+        assert_eq!(
+            tts.voice_for(Language::En),
+            None,
+            "没配音色时不该凭空造一个"
+        );
 
         tts.voice = Some("alloy".into());
-        assert_eq!(tts.voice_for(Language::Ja), Some("alloy"), "缺语言音色回落到通用音色");
+        assert_eq!(
+            tts.voice_for(Language::Ja),
+            Some("alloy"),
+            "缺语言音色回落到通用音色"
+        );
 
         tts.voices.insert("ja".into(), "japanese-voice".into());
         assert_eq!(tts.voice_for(Language::Ja), Some("japanese-voice"));
-        assert_eq!(tts.voice_for(Language::En), Some("alloy"), "空语言音色不串台");
+        assert_eq!(
+            tts.voice_for(Language::En),
+            Some("alloy"),
+            "空语言音色不串台"
+        );
 
         tts.voices.insert("en-GB".into(), "british-voice".into());
-        assert_eq!(tts.voice_for(Language::EnGb), Some("british-voice"), "完整代码优先");
-        assert_eq!(tts.voice_for(Language::En), Some("alloy"), "基础语言不串到口音变体");
+        assert_eq!(
+            tts.voice_for(Language::EnGb),
+            Some("british-voice"),
+            "完整代码优先"
+        );
+        assert_eq!(
+            tts.voice_for(Language::En),
+            Some("alloy"),
+            "基础语言不串到口音变体"
+        );
     }
 
     #[test]

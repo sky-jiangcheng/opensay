@@ -26,6 +26,12 @@ export interface ScoreReport {
   alternatives?: string[];
 }
 
+/** 陪练模式一次交互的返回：打分 + 对方角色接话。 */
+export interface CoachTurn {
+  report: ScoreReport;
+  reply: string;
+}
+
 /** 一次状态转移的记录，镜像 core/src/state.rs 的 `Transition`。 */
 export interface Transition {
   seq: number;
@@ -51,10 +57,10 @@ export interface MachineSnapshot {
 }
 
 /**
- * 会话模式：陪练（有打分、有修改）、自由对话（只聊天）与翻译
- * （用户说母语，系统在气泡下给出目标语言译文，对方用目标语言接话）。
+ * 会话模式：陪练（有打分、单次提交即反馈）、助力（只聊天，气泡下给更优表达）
+ * 与翻译（用户说母语，系统在气泡下给出目标语言译文，对方用目标语言接话）。
  */
-export type SessionMode = 'coach' | 'free' | 'translate';
+export type SessionMode = 'coach' | 'boost' | 'translate';
 
 export interface Session {
   id: string;
@@ -79,7 +85,7 @@ export type SessionSort = 'recent' | 'oldest' | 'topic';
 /**
  * 会话列表筛选条件，可与关键词搜索组合。
  *
- * `coach` / `free` / `translate` 是**模式**筛选：界面切模式时用它找出那一段最近的历史。
+ * `coach` / `boost` / `translate` 是**模式**筛选：界面切模式时用它找出那一段最近的历史。
  */
 export type SessionFilter =
   | 'all'
@@ -87,7 +93,7 @@ export type SessionFilter =
   | 'low_score'
   | 'recent'
   | 'coach'
-  | 'free'
+  | 'boost'
   | 'translate';
 
 export interface TurnRecord {
@@ -105,11 +111,24 @@ export interface MessageRecord {
   turn_id: string;
   /**
    * `hint` 是陪练里那个说中文的提示助手；`translation` 是翻译模式下
-   * 贴在用户气泡下的译文。两者都不进对话上下文。
+   * 贴在用户气泡下的译文，`upgrade` 是助力模式下贴在用户气泡下的更优表达。
+   * 三者都不进对话上下文。
    */
-  role: 'user' | 'assistant' | 'hint' | 'translation';
+  role: 'user' | 'assistant' | 'hint' | 'translation' | 'upgrade';
   content: string;
   created_at: number;
+}
+
+/** 助力模式一次调用的返回：气泡下的更优表达 + 角色续聊的回复。 */
+export interface BoostReply {
+  upgrade: string;
+  reply: string;
+}
+
+/** 翻译模式一次调用的返回：气泡下的译文 + 角色续聊的回复。 */
+export interface TranslateReply {
+  translation: string;
+  reply: string;
 }
 
 export interface ScoreRecord {

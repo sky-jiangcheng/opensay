@@ -78,8 +78,8 @@ async fn progress_overview_aggregates_recent_sessions() {
                 "1.0.0".to_string(),
                 None,
                 SessionMode::Coach,
-            Language::En,
-            UiLanguage::ZhCn,
+                Language::En,
+                UiLanguage::ZhCn,
             )
             .await
             .unwrap();
@@ -140,14 +140,16 @@ async fn start_session_then_restore() {
     coach.submit().await.unwrap();
     coach.apply_score(report(60), meta()).await.unwrap();
 
+    // 陪练单次提交即放行：未达标也进入本轮完成，由教练直接给反馈。
     let snap = coach.snapshot().await.unwrap();
-    assert_eq!(snap.state, PracticeState::NeedsCorrection);
+    assert_eq!(snap.state, PracticeState::TurnComplete);
     assert_eq!(snap.attempts, 1);
 
-    // 模拟重启后从库里恢复
+    // 模拟重启后从库里恢复：本轮已完成，恢复时直接进入下一轮。
     let restored = coach.restore(session.id.clone()).await.unwrap();
-    assert_eq!(restored.state, PracticeState::NeedsCorrection);
-    assert_eq!(restored.attempts, 1);
+    assert_eq!(restored.state, PracticeState::Idle);
+    assert_eq!(restored.attempts, 0);
+    assert_eq!(restored.round, 2);
 }
 
 #[tokio::test]
@@ -196,9 +198,7 @@ async fn restore_rebuilds_round_history_and_messages() {
         .unwrap();
 
     coach.submit().await.unwrap();
-    coach.apply_score(report(60), meta()).await.unwrap();
-    coach.submit().await.unwrap();
-    let snap = coach.apply_score(report(95), meta()).await.unwrap();
+    let snap = coach.apply_score(report(60), meta()).await.unwrap();
     assert_eq!(snap.round, 1);
     assert_eq!(snap.state, PracticeState::TurnComplete);
 
@@ -221,15 +221,15 @@ async fn restore_rebuilds_round_history_and_messages() {
     let history = coach.session_history(session.id.clone()).await.unwrap();
     assert_eq!(history.turns.len(), 2);
     assert_eq!(history.turns[1].prompt, "What did you do last weekend?");
-    assert_eq!(history.scores.len(), 2);
-    assert_eq!(history.messages.len(), 3, "两次作答 + 一条老师回复");
+    assert_eq!(history.scores.len(), 1);
+    assert_eq!(history.messages.len(), 2, "一次作答 + 一条老师回复");
 
     let restored = coach.restore(session.id).await.unwrap();
     assert_eq!(restored.round, 2);
     assert_eq!(restored.state, PracticeState::Idle);
     assert_eq!(restored.prompt, "What did you do last weekend?");
     assert!(
-        restored.history.len() >= 6,
+        restored.history.len() >= 4,
         "恢复后轨迹应由落库记录重建，实际 {} 条",
         restored.history.len()
     );
@@ -253,12 +253,12 @@ async fn reset_is_persisted_and_survives_restore() {
 
     coach.submit().await.unwrap();
     let snap = coach.apply_score(report(60), meta()).await.unwrap();
-    assert_eq!(snap.state, PracticeState::NeedsCorrection);
+    assert_eq!(snap.state, PracticeState::TurnComplete);
 
     let snap = coach.reset().await.unwrap();
     assert_eq!(snap.state, PracticeState::Idle);
 
-    // 从库里恢复：重置必须已经落库，否则这里会读回 NeedsCorrection。
+    // 从库里恢复：重置必须已经落库，否则这里会读回 TurnComplete。
     let restored = coach.restore(session.id).await.unwrap();
     assert_eq!(
         restored.state,
@@ -745,12 +745,14 @@ async fn pin_current_session_keeps_state_and_survives_restore() {
 
     // 置顶只改列表属性，不影响当前练习状态。
     let snap = coach.snapshot().await.unwrap();
-    assert_eq!(snap.state, PracticeState::NeedsCorrection);
+    assert_eq!(snap.state, PracticeState::TurnComplete);
     assert_eq!(snap.attempts, 1);
 
     let restored = coach.restore(session.id.clone()).await.unwrap();
-    assert_eq!(restored.state, PracticeState::NeedsCorrection);
-    assert_eq!(restored.attempts, 1);
+    // 本轮已完成，恢复时直接进入下一轮。
+    assert_eq!(restored.state, PracticeState::Idle);
+    assert_eq!(restored.attempts, 0);
+    assert_eq!(restored.round, 2);
 
     let listed = coach
         .list_sessions(10, SessionSort::Recent, SessionFilter::All)
@@ -860,8 +862,8 @@ async fn filter_combines_with_search_and_sort() {
                 "1.0.0".to_string(),
                 None,
                 SessionMode::Coach,
-            Language::En,
-            UiLanguage::ZhCn,
+                Language::En,
+                UiLanguage::ZhCn,
             )
             .await
             .unwrap();

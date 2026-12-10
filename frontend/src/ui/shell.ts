@@ -304,7 +304,7 @@ export function mountShell(): void {
                 <div class="composer-head">
                   <div class="mode-switch" id="mode-switch" role="radiogroup" data-i18n-aria-label="mode.label">
                     <button id="mode-coach" class="active" type="button" role="radio" aria-checked="true" data-i18n="mode.coach" data-i18n-title="mode.coachTip">陪练</button>
-                    <button id="mode-free" type="button" role="radio" aria-checked="false" data-i18n="mode.free" data-i18n-title="mode.freeTip">自由对话</button>
+                    <button id="mode-boost" type="button" role="radio" aria-checked="false" data-i18n="mode.boost" data-i18n-title="mode.boostTip">助力</button>
                     <button id="mode-translate" type="button" role="radio" aria-checked="false" data-i18n="mode.translate" data-i18n-title="mode.translateTip">翻译</button>
                   </div>
                   <span class="mode-hint" id="mode-hint"></span>
@@ -440,7 +440,7 @@ export function applyMode(next: Mode): void {
 }
 
 /** 三种模式的固定顺序；界面上按这个顺序摆，切换时也按它遍历。 */
-export const MODES: Mode[] = ['coach', 'free', 'translate'];
+export const MODES: Mode[] = ['coach', 'boost', 'translate'];
 
 /**
  * 输入区模式下方的一句说明。
@@ -455,8 +455,8 @@ export function renderModeHint(): void {
   const key =
     store.mode === 'translate'
       ? 'mode.translateTip'
-      : store.mode === 'free'
-        ? 'mode.freeTip'
+      : store.mode === 'boost'
+        ? 'mode.boostTip'
         : 'mode.coachTip';
   hint.textContent = t(key);
 }
@@ -483,9 +483,9 @@ export function renderHeader(): void {
   // 现在是谁在跟你说话——换角色后这一行会跟着变。
   parts.push(t('header.partner', { name: coachLabel() }));
   if (store.session) {
-    if (store.mode === 'free') {
-      // 自由对话不打分：轮次、题目、达标线对它没有意义。
-      parts.push(t('mode.free'));
+    if (store.mode === 'boost') {
+      // 助力模式不打分：轮次、题目、达标线对它没有意义。
+      parts.push(t('mode.boost'));
     } else if (store.mode === 'translate') {
       // 翻译模式也不打分，但它多一层「谁说什么语言」的信息，比模式名有用。
       parts.push(
@@ -537,7 +537,7 @@ function inputPlaceholder(): string {
     });
   }
   if (store.session) return t('placeholder.answer');
-  if (store.mode === 'free') return t('placeholder.freeChat');
+  if (store.mode === 'boost') return t('placeholder.boost');
   return t('placeholder.topic');
 }
 
@@ -620,11 +620,11 @@ export function renderGoal(): void {
   const dimsText =
     dims.map((d) => dimensionLabel(d.name)).join(' / ') || t('goal.dimsFallback');
 
-  // 自由对话不打分：目标栏说清楚这一点，不拿达标线去要求用户。
-  if (store.mode === 'free') {
-    bar.append(el('span', undefined, t('mode.free')));
+  // 助力模式不打分：目标栏说清楚这一点，不拿达标线去要求用户。
+  if (store.mode === 'boost') {
+    bar.append(el('span', undefined, t('mode.boost')));
     bar.append(el('span', 'sep', '·'));
-    bar.append(el('span', undefined, t('goal.freeNote')));
+    bar.append(el('span', undefined, t('goal.boostNote')));
     return;
   }
 

@@ -93,9 +93,9 @@ fn print_outcome(
             println!(
                 "{}",
                 if *free_chat {
-                    "已进入自由对话模式（/chat 退出）"
+                    "已进入助力模式（/chat 退出）"
                 } else {
-                    "已退出自由对话模式，回到陪练模式"
+                    "已退出助力模式，回到陪练模式"
                 }
             );
         }
@@ -351,43 +351,28 @@ async fn main() {
             {
                 eprintln!("保存消息失败: {e}");
             }
-            chat_history.push(ChatMessage::user(input.clone()));
-            let mut streamed = String::new();
+            // 助力模式：一次调用同时拿到更优表达与续聊回复。
             match service
-                .chat_stream(&config, chat_history.clone(), SessionMode::Free, |event| match event {
-                    opensay_app::StreamEvent::Token(delta) => {
-                        print!("{delta}");
-                        let _ = io::stdout().flush();
-                        streamed.push_str(delta);
-                    }
-                    opensay_app::StreamEvent::Reset => {
-                        // 上一段被判定为中文，作废重来。
-                        print!("\n（回复说成了中文，已作废并重试）");
-                        let _ = io::stdout().flush();
-                        streamed.clear();
-                    }
-                })
+                .boost_chat(&config, chat_history.clone(), &input, SessionMode::Boost)
                 .await
             {
-                Ok(text) => {
-                    println!();
-                    let text = if text.trim().is_empty() {
-                        streamed
-                    } else {
-                        text
-                    };
-                    if text.trim().is_empty() {
-                        chat_history.pop();
-                    } else {
+                Ok(pair) => {
+                    if !pair.upgrade.trim().is_empty() {
+                        println!("更优表达：{}", pair.upgrade.trim());
+                    }
+                    if !pair.reply.trim().is_empty() {
+                        println!("{}", pair.reply.trim());
+                        chat_history.push(ChatMessage::user(input.clone()));
+                        chat_history.push(ChatMessage::assistant(pair.reply.trim().to_string()));
                         let _ = service
-                            .record_message("assistant".to_string(), text.clone())
+                            .record_message("assistant".to_string(), pair.reply.trim().to_string())
                             .await;
-                        chat_history.push(ChatMessage::assistant(text));
+                    } else {
+                        eprintln!("对方没有回复");
                     }
                 }
                 Err(e) => {
-                    chat_history.pop();
-                    eprintln!("\n对话失败: {e}");
+                    eprintln!("对话失败: {e}");
                 }
             }
             continue;

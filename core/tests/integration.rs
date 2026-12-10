@@ -134,7 +134,12 @@ fn rubric_presets_are_well_formed() {
 
     for language in [Language::En, Language::Ja, Language::De, Language::Es] {
         let rubric = Rubric::for_language(language);
-        assert_eq!(rubric.dimensions.len(), 4, "{} 应有四个维度", language.as_str());
+        assert_eq!(
+            rubric.dimensions.len(),
+            4,
+            "{} 应有四个维度",
+            language.as_str()
+        );
         let sum: f32 = rubric.dimensions.iter().map(|d| d.weight).sum();
         assert!(
             (sum - 1.0).abs() < 0.001,

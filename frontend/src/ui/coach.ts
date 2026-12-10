@@ -20,7 +20,10 @@ import {
   failTranslation,
   fillTranslation,
   fillTyping,
+  failUpgrade,
+  fillUpgrade,
   mountTranslation,
+  mountUpgrade,
   showError,
   showThinking,
   showWelcome,
@@ -80,11 +83,10 @@ export async function streamCoachReply(
 /**
  * 翻译模式的一轮：用户写母语 → 气泡下面出译文 → 对方用目标语言接话。
  *
- * 译文与对方回复是**两件事**，各自出错也不该互相拖累：
- * - 译文先回来，用户马上能看到「我这句话用目标语言怎么说」；
- * - 对方回复照常流式输出，译文失败不影响对话继续；
- * - 译文落库用 `translation` 角色，恢复会话时挂回同一条用户气泡，
- *   且不会混进对话上下文（否则对方会把译文再抄一遍）。
+ * 译文与对方回复**合并成一次模型调用**：两者同源同时返回，界面一次填充，
+ * 不会再出现「对话内容先出来、译文反而更晚」的卡顿。译文落库用
+ * `translation` 角色，恢复会话时挂回同一条用户气泡，且不混进对话上下文
+ * （否则对方会把译文再抄一遍）。
  */
 export async function runTranslateChat(
   text: string,
@@ -105,29 +107,44 @@ export async function runTranslateChat(
     await api.recordMessage('user', text).catch(() => undefined);
   }
 
-  // 译文与对方回复并行：两者互不依赖，串行只会让用户多等一次模型往返。
-  const translatePromise = (async (): Promise<void> => {
-    if (!block) return;
-    try {
-      const translated = (await api.translate(text, 'translate')).trim();
-      if (!translated) {
-        failTranslation(block, () => void retryTranslation(block as HTMLElement, text));
-        return;
-      }
-      fillTranslation(block, translated);
-      // 自动朗读在这一句上是**译文**：用户说的是母语，念原文没有意义。
-      if (store.autoSpeak && store.config?.tts?.enabled !== false) {
-        void api.speak(translated).catch(() => undefined);
-      }
-      await api.recordMessage('translation', translated).catch(() => undefined);
-    } catch {
-      // 译文失败只影响气泡下这一行，别把整轮对话打断。
-      failTranslation(block, () => void retryTranslation(block as HTMLElement, text));
-    }
-  })();
-
   try {
-    await streamCoachReply(text, { pushUser: appendUser });
+    const { translation, reply } = await api.translateChat(store.chatHistory, text, 'translate');
+
+    if (block) {
+      const translated = translation.trim();
+      if (translated) {
+        fillTranslation(block, translated);
+        // 自动朗读在这一句上是**译文**：用户说的是母语，念原文没有意义。
+        if (store.autoSpeak && store.config?.tts?.enabled !== false) {
+          void api.speak(translated).catch(() => undefined);
+        }
+        await api.recordMessage('translation', translated).catch(() => undefined);
+      } else {
+        failTranslation(block, () => void retryTranslation(block as HTMLElement, text));
+      }
+    }
+
+    if (reply.trim()) {
+      store.chatHistory.push({ role: 'user', content: text });
+      store.chatHistory.push({ role: 'assistant', content: reply });
+      addMessage('coach', reply);
+      await api.recordMessage('assistant', reply).catch(() => undefined);
+      if (store.autoSpeak && store.config?.tts?.enabled !== false) {
+        void api.speak(reply).catch(() => undefined);
+      }
+      announce(reply);
+    } else {
+      showError(t('chat.failed'), t('chat.emptyReply'), [
+        {
+          label: t('action.retry'),
+          onClick: () => {
+            clearError();
+            void runTranslateChat(text, { appendUser: false, translation: block });
+          },
+        },
+        { label: t('action.openSettings'), onClick: openSettings },
+      ]);
+    }
   } catch (e) {
     showError(t('chat.failed'), errorMessage(e), [
       {
@@ -144,7 +161,6 @@ export async function runTranslateChat(
     renderHeader();
     updateSendState();
   }
-  await translatePromise;
   try {
     await refreshSessions();
   } catch (e) {
@@ -216,28 +232,72 @@ export async function continueTurn(): Promise<void> {
   }
 }
 
-export async function runFreeChat(
+/**
+ * 助力模式的一轮：用户说一句 → 气泡下给出更高级、更地道的表达 →
+ * 对方直接用目标语言接话续聊。
+ *
+ * 更优表达与对话回复**合并成一次模型调用**，两者同时回来，界面一次填充，
+ * 不会出现「对话已说完、表达还没到」的等待。回复里会按语境提出问题，
+ * 自然引导对话继续。
+ */
+export async function runBoostChat(
   text: string,
-  opts: { appendUser?: boolean } = {},
+  opts: { appendUser?: boolean; upgrade?: HTMLElement | null } = {},
 ): Promise<void> {
   if (!store.session || store.busy) return;
   const { appendUser = true } = opts;
   clearError();
   store.busy = true;
   renderHeader();
+  let block: HTMLElement | null = opts.upgrade ?? null;
   if (appendUser) {
-    addMessage('user', text);
+    const bubble = addMessage('user', text);
+    const body = bubble.closest<HTMLElement>('.msg')?.querySelector<HTMLElement>('.msg-body');
+    block = body ? mountUpgrade(body) : null;
     await api.recordMessage('user', text).catch(() => undefined);
   }
+
   try {
-    await streamCoachReply(text, { pushUser: appendUser });
+    const { upgrade, reply } = await api.boostChat(store.chatHistory, text, 'boost');
+
+    if (block) {
+      const polished = upgrade.trim();
+      if (polished) {
+        fillUpgrade(block, polished);
+        await api.recordMessage('upgrade', polished).catch(() => undefined);
+      } else {
+        failUpgrade(block, () => void retryUpgrade(block as HTMLElement, text));
+      }
+    }
+
+    if (reply.trim()) {
+      store.chatHistory.push({ role: 'user', content: text });
+      store.chatHistory.push({ role: 'assistant', content: reply });
+      addMessage('coach', reply);
+      await api.recordMessage('assistant', reply).catch(() => undefined);
+      if (store.autoSpeak && store.config?.tts?.enabled !== false) {
+        void api.speak(reply).catch(() => undefined);
+      }
+      announce(reply);
+    } else {
+      showError(t('chat.failed'), t('chat.emptyReply'), [
+        {
+          label: t('action.retry'),
+          onClick: () => {
+            clearError();
+            void runBoostChat(text, { appendUser: false, upgrade: block });
+          },
+        },
+        { label: t('action.openSettings'), onClick: openSettings },
+      ]);
+    }
   } catch (e) {
     showError(t('chat.failed'), errorMessage(e), [
       {
         label: t('action.retry'),
         onClick: () => {
           clearError();
-          void runFreeChat(text, { appendUser: false });
+          void runBoostChat(text, { appendUser: false, upgrade: block });
         },
       },
       { label: t('action.openSettings'), onClick: openSettings },
@@ -246,6 +306,27 @@ export async function runFreeChat(
     store.busy = false;
     renderHeader();
     updateSendState();
+  }
+  try {
+    await refreshSessions();
+  } catch (e) {
+    system(t('sessions.loadFailed', { msg: errorMessage(e) }));
+  }
+}
+
+/** 让用户点「重试更优表达」时只重跑表达，不重发对话。 */
+async function retryUpgrade(block: HTMLElement, text: string): Promise<void> {
+  try {
+    const { upgrade } = await api.boostChat(store.chatHistory, text, 'boost');
+    const polished = upgrade.trim();
+    if (!polished) {
+      failUpgrade(block, () => void retryUpgrade(block, text));
+      return;
+    }
+    fillUpgrade(block, polished);
+    await api.recordMessage('upgrade', polished).catch(() => undefined);
+  } catch {
+    failUpgrade(block, () => void retryUpgrade(block, text));
   }
 }
 
@@ -257,7 +338,7 @@ export async function runFreeChat(
  * 整个回合会静默卡住，用户只看到界面不动。按失败处理，才有重试按钮可点。
  */
 
-/** 陪练主流程：提交 → 打分 → 展示权威判定 → 老师回复 → 下一轮。 */
+/** 陪练主流程：提交 → 一次调用拿到打分+接话 → 展示判定 → 下一轮。 */
 export async function runScore(
   text: string,
   opts: { appendUser?: boolean } = {},
@@ -277,9 +358,19 @@ export async function runScore(
   const thinking = showThinking(t('score.thinking'));
 
   let scored: MachineSnapshot;
+  let reply = '';
   try {
     await api.submit();
-    const raw = await api.score(topic, text, store.mode);
+    // 一次交互同时拿到打分与老师接话：分数、评语、回复一起回来，
+    // 不再先等打分、再等对话两次推理。
+    const recent = store.chatHistory
+      .slice(-6)
+      .map((m) => `${m.role === 'user' ? '我' : '对方'}：${m.content}`)
+      .join('\n');
+    const turn = await api.coachTurn(topic, text, recent);
+    reply = (turn.reply ?? '').trim();
+    // 打分结果照旧走状态机落库，历史与判定和旧链路一致。
+    const raw = await api.applyScore(turn.report, topic, text, store.mode);
     if (!isSnapshot(raw)) throw new ApiError(t('score.badResponse'), 'internal', true);
     scored = raw;
   } catch (e) {
@@ -317,9 +408,6 @@ export async function runScore(
 
   thinking.remove();
   store.snapshot = scored;
-  // 中文提示（小译）：打分一落库就能生成，这里先发起，
-  // 和老师的英文回复并行，省掉一次串行等待。
-  const hintPromise = api.coachHint(topic, text).catch(() => null);
   // 判定与放行都取后端给出的权威结果，前端不再按阈值重算。
   const verdict = authoritativeVerdict(scored);
   const released = wasReleased(scored);
@@ -347,11 +435,20 @@ export async function runScore(
       : t('score.announceState', { state: stateLabel(scored.state) }),
   );
 
+  // 老师接话已经随打分一起回来，直接贴进对话流并进入下一轮。
+  if (reply) {
+    addMessage('coach', reply);
+    store.chatHistory.push({ role: 'user', content: text });
+    store.chatHistory.push({ role: 'assistant', content: reply });
+    await api.recordMessage('assistant', reply).catch(() => undefined);
+    if (store.autoSpeak && store.config?.tts?.enabled !== false) {
+      void api.speak(reply).catch(() => undefined);
+    }
+    announce(reply);
+  }
+
   if (scored.state === 'turn_complete') {
     try {
-      // 给老师的反馈消息由后端生成（带这一轮的评分，措辞统一在 core）。
-      const feedback = await api.coachFeedbackMessage(topic, text);
-      const reply = await streamCoachReply(feedback);
       const nextPrompt = followUpQuestion(reply) ?? session.topic;
       store.snapshot = await api.nextTurn(nextPrompt);
       system(released ? t('score.releasedNext') : t('next.done'));
@@ -367,8 +464,8 @@ export async function runScore(
     system(t('score.needsCorrection', { n: scored.attempts, max: scored.max_attempts }));
   }
 
-  // 小译的中文提示：对方角色讲英语，她讲中文，两句话各说各的。
-  const hint = await hintPromise;
+  // 小译的中文提示：兜底能力，失败不影响主链路。
+  const hint = await api.coachHint(topic, text).catch(() => null);
   if (hint && hint.trim()) {
     addMessage('hint', hint.trim());
     await api.recordMessage('hint', hint.trim()).catch(() => undefined);
@@ -410,8 +507,8 @@ export async function send(): Promise<void> {
   input.style.height = 'auto';
   updateSendState();
 
-  if (!store.session && store.mode === 'free') {
-    await startFreeSession(text);
+  if (!store.session && store.mode === 'boost') {
+    await startBoostSession(text);
     return;
   }
 
@@ -460,8 +557,8 @@ export async function send(): Promise<void> {
     return;
   }
 
-  if (store.mode === 'free') {
-    await runFreeChat(text);
+  if (store.mode === 'boost') {
+    await runBoostChat(text);
     return;
   }
   if (store.mode === 'translate') {
@@ -472,26 +569,26 @@ export async function send(): Promise<void> {
 }
 
 /**
- * 自由对话没有会话时，先建一个「自由对话」会话再发送；
+ * 助力模式还没有会话时，先建一个「助力」会话再发送；
  * 不能把用户的第一句话当成话题，否则侧栏会出现一句被误命名为话题的聊天。
  */
-export async function startFreeSession(first: string): Promise<void> {
+export async function startBoostSession(first: string): Promise<void> {
   store.busy = true;
   renderHeader();
   try {
-    const created = await api.startSession(t('chat.freeTopic'), null, 'free');
+    const created = await api.startSession(t('chat.boostTopic'), null, 'boost');
     store.session = created;
     store.lastAnswerRow = null;
     localStorage.setItem(ACTIVE_KEY, created.id);
     store.snapshot = await api.snapshot();
     store.chatHistory = [];
-    system(t('chat.freeStarted'));
+    system(t('chat.boostStarted'));
     await refreshSessions();
     renderHeader();
     renderGoal();
   } catch (e) {
     byId<HTMLTextAreaElement>('input').value = first;
-    showError(t('chat.freeCreateFailed'), errorMessage(e), [
+    showError(t('chat.boostCreateFailed'), errorMessage(e), [
       { label: t('action.openSettings'), onClick: openSettings },
     ]);
     store.busy = false;
@@ -500,7 +597,7 @@ export async function startFreeSession(first: string): Promise<void> {
     return;
   }
   store.busy = false;
-  await runFreeChat(first);
+  await runBoostChat(first);
 }
 
 /**
