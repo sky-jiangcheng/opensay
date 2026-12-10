@@ -96,6 +96,7 @@ pub fn run() {
             commands::define_word,
             commands::chat_stream,
             commands::translate_text,
+            commands::translate_passage,
             commands::translate_chat,
             commands::boost_chat,
             commands::polish_paragraph,

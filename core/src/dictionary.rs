@@ -27,6 +27,15 @@ pub struct WordEntry {
     /// 例句的中文翻译。
     #[serde(default)]
     pub example_zh: String,
+    /// 词形变化，如 `过去式 crunched` / `复数 pickles`。
+    #[serde(default)]
+    pub forms: Vec<String>,
+    /// 近义词（目标语言原文）。
+    #[serde(default)]
+    pub synonyms: Vec<String>,
+    /// 反义词（目标语言原文）。
+    #[serde(default)]
+    pub antonyms: Vec<String>,
     /// 用法提示：近义词、常见搭配、易错点。
     #[serde(default)]
     pub note: String,
@@ -82,6 +91,9 @@ pub fn parse_word_entry(raw: &str, requested: &str) -> Result<WordEntry, Diction
             &["example_zh", "example_translation", "example_zh_cn"],
         )
         .unwrap_or_default(),
+        forms: pick_list(&value, &["forms", "inflections", "word_forms"]),
+        synonyms: pick_list(&value, &["synonyms", "synonym", "similar"]),
+        antonyms: pick_list(&value, &["antonyms", "antonym", "opposite"]),
         note: pick_str(&value, &["note", "tip", "usage", "tips", "reminder"]).unwrap_or_default(),
     };
 
@@ -123,6 +135,39 @@ fn pick_str(value: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
+/// 取一组短字符串：模型可能给数组，也可能用一个字符串列出来。
+///
+/// 后一种更常见（`"synonyms":"happy；glad；cheerful"`），所以字符串形态
+/// 按中英文逗号、分号、顿号拆开——不拆的话界面上会挤成一整行。
+fn pick_list(value: &Value, keys: &[&str]) -> Vec<String> {
+    let Some(obj) = value.as_object() else {
+        return Vec::new();
+    };
+    for key in keys {
+        let Some(field) = obj.get(*key) else { continue };
+        let items: Vec<String> = match field {
+            Value::Array(list) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect(),
+            Value::String(text) => text
+                .split(['；', ';', '，', ',', '、'])
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect(),
+            _ => continue,
+        };
+        if !items.is_empty() {
+            return items;
+        }
+    }
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +192,28 @@ mod tests {
         let entry = parse_word_entry(raw, "pickle").unwrap();
         assert_eq!(entry.meaning, "腌菜；泡菜");
         assert_eq!(entry.example, "I love pickles.");
+    }
+
+    #[test]
+    fn parses_forms_and_relations() {
+        let raw = r#"{"word":"crunch","meaning":"嘎吱作响",
+            "forms":["过去式 crunched","现在分词 crunching"],
+            "synonyms":"munch; chomp",
+            "antonyms":[""]}"#;
+        let entry = parse_word_entry(raw, "crunch").unwrap();
+        assert_eq!(entry.forms, ["过去式 crunched", "现在分词 crunching"]);
+        // 字符串形态按分号拆，界面才不会把一组近义词挤成一行。
+        assert_eq!(entry.synonyms, ["munch", "chomp"]);
+        // 全是空串的数组等于没给，不能渲染出一堆空标签。
+        assert!(entry.antonyms.is_empty());
+    }
+
+    #[test]
+    fn absent_relations_are_empty() {
+        let entry = parse_word_entry(r#"{"meaning":"苹果"}"#, "apple").unwrap();
+        assert!(entry.forms.is_empty());
+        assert!(entry.synonyms.is_empty());
+        assert!(entry.antonyms.is_empty());
     }
 
     #[test]

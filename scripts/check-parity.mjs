@@ -160,8 +160,8 @@ const capabilities = [
   },
   {
     label: '翻译模式一次交互（译文+接话）',
-    tauri: ['translate_chat', 'translate_text'],
-    bridge: ['translateChat', 'translate'],
+    tauri: ['translate_chat', 'translate_text', 'translate_passage'],
+    bridge: ['translateChat', 'translate', 'translatePassage'],
     cli: [],
     note: '桌面专有',
   },

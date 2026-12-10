@@ -623,6 +623,20 @@ pub async fn translate_text(
         .await?)
 }
 
+/// 整句 / 整段翻译：词典面板「翻译」页用，方向由前端按原文判定后传入。
+#[tauri::command]
+pub async fn translate_passage(
+    state: State<'_, AppState>,
+    text: String,
+    into_native: bool,
+) -> Result<String, ErrorPayload> {
+    let config = state.config.lock().map_err(lock_err)?.clone();
+    Ok(state
+        .service
+        .translate_passage(&config, &text, into_native)
+        .await?)
+}
+
 /// 陪练模式的一次交互：同一次调用里拿到打分与对方角色接话。
 ///
 /// 原本打分与接话是两次往返（先打分、再把分数交给对话模型），

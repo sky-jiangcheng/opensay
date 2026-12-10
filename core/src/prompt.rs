@@ -224,11 +224,14 @@ pub fn define_word_prompt(language: Language, note_language: UiLanguage) -> Stri
          2. phonetic 给国际音标，放在尖括号里，如 /ˈkrʌntʃi/；不确定就留空字符串；\n\
          3. part_of_speech 只给词性缩写，如 n. / v. / adj. / adv.；\n\
          4. example 给一个能体现该义项的{coach}例句，example_zh 给它的{note}翻译；\n\
-         5. note 写用法提示：常见搭配、近义词辨析或{note}母语学习者容易踩的坑，一句话即可；没有就留空字符串；\n\
-         6. 只输出一个 JSON 对象，不要输出 Markdown 代码块、开场白或任何解释。\n\n\
+         5. forms 给常见词形变化，每条写成「名称 形式」，如「过去式 crunched」「复数 crunchies」；词形没有变化（形容词、副词、介词等）就给空数组；\n\
+         6. synonyms / antonyms 各给 2-4 个{coach}近义词与反义词，只写词本身，不要解释；没有就给空数组；\n\
+         7. note 写用法提示：常见搭配、近义词辨析或{note}母语学习者容易踩的坑，一句话即可；没有就留空字符串；\n\
+         8. 只输出一个 JSON 对象，不要输出 Markdown 代码块、开场白或任何解释。\n\n\
          输出格式：\n\
          {{\"word\":\"<原词>\",\"phonetic\":\"<音标>\",\"part_of_speech\":\"<词性>\",\"meaning\":\"<中文释义>\",\
-         \"example\":\"<{coach}例句>\",\"example_zh\":\"<{note}翻译>\",\"note\":\"<用法提示>\"}}"
+         \"example\":\"<{coach}例句>\",\"example_zh\":\"<{note}翻译>\",\"forms\":[\"<词形>\"],\
+         \"synonyms\":[\"<近义词>\"],\"antonyms\":[\"<反义词>\"],\"note\":\"<用法提示>\"}}"
     )
 }
 
@@ -389,6 +392,43 @@ pub fn translation_prompt(language: Language, native: UiLanguage) -> String {
 /// 翻译请求里的 user message。
 pub fn translation_user_message(text: &str) -> String {
     format!("要翻译的原文：{text}")
+}
+
+/// 整句 / 整段的笔译 prompt，供词典面板的「翻译」页使用。
+///
+/// 和对话里那句 `translation_prompt` 的区别：那个只处理「用户说的一句口语」，
+/// 要求像母语者随口说的；这个要能接住任意长度的正文，所以多两条硬要求——
+/// **保留分段换行**、**保留原文语域**（正式的照正式译，别翻成聊天口气）。
+///
+/// `into_native` 由调用方按原文语言判断后传进来，提示词里不猜方向：
+/// 猜方向会让「中英混写」这类输入翻错半边，而界面上的方向标签也会跟着错。
+pub fn passage_translation_prompt(
+    language: Language,
+    native: UiLanguage,
+    into_native: bool,
+) -> String {
+    let target = language.label_zh();
+    let native_label = native.label_zh();
+    let (from, to) = if into_native {
+        (target, native_label)
+    } else {
+        (native_label, target)
+    };
+    format!(
+        "你是{from}到{to}的笔译员。用户会给你一段{from}文字，请译成自然的{to}。\n\
+         要求：\n\
+         1. 保留原文的段落与换行，不要把多段合并成一段；\n\
+         2. 保持原文的语域：口语照口语，正式照正式，不要统一改成聊天口气；\n\
+         3. 意思优先，不要逐字直译；译完读起来要像{to}写作者本来就这么写的；\n\
+         4. 人名、品牌、术语、代码原样保留，不要音译成奇怪的样子；\n\
+         5. 只输出译文，不要引号、不要标题、不要解释，也不要重复原文。\n\n\
+         输出格式：直接给译文。"
+    )
+}
+
+/// 整段翻译的 user message。
+pub fn passage_translation_user_message(text: &str) -> String {
+    format!("要翻译的文本：\n{text}")
 }
 
 /// 助力模式的「一次调用」system prompt。
@@ -1028,6 +1068,19 @@ mod tests {
         let ja_target = translation_prompt(Language::Ja, UiLanguage::ZhCn);
         assert!(ja_target.contains("日语"));
         assert!(!ja_target.contains("英语"));
+    }
+
+    #[test]
+    fn passage_prompt_follows_the_requested_direction() {
+        // 英文正文 → 中文：目标语言名出现在「译成」一侧。
+        let to_native = passage_translation_prompt(Language::En, UiLanguage::ZhCn, true);
+        assert!(to_native.starts_with("你是英语到中文"), "{to_native}");
+        assert!(to_native.contains("保留原文的段落与换行"));
+
+        // 中文正文 → 目标语言：方向整个反过来，不是只换一个词。
+        let to_target = passage_translation_prompt(Language::De, UiLanguage::ZhCn, false);
+        assert!(to_target.starts_with("你是中文到德语"), "{to_target}");
+        assert!(!to_target.contains("英语"));
     }
 
     #[test]

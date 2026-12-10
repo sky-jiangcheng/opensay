@@ -11,7 +11,8 @@ use opensay_core::{
     hint_system_prompt, hint_user_message, language_retry_hint, level_assessment_prompt,
     level_assessment_user_message, parse_boost_reply, parse_coach_turn, parse_level_assessment,
     parse_report, parse_session_review, parse_translate_reply, parse_word_entry,
-    score_system_prompt, score_user_message, session_review_prompt, session_review_user_message,
+    passage_translation_prompt, passage_translation_user_message, score_system_prompt,
+    score_user_message, session_review_prompt, session_review_user_message,
     translate_chat_system_prompt, translate_paired_system_prompt, translate_paired_user_message,
     translation_prompt, translation_user_message, writing_polish_system_prompt,
     writing_polish_user_message, BoostReply, CoachError, CoachTurn, Config, LevelAssessment,
@@ -603,6 +604,43 @@ impl CoachService {
         Ok(normalize_translation(text, &translated, mode))
     }
 
+    /// 整句 / 整段翻译：词典面板的「翻译」页用它。
+    ///
+    /// 和上面 `translate_text` 的分工：那个只管「用户说的这一句口语」，
+    /// 输出一句话；这个要接住任意长度的正文，得保留分段与语域。
+    /// 方向由调用方判定后传入，本层不猜。
+    pub async fn translate_passage(
+        &self,
+        config: &Config,
+        text: &str,
+        into_native: bool,
+    ) -> Result<String, CoachError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(CoachError::Internal("要翻译的内容不能为空".to_string()));
+        }
+        let endpoint = config.model.chat_endpoint();
+        let api_key = Self::api_key(&endpoint);
+        tracing::info!(chars = text.chars().count(), into_native, "翻译整段文本");
+
+        let translated = self
+            .model
+            .chat(
+                &endpoint,
+                api_key.as_deref(),
+                &passage_translation_prompt(
+                    config.app.language,
+                    config.app.ui_language,
+                    into_native,
+                ),
+                &passage_translation_user_message(text),
+            )
+            .await
+            .map_err(CoachError::from)?;
+
+        Ok(tidy_passage(&translated))
+    }
+
     /// 翻译模式的一次调用：**同时**返回译文与角色续聊的回复。
     ///
     /// 译文与对话原本是两条独立请求，界面要等两次往返，容易出现
@@ -944,6 +982,27 @@ impl CoachService {
         }
         Ok(blocks.join("\n\n"))
     }
+}
+
+/// 收拾整段译文：去掉代码块栅栏与整体包裹的引号，段落换行原样保留。
+///
+/// 和 `normalize_translation` 的区别在「保留什么」：那一行译文要压成一句，
+/// 这里必须保住模型给的换行，否则多段正文会被粘成一坨。
+fn tidy_passage(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let body = if trimmed.starts_with("```") {
+        trimmed
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("```"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        trimmed.to_string()
+    };
+    body.trim()
+        .trim_matches(|c| matches!(c, '"' | '\'' | '“' | '”' | '‘' | '’' | '「' | '」'))
+        .trim()
+        .to_string()
 }
 
 /// 收拾模型给的译文：去掉包裹引号、去掉「原文：… / 译文：…」这类前缀与复述。
