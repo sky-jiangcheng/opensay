@@ -106,7 +106,7 @@ pub struct MachineSnapshot {
 /// 一次打分之后应进入的状态。
 ///
 /// 这是「达标线 + 最大次数」规则的**唯一权威实现**：Actor 回放历史、
-/// CLI / TUI / 前端展示「未达标放行」都必须调用它，避免各处各写一份公式
+/// CLI / 前端展示「未达标放行」都必须调用它，避免各处各写一份公式
 /// （历史回放曾只看 verdict，把「次数用尽强制放行」的轮次错放成「需修改」）。
 pub fn state_after_score(
     verdict: Verdict,

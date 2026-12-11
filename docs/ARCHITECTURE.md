@@ -20,7 +20,7 @@ Phases 0–3 have all landed: model client, SQLite persistence, Actor serializat
 ### 1.1 Layering
 
 ```text
-Desktop App (Tauri + TS) / CLI (TUI / line mode)
+Desktop App (Tauri + TS) / CLI (line mode)
         │ invoke / slash commands
 src-tauri/commands.rs (thin shell) · cli/commands.rs
         │
@@ -39,7 +39,7 @@ opensay-app: CoachService + CoachActor (mpsc serialization)
 | `store/` | SQLite repository: sessions / turns / messages / scores | State advancement |
 | `app/` | `CoachService` orchestration, `CoachActor` exclusive state, persistence rollback | UI copy, command parsing |
 | `src-tauri/` | Command forwarding, event push, read-only LAN service | Business rules |
-| `cli/` | Slash commands, TUI / line-mode rendering | Business rules |
+| `cli/` | Slash commands, line-mode rendering | Business rules |
 | `frontend/` | Rendering, input, command invocation, type mirror | Deciding business state |
 
 ### 1.3 Dependency Direction

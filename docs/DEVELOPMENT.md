@@ -42,7 +42,7 @@ opensay/
 ├── eval/                       # Gold-set regression CLI
 │   ├── src/{dataset,scorer,runner,report}.rs
 │   └── tests/eval.rs
-├── cli/                        # opensay TUI / line mode
+├── cli/                        # opensay line mode (non-interactive / pipes)
 │   └── src/commands.rs         # Slash command parsing + rendering + unit tests
 ├── src-tauri/                  # Tauri v2 integration layer (thin shell)
 │   ├── src/{main,lib,commands}.rs
@@ -118,7 +118,7 @@ cd model && cargo test --offline   # 34: 23 unit + 11 integration
 cd store && cargo test --offline   # 21: persistence / restore / search / ordering / mistakes notebook
 cd app   && cargo test --offline   # 22: Actor serialization / session management / failure undo / rollback
 cd eval  && cargo test --offline   #  9: statistics / variance / expectation checks
-cd cli   && cargo test --offline   # 12: command parsing / list / history / trace rendering
+cd cli   && cargo test --offline   # 13: command parsing / list / history / trace rendering
 cd src-tauri && cargo test         #  9: 3 unit + 6 LAN end-to-end
 ```
 

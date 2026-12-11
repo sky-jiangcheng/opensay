@@ -13,7 +13,7 @@
 | 入口 | 适合 | 安装方式 |
 | :--- | :--- | :--- |
 | 桌面 App | 日常练习、看评分卡 | 下载安装包，或从源码构建 |
-| CLI | 键盘流、远程 / 无 GUI 环境 | `./scripts/install-cli.sh` |
+| CLI | 管道、脚本、无 GUI 环境 | `cargo run -p opensay-cli` |
 
 桌面端和 CLI 共用同一份配置与 SQLite 会话库，可以随时切换。
 
@@ -57,15 +57,14 @@
 
 产物在 `src-tauri/target/release/bundle/`。脚本会自动安装 Tauri CLI 与前端依赖；macOS 上若 dmg 脚本与新版 hdiutil 不兼容，会自动回退。
 
-### 3.3 安装 CLI
+### 3.3 从源码运行 CLI（行模式）
 
 ```bash
-./scripts/install-cli.sh              # 安装到 ~/.local/bin
-opensay                               # 首次运行会引导配置
-opensay --topic "Describe your weekend"
-opensay --no-tui                      # 轻量行模式
-./scripts/install-cli.sh --uninstall  # 卸载
+cargo run -p opensay-cli --release    # 首次运行引导配置
+cargo run -p opensay-cli -- --topic "Describe your weekend"
 ```
+
+CLI 只有行模式，面向管道与无 GUI 环境；交互式练习请用桌面 App。
 
 ---
 
@@ -131,19 +130,9 @@ CLI 首次运行、或桌面端打开「模型设置」，按提示填写：
 - **语音输入**：识别结果回填输入框，确认后再发送；
 - **设置 → 局域网同步**：让 iOS 端读取只读配置。
 
-### 5.2 CLI
+### 5.2 CLI（行模式）
 
-TTY 下默认全屏 TUI（交互参考 opencode）：
-
-| 按键 | 作用 |
-| :--- | :--- |
-| `Enter` | 提交回答 / 运行选中的命令 |
-| `↑` `↓` / `PgUp` `PgDn` | 滚动对话；命令面板中移动选择 |
-| `/` + `Tab` | 命令面板：模糊搜索命令，补全会话 id（`/restore` `/pin` 等） |
-| `F1` / `?` | 打开键位与命令帮助浮层（`?` 仅在输入为空时生效），`Esc` 关闭 |
-| `Ctrl+C` | 忙时中断当前请求，空闲时退出 |
-| `Ctrl+P` / `Ctrl+N` | 上一条 / 下一条输入 |
-| `Esc` | 退出 |
+全屏 TUI 已移除，CLI 只保留行模式：一行一条输入，`/` 开头为命令，其余按作答处理。
 
 常用斜杠命令：
 
@@ -162,7 +151,7 @@ TTY 下默认全屏 TUI（交互参考 opencode）：
 | `/configure` / `/config` | 配置 / 查看配置 |
 | `/quit` | 退出 |
 
-行模式（`--no-tui`）提供同一组命令，适合管道与 CI。
+命令可从标准输入喂入，适合管道、脚本与 CI；交互式练习请用桌面 App。
 
 ---
 

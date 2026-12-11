@@ -13,7 +13,7 @@ Install OpenSay from scratch, configure a model, then complete your first practi
 | Entry | Best for | Installation |
 | :--- | :--- | :--- |
 | Desktop app | Daily practice, viewing scorecards | Download the installer, or build from source |
-| CLI | Keyboard-driven workflows, remote / headless environments | `./scripts/install-cli.sh` |
+| CLI | Pipelines, scripts, headless environments | `cargo run -p opensay-cli` |
 
 The desktop app and the CLI share the same configuration and SQLite session database, so you can switch between them at any time.
 
@@ -57,15 +57,14 @@ Installers are unsigned by default:
 
 Build outputs are in `src-tauri/target/release/bundle/`. The script automatically installs the Tauri CLI and frontend dependencies; on macOS, if the dmg script is incompatible with a newer hdiutil, it falls back automatically.
 
-### 3.3 Install the CLI
+### 3.3 Run the CLI from source (line mode)
 
 ```bash
-./scripts/install-cli.sh              # Install to ~/.local/bin
-opensay                               # First run walks you through configuration
-opensay --topic "Describe your weekend"
-opensay --no-tui                      # Lightweight line mode
-./scripts/install-cli.sh --uninstall  # Uninstall
+cargo run -p opensay-cli --release    # First run walks you through configuration
+cargo run -p opensay-cli -- --topic "Describe your weekend"
 ```
+
+The CLI is line mode only, aimed at pipes and headless environments; use the desktop app for interactive practice.
 
 ---
 
@@ -131,19 +130,9 @@ The input area also offers:
 - **Voice input**: the recognition result is filled into the input box and sent after you confirm;
 - **Settings → LAN sync**: lets the iOS client read the read-only configuration.
 
-### 5.2 CLI
+### 5.2 CLI (line mode)
 
-In a TTY, the full-screen TUI is the default (interaction modeled after opencode):
-
-| Key | Action |
-| :--- | :--- |
-| `Enter` | Submit the answer / run the selected command |
-| `↑` `↓` / `PgUp` `PgDn` | Scroll the transcript; move selection in the command panel |
-| `/` + `Tab` | Command panel: fuzzy search commands, complete session ids (`/restore`, `/pin`, …) |
-| `F1` / `?` | Open the keybinding/command help overlay (`?` only when input is empty), `Esc` to close |
-| `Ctrl+C` | Interrupt the in-flight request while busy, exit while idle |
-| `Ctrl+P` / `Ctrl+N` | Previous / next input from history |
-| `Esc` | Exit |
+The full-screen TUI has been removed; the CLI keeps line mode only: one input per line, input starting with `/` is a command, anything else is an answer.
 
 Common slash commands:
 
@@ -162,7 +151,7 @@ Common slash commands:
 | `/configure` / `/config` | Configure / view configuration |
 | `/quit` | Quit |
 
-Line mode (`--no-tui`) provides the same set of commands and is suited to pipelines and CI.
+Commands can be fed on stdin, which suits pipelines, scripts and CI; use the desktop app for interactive practice.
 
 ---
 

@@ -1,4 +1,4 @@
-//! CLI 会话命令：行模式与全屏 TUI 共用同一套解析和执行逻辑。
+//! CLI 会话命令：行模式的解析与执行逻辑。
 //!
 //! 业务全部委托给 `CoachService`，这里只负责命令语法、结果文案与历史回放格式。
 
@@ -22,37 +22,14 @@ pub const HELP: &str = "\
   /export [会话 id] [md|json] [路径]
   /review [--below N] [--limit N]  列出低分轮次（错题本）
   /trail [会话 id]          查看轮次得分轨迹
-  /pick [关键词]            选择并恢复会话（TUI 支持 ↑↓）
+  /pick [关键词]            列出可选会话并恢复
   /chat                     切换助力模式（每句给更优表达并续聊）
   /config                   查看当前配置（仅行模式）
   /configure                重新配置（仅行模式）
   /help                     显示帮助
   /quit                     退出
 
-全屏 TUI 支持以上会话命令（/configure、/config 请用 --no-tui 行模式）。
-TUI 键位：F1 或空输入时按 ? 打开帮助浮层；/ 命令面板（支持模糊搜索与会话 id 补全）；
-Ctrl+C 忙时中断当前请求、空闲时退出；Esc 退出。";
-
-/// 斜杠命令面板的条目：命令名 + 一句话说明。
-/// 与 [`HELP`] 保持同一份命令集合，输入框里敲 `/` 时展示。
-pub const COMMAND_PALETTE: &[(&str, &str)] = &[
-    ("/topic", "新建会话并开始一轮练习"),
-    ("/pick", "选择并恢复一个历史会话"),
-    ("/sessions", "列出 / 搜索历史会话"),
-    ("/restore", "按 id 恢复会话并回放历史"),
-    ("/chat", "切换助力模式（每句给更优表达并续聊）"),
-    ("/review", "查看低分轮次（错题本）"),
-    ("/trail", "查看当前会话的得分轨迹"),
-    ("/pin", "置顶 / 取消置顶会话"),
-    ("/unpin", "取消置顶会话"),
-    ("/rename", "重命名会话"),
-    ("/delete", "删除会话"),
-    ("/export", "导出会话为 Markdown / JSON"),
-    ("/config", "查看当前配置（行模式）"),
-    ("/configure", "重新配置 provider（行模式）"),
-    ("/help", "显示全部命令"),
-    ("/quit", "退出"),
-];
+以上命令在行模式下均可用；输入以 / 开头即为命令，其余内容按作答处理。";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportKind {
@@ -517,10 +494,9 @@ pub async fn execute(
                 Err(e) => out.lines.push(format!("导出失败: {e}")),
             }
         }
-        Command::Configure | Command::Config => out.lines.push(
-            "TUI 中不支持配置向导；请退出后使用 opensay --no-tui 执行 /configure 或 /config。"
-                .to_string(),
-        ),
+        Command::Configure | Command::Config => out
+            .lines
+            .push("当前模式不支持配置向导；请使用 /configure 或 /config。".to_string()),
         Command::Chat => out.toggle_chat = true,
         Command::Review { below, limit } => {
             let below = below.unwrap_or(config.correction.thresholds.confirm_score);
@@ -566,8 +542,7 @@ pub async fn execute(
                 }
                 Ok(sessions) => {
                     out.lines.extend(format_sessions(&sessions, now_millis()));
-                    out.lines
-                        .push("使用 /restore <id> 打开；TUI 下可用 ↑↓ 选择后回车".to_string());
+                    out.lines.push("使用 /restore <id> 打开。".to_string());
                 }
                 Err(e) => out.lines.push(format!("查询会话失败: {e}")),
             }
@@ -699,7 +674,7 @@ pub fn relative_time(started_at: i64, now: i64) -> String {
     }
 }
 
-/// 将落库历史展开成可回放的对话行，行模式与 TUI 各自渲染。
+/// 将落库历史展开成可回放的对话行，供行模式渲染。
 pub fn transcript(session: &Session, history: &SessionHistory) -> Vec<TranscriptLine> {
     let mut lines = vec![TranscriptLine::system(format!(
         "会话「{}」 · {} 轮 · {} 次打分",

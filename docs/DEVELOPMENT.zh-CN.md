@@ -42,7 +42,7 @@ opensay/
 ├── eval/                       # 金标集回归 CLI
 │   ├── src/{dataset,scorer,runner,report}.rs
 │   └── tests/eval.rs
-├── cli/                        # opensay TUI / 行模式
+├── cli/                        # opensay 行模式（非交互 / 管道）
 │   └── src/commands.rs         # 斜杠命令解析 + 渲染 + 单元测试
 ├── src-tauri/                  # Tauri v2 接入层（薄壳）
 │   ├── src/{main,lib,commands}.rs
@@ -117,7 +117,7 @@ cd model && cargo test --offline   # 34：23 单元 + 11 集成
 cd store && cargo test --offline   # 21：落库 / 恢复 / 搜索 / 排序 / 错题本
 cd app   && cargo test --offline   # 22：Actor 串行 / 会话管理 / 失败撤销 / 回滚
 cd eval  && cargo test --offline   #  9：统计量 / 方差 / 期望判定
-cd cli   && cargo test --offline   # 12：命令解析 / 列表 / 历史 / 轨迹渲染
+cd cli   && cargo test --offline   # 13：命令解析 / 列表 / 历史 / 轨迹渲染
 cd src-tauri && cargo test         #  9：3 单元 + 6 局域网端到端
 ```
 

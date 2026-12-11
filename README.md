@@ -51,7 +51,7 @@ Most speaking tools stop at input. What learners actually lack is a loop that **
 | Entry point | Best for | What you get |
 | :--- | :--- | :--- |
 | **Desktop app** | Daily practice | Conversation / trail / insights views, per-language rubric scorecard, session list with scores, search and pinning, mistakes / progress / assessment, boost mode, translate mode, TTS, voice input, read-only LAN sync. |
-| **CLI** | Keyboard-first and remote environments | Full-screen TUI and a lightweight line mode, with `/sessions` `/restore` `/review` `/trail` `/chat` and more, sharing config with the desktop app. |
+| **CLI** | Pipelines and headless environments | Line mode only: `/sessions` `/restore` `/review` `/trail` `/chat` and more, sharing config and the session store with the desktop app. Use the desktop app for interactive practice. |
 | **Eval CLI** | Model selection and regression | Gold-set replay, mean / variance reports, expected-verdict checks, and CI exit codes. |
 
 ---
@@ -71,29 +71,20 @@ Get the installer for your platform from [GitHub Releases](https://github.com/sk
 
 Builds are unsigned by default: on macOS, right-click → Open or run `xattr -cr /Applications/OpenSay.app`; on Windows, choose "More info → Run anyway" in SmartScreen; on Linux, `chmod +x` the AppImage first.
 
-### Option B: install the CLI
+### Option B: run the CLI from source (line mode)
+
+The CLI is line mode only, aimed at pipes, scripts and headless environments. The full-screen TUI has been removed; use the desktop app for interactive practice.
 
 ```bash
-./scripts/install-cli.sh              # install to ~/.local/bin
-opensay                               # first run guides you through provider setup
-opensay --topic "Describe your weekend"
-opensay --no-tui                      # lightweight line mode (auto-used in pipes / CI)
-./scripts/install-cli.sh --uninstall  # uninstall
+cargo run -p opensay-cli --release    # first run guides you through provider setup
+cargo run -p opensay-cli -- --topic "Describe your weekend"
 ```
 
-TTY sessions use a full-screen TUI (interaction modeled after opencode):
+Feed commands on stdin to script it:
 
-| Key | Action |
-| :--- | :--- |
-| `Enter` | Submit the answer / run the selected command |
-| `↑` `↓` / `PgUp` `PgDn` | Scroll the transcript; move selection in the command panel |
-| `/` + `Tab` | Command panel: fuzzy search commands, complete session ids (`/restore`, `/pin`, …) |
-| `F1` / `?` | Open the keybinding/command help overlay (`?` only when input is empty), `Esc` to close |
-| `Ctrl+C` | Interrupt the in-flight request while busy, exit while idle |
-| `Ctrl+P` / `Ctrl+N` | Previous / next input from history |
-| `Esc` | Exit |
-
-`--no-tui` line mode is for pipes and CI and exposes the same `/` commands.
+```bash
+printf '/sessions\n/quit\n' | cargo run -p opensay-cli
+```
 
 ### Option C: build from source
 
@@ -168,7 +159,7 @@ Models can be local or hosted: scoring and chat are configured separately, e.g. 
 ```mermaid
 flowchart TB
     UI["Desktop app<br/>Tauri v2 + TypeScript"] --> CMD["Tauri commands<br/>thin forwarding layer"]
-    CLI["CLI<br/>TUI + line mode"] --> SVC["app::CoachService"]
+    CLI["CLI<br/>line mode"] --> SVC["app::CoachService"]
     CMD --> SVC
     SVC --> ACT["CoachActor<br/>mpsc serial · sole state owner"]
     ACT --> CORE["opensay-core<br/>state machine / scoring / config contract"]
@@ -185,12 +176,12 @@ opensay/
 ├── store/       # SQLite: sessions / turns / messages / scores
 ├── app/         # CoachActor + CoachService: serial state and persistence orchestration
 ├── eval/        # gold-set regression CLI
-├── cli/         # opensay TUI / line mode
+├── cli/         # opensay line mode (non-interactive / pipes)
 ├── src-tauri/   # Tauri v2 layer + read-only LAN server
 ├── frontend/    # desktop UI: TS type mirror, scorecard, voice
 ├── examples/    # config / gold set / multi-model examples
 ├── docs/        # architecture, config, features, development (zh + en)
-└── scripts/     # install, build, parity check, Phase 0 measurement
+└── scripts/     # build, parity check, Phase 0 measurement
 ```
 
 For the full layering, ADRs, data model, and concurrency design, see [ARCHITECTURE.md](docs/ARCHITECTURE.md).

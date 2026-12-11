@@ -51,7 +51,7 @@
 | 入口 | 适合 | 能做什么 |
 | :--- | :--- | :--- |
 | **桌面 App** | 日常练习 | 对话 / 轨迹 / 洞察三视图、按语言的评分卡、带分数的会话列表、搜索与置顶、错题 / 进步 / 评估、助力、翻译模式、TTS 朗读、语音输入、局域网只读同步。 |
-| **CLI** | 键盘流 / 远程环境 | 全屏 TUI 与轻量行模式，`/sessions` `/restore` `/review` `/trail` `/chat` 等会话命令，与桌面共用配置。 |
+| **CLI** | 管道 / 无 GUI 环境 | 只有轻量行模式：`/sessions` `/restore` `/review` `/trail` `/chat` 等会话命令，与桌面共用配置与会话库。交互式练习请用桌面 App。 |
 | **评测 CLI** | 模型选型 / 回归 | 金标集回放、均分与方差报告、期望判定、CI 退出码。 |
 
 ---
@@ -71,29 +71,20 @@
 
 安装包默认未签名：macOS 首次打开需右键「打开」或执行 `xattr -cr /Applications/OpenSay.app`；Windows SmartScreen 选择「更多信息 → 仍要运行」；Linux AppImage 先 `chmod +x`。
 
-### 方式 B：安装 CLI
+### 方式 B：从源码运行 CLI（行模式）
+
+CLI 只有轻量行模式，面向管道、脚本与无 GUI 环境；全屏 TUI 已移除，交互式练习请用桌面 App。
 
 ```bash
-./scripts/install-cli.sh              # 安装到 ~/.local/bin
-opensay                               # 首次运行引导配置 provider
-opensay --topic "Describe your weekend"
-opensay --no-tui                      # 轻量行模式（管道 / CI 自动使用）
-./scripts/install-cli.sh --uninstall  # 卸载
+cargo run -p opensay-cli --release    # 首次运行引导配置 provider
+cargo run -p opensay-cli -- --topic "Describe your weekend"
 ```
 
-TTY 下默认全屏 TUI（交互参考 opencode）：
+从标准输入喂命令即可脚本化：
 
-| 按键 | 作用 |
-| :--- | :--- |
-| `Enter` | 提交回答 / 运行选中的命令 |
-| `↑` `↓` / `PgUp` `PgDn` | 滚动对话；命令面板中移动选择 |
-| `/` + `Tab` | 命令面板：模糊搜索命令，补全会话 id（`/restore` `/pin` 等） |
-| `F1` / `?` | 打开键位与命令帮助浮层（`?` 仅在输入为空时生效），`Esc` 关闭 |
-| `Ctrl+C` | 忙时中断当前请求，空闲时退出 |
-| `Ctrl+P` / `Ctrl+N` | 上一条 / 下一条输入 |
-| `Esc` | 退出 |
-
-`--no-tui` 行模式适合管道与 CI，提供同一组 `/` 命令。
+```bash
+printf '/sessions\n/quit\n' | cargo run -p opensay-cli
+```
 
 ### 方式 C：从源码构建
 
@@ -168,7 +159,7 @@ flowchart LR
 ```mermaid
 flowchart TB
     UI["桌面 App<br/>Tauri v2 + TypeScript"] --> CMD["Tauri commands<br/>薄壳转发"]
-    CLI["CLI<br/>TUI + 行模式"] --> SVC["app::CoachService"]
+    CLI["CLI<br/>行模式"] --> SVC["app::CoachService"]
     CMD --> SVC
     SVC --> ACT["CoachActor<br/>mpsc 串行 · 状态唯一所有者"]
     ACT --> CORE["opensay-core<br/>状态机 / 打分 / 配置契约"]
@@ -185,12 +176,12 @@ opensay/
 ├── store/       # SQLite：sessions / turns / messages / scores
 ├── app/         # CoachActor + CoachService：串行状态与落库编排
 ├── eval/        # 金标集回归 CLI
-├── cli/         # opensay TUI / 行模式
+├── cli/         # opensay 行模式（非交互 / 管道）
 ├── src-tauri/   # Tauri v2 接入层 + 局域网只读服务
 ├── frontend/    # 桌面 UI：TS 类型镜像、评分卡、语音
 ├── examples/    # 配置 / 金标集 / 多模型清单示例
 ├── docs/        # 架构、配置、功能、开发文档
-└── scripts/     # 安装、构建、对齐检查、Phase 0 实测
+└── scripts/     # 构建、对齐检查、Phase 0 实测
 ```
 
 更完整的分层、ADR、数据模型与并发设计见 [ARCHITECTURE.md](docs/ARCHITECTURE.zh-CN.md)。

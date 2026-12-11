@@ -1,4 +1,4 @@
-//! OpenSay 命令行陪练。
+//! OpenSay 命令行陪练（非交互 / 管道场景）。
 //!
 //! ```text
 //! opensay --config config.json --topic "Describe your weekend"
@@ -7,15 +7,15 @@
 //!
 //! 一轮流程：start_session → 作答 → submit → score_answer → chat_stream → next_turn。
 //! 与桌面端共用 `CoachService`，不重复实现任何业务规则。
+//!
+//! 只有轻量行模式：全屏 TUI 已移除，交互式练习请用桌面端。
 
 mod commands;
 mod configure;
-mod tui;
 mod turn;
 
 use crate::turn::TurnEvent;
 use opensay_app::App;
-use opensay_core::SessionMode;
 
 use opensay_model::ChatMessage;
 use std::io::{self, BufRead, Write};
@@ -24,11 +24,10 @@ struct Args {
     config: Option<String>,
     topic: Option<String>,
     help: bool,
-    no_tui: bool,
 }
 
 const HELP: &str = "\
-opensay —— AI 表达陪练（命令行）
+opensay —— AI 表达陪练（命令行行模式）
 
 用法:
   opensay [选项]
@@ -36,11 +35,9 @@ opensay —— AI 表达陪练（命令行）
 选项:
   --config <path>    配置文件（默认 ~/.config/opensay/config.json，首次运行引导配置）
   --topic <text>     首个练习话题（省略则进入后询问）
-  --no-tui           强制使用轻量行模式（默认 TTY 下启用全屏 TUI）
   -h, --help         显示帮助
 
-全屏 TUI: Enter 提交 · ↑↓/PgUp/PgDn 滚动 · / 命令面板 · F1 / ?（空输入）帮助 · Ctrl+C 忙时中断 / 空闲退出 · Esc 退出
-轻量模式: /quit /sessions /topic /restore /pin /rename /delete /export /chat /review /trail /pick /configure /config /help
+命令: /quit /sessions /topic /restore /pin /rename /delete /export /chat /review /trail /pick /configure /config /help
 ";
 
 fn parse_args() -> Result<Args, String> {
@@ -48,14 +45,12 @@ fn parse_args() -> Result<Args, String> {
         config: None,
         topic: None,
         help: false,
-        no_tui: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--config" => args.config = Some(it.next().ok_or("--config 缺少取值")?),
             "--topic" => args.topic = Some(it.next().ok_or("--topic 缺少取值")?),
-            "--no-tui" => args.no_tui = true,
             "-h" | "--help" => args.help = true,
             other => return Err(format!("未知参数: {other}")),
         }
@@ -206,12 +201,6 @@ async fn main() {
     let mut config = app.config;
     let service = app.service;
 
-    use std::io::IsTerminal;
-    use std::sync::Arc;
-
-    // TTY 下默认全屏 TUI；非 TTY（管道/CI）或 --no-tui 用轻量行模式。
-    let use_tui = !args.no_tui && io::stdin().is_terminal() && io::stdout().is_terminal();
-
     // 允许留空直接进入，再 /pick 或 /restore；不必为了看历史先创建新会话。
     let mut topic = match args.topic {
         Some(t) => t,
@@ -234,9 +223,7 @@ async fn main() {
             .await
         {
             Ok(s) => {
-                if !use_tui {
-                    println!("会话 {} 已开始 · 话题「{}」", s.id, s.topic);
-                }
+                println!("会话 {} 已开始 · 话题「{}」", s.id, s.topic);
                 s
             }
             Err(e) => {
@@ -249,20 +236,6 @@ async fn main() {
     }
     let mut chat_history: Vec<ChatMessage> = Vec::new();
     let mut free_chat = false;
-
-    if use_tui {
-        let tui = tui::Tui::new(
-            Arc::new(config),
-            Arc::new(service),
-            topic,
-            session_id,
-            startup_warnings,
-        );
-        if let Err(e) = tui.run().await {
-            eprintln!("TUI 运行失败：{e}");
-        }
-        return;
-    }
 
     for warning in &startup_warnings {
         eprintln!("警告：{warning}");
@@ -345,36 +318,19 @@ async fn main() {
         }
 
         if free_chat {
-            if let Err(e) = service
-                .record_message("user".to_string(), input.clone())
-                .await
-            {
-                eprintln!("保存消息失败: {e}");
-            }
-            // 助力模式：一次调用同时拿到更优表达与续聊回复。
-            match service
-                .boost_chat(&config, chat_history.clone(), &input, SessionMode::Boost)
-                .await
-            {
-                Ok(pair) => {
-                    if !pair.upgrade.trim().is_empty() {
-                        println!("更优表达：{}", pair.upgrade.trim());
-                    }
-                    if !pair.reply.trim().is_empty() {
-                        println!("{}", pair.reply.trim());
-                        chat_history.push(ChatMessage::user(input.clone()));
-                        chat_history.push(ChatMessage::assistant(pair.reply.trim().to_string()));
-                        let _ = service
-                            .record_message("assistant".to_string(), pair.reply.trim().to_string())
-                            .await;
-                    } else {
-                        eprintln!("对方没有回复");
-                    }
-                }
-                Err(e) => {
-                    eprintln!("对话失败: {e}");
-                }
-            }
+            // 助力模式的业务链在 `turn` 模块，这里只负责打印。
+            turn::run_boost(
+                &service,
+                &config,
+                &input,
+                &mut chat_history,
+                |event| match event {
+                    turn::BoostEvent::Upgrade(text) => println!("更优表达：{text}"),
+                    turn::BoostEvent::Reply(text) => println!("{text}"),
+                    turn::BoostEvent::Notice(text) => eprintln!("{text}"),
+                },
+            )
+            .await;
             continue;
         }
 
@@ -383,7 +339,7 @@ async fn main() {
             continue;
         }
 
-        // 一轮的业务链与 TUI 共用（见 `turn` 模块），这里只负责打印。
+        // 一轮的业务链在 `turn` 模块，这里只负责打印。
         let mut feedback_header_printed = false;
         let thresholds = config.correction.thresholds;
         let outcome = turn::run_turn(
@@ -413,11 +369,9 @@ async fn main() {
                 TurnEvent::Hint(text) => {
                     println!("\n── 小译（中文提示）──\n{text}");
                 }
-                TurnEvent::Prompt(_) => {}
                 TurnEvent::Notice(text) => {
                     eprintln!("{text}");
                 }
-                TurnEvent::Status { .. } => {}
             },
         )
         .await;
