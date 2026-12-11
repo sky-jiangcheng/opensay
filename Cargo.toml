@@ -5,7 +5,7 @@ resolver = "2"
 #
 # `src-tauri` 不在成员内：Tauri 有自己的 target 目录约定与构建脚本，
 # 把它挂进工作区会改变桌面端打包路径，因此保持独立。
-members = ["core", "model", "store", "app", "cli", "eval"]
+members = ["core", "model", "store", "app", "eval"]
 exclude = ["src-tauri"]
 
 [workspace.package]

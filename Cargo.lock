@@ -655,16 +655,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "opensay-cli"
-version = "0.1.0"
-dependencies = [
- "opensay-app",
- "opensay-core",
- "opensay-model",
- "tokio",
-]
-
-[[package]]
 name = "opensay-core"
 version = "0.1.0"
 dependencies = [
