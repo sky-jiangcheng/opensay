@@ -16,10 +16,5 @@
         }
       ]
     }
-  ],
-  "supported-platforms": {
-    "squares": [
-      "macOS"
-    ]
-  }
+  ]
 }

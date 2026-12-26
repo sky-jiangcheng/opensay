@@ -8,7 +8,12 @@
  * The artwork is the full-bleed plate (brand/bantora-appicon-source.png): the
  * flat trust-blue plate with the reversed three-bar mark. macOS renders the rounded mask, the
  * Liquid Glass highlights, the shadow and the dark / tinted / clear looks itself,
- * so the document carries one flat full-bleed layer, no tile of its own, no margin.
+ * so the document carries one flat full-bleed layer, no tile of its own.
+ *
+ * NOTE: never emit `supported-platforms: { squares: ['macOS'] }` here. That key opts
+ * macOS into the full-bleed SQUARE shape (sharp corners, no system margin), which is
+ * exactly the "icon looks like a cube" bug; omitting it keeps the default rounded
+ * squircle where macOS masks the plate and adds the margin itself.
  *
  * The flat platform icons (Windows store, Linux, Android, iOS) are produced by
  * scripts/render-brand.mjs from the same source.
@@ -64,7 +69,8 @@ function main() {
         layers: [{ 'image-name': 'plate.png', name: 'plate' }],
       },
     ],
-    'supported-platforms': { squares: ['macOS'] },
+    // Deliberately no `supported-platforms.squares`: macOS must keep the default
+    // rounded shape so the system mask + margin render (see header NOTE).
   };
   fs.writeFileSync(path.join(ICON_DIR, 'icon.json'), `${JSON.stringify(icon, null, 2)}\n`);
 
